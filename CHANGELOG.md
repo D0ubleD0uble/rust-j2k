@@ -274,16 +274,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tile-parts fed since (#556).
 - `IncrementalDecoder::header` on a JP2 file goes on with the walk to the
   codestream's end and the walk of the boxes after it from where its last
-  call left them, and reads each header box after the codestream once.
-  Bytes after an `EOC` no longer recount the tiles under the largest cap.
-  Fed 4 KiB at a time, a JP2 file of a million empty tile-parts and a 4 MB
-  `colr` of length 0 took 7.3 s in all and takes 118 ms. One of a million
-  8-byte `free` or `uuid` boxes after its codestream took 6 to 7 s and
-  takes 6 to 7 ms, and one of a million 15-byte `colr` boxes took 15 to
-  17 s and takes 17 ms. Each call still copies the `xml `, `uuid`, `jp2i`,
-  `uinf` and `rreq` boxes the metadata reports, so a million 8-byte `xml `
-  boxes there take 4.1 to 4.4 s, not 16 to 17 s, and the decoder
-  keeps 24 to 48 bytes for each such box until it is dropped (#747).
+  call left them, and reads each header box after the codestream once, so
+  a call costs what was fed since, plus the `xml `, `uuid`, `jp2i`, `uinf`
+  and `rreq` boxes the metadata reports, which it copies. Bytes after an
+  `EOC` do not recount the tiles under the largest cap. The decoder keeps
+  24 to 48 bytes for each reported box until it is dropped (#747).
 - A marker fault gets the same error variant in the main header and in a
   tile-part header, and a file the standard forbids is no longer reported
   as a feature not decoded. Each of these files was refused before and

@@ -678,15 +678,14 @@ header it returns. So the cost of a call is the main header, the boxes
 before the codestream, the copy of those reported boxes, and a last box of
 length 0, which runs to the end of the bytes fed, plus the tile-parts and
 boxes fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
-million empty tile-parts and then a 4 MB `colr` of length 0 takes 118 ms
-in all (7.3 s when each call walked them from the start). One of a
-million 8-byte `free` or `uuid` boxes after its `EOC` takes 6 to 7 ms (6
-to 7 s), and one of a million 15-byte `colr` boxes 17 ms (15 to 17 s).
-One of a million 8-byte `xml ` boxes there takes 4.1 to 4.4 s (16 to
-17 s), as each call copies the boxes so far. It keeps 25 MB between
-calls, and a call allocates up to 38 MB while it runs, under five bytes
-for each byte of those boxes, for the copies and the header that holds
-them; a main header of
+million empty tile-parts and then a 4 MB `colr` of length 0 takes about
+120 ms in all. One of a million 8-byte `free` or `uuid` boxes after its
+`EOC` takes 6 to 8 ms, and one of a million 15-byte `colr` boxes about
+17 ms. One of a million 8-byte `xml ` boxes there takes 4 to 5 s, as each
+call copies the boxes so far. It keeps 25 MB between calls, and a call
+allocates up to about 50 MB while it runs, about six bytes for each byte
+of those boxes, for the copies and the header that holds them; a main
+header of
 megabytes of `PPM` data is parsed on every call from then on. Before that,
 while the bytes fed end inside the main header or before a JP2 file's
 `jp2c`, each call goes on from the last whole marker segment or box, so the
