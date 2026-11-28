@@ -12,9 +12,17 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
 #[path = "support/inconsistent.rs"]
 mod inconsistent;
 use inconsistent::checked;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 
 #[path = "support/skip.rs"]
 mod skip;
@@ -826,8 +834,16 @@ fn the_incremental_header_finds_the_fault_once_the_tile_part_is_whole() {
         let ceiling = DecodeOptions::default().with_sample_limit(SampleLimit::AtMost(1 << 29));
         let lenient = ceiling.clone().with_strict(false);
         let mut decoder = IncrementalDecoder::new(ceiling).unwrap();
+        // Under the default limit the shared oracle checks both sides of
+        // each call: a hold needs bytes that can change the error, and an
+        // error given is one the read under the largest limit gives too.
+        let default = DecodeOptions::default();
+        let mut growing = IncrementalDecoder::new(default.clone()).unwrap();
         for fed in 1..=bytes.len() {
             decoder.feed(&bytes[fed - 1..fed]);
+            growing.feed(&bytes[fed - 1..fed]);
+            let at = format!("{what}: {fed} bytes, the default limit");
+            header_oracle::check(&growing.header(), &bytes[..fed], &default, &at);
             let got = format!("{:?}", decoder.header());
             let want = match read_header_with(&bytes[..fed], &lenient) {
                 Err(Error::Incomplete(_)) => Ok(None),

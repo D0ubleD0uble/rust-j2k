@@ -13,6 +13,16 @@
 //! raised for is `forty_thousand_square_in_32x32_blocks_decodes_at_the_defaults`,
 //! ignored, as it needs about 9 GB.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -1275,6 +1285,11 @@ fn a_cod_after_a_code_with_no_segment_in_a_tile_part_header_is_not_skipped() {
                 refused.map(|_| ()).map_err(|e| format!("{e:?}")),
                 "{at}"
             );
+            // Under the default limit, both sides of the shared oracle.
+            let default = options.clone().with_sample_limit(SampleLimit::Default);
+            let mut decoder = IncrementalDecoder::new(default.clone()).expect("valid options");
+            decoder.feed(prefix);
+            header_oracle::check(&decoder.header(), prefix, &default, &at);
         }
     }
 }

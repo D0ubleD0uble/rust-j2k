@@ -1919,6 +1919,18 @@ mod tests {
             // it.
             let fault_held = matches!((&header, &alone), (Ok(Some(_)), Err(Error::Marker(_))));
             assert!(!fault_held || cfg!(target_pointer_width = "64"));
+            // Both sides: a held fault is one the read under the largest
+            // limit does not meet, and an error given is one it does.
+            let unlimited = lenient
+                .clone()
+                .with_sample_limit(crate::SampleLimit::Unlimited);
+            let largest = read_header(decoder.bytes(), &unlimited);
+            if fault_held {
+                assert!(largest.is_ok(), "{largest:?}");
+            }
+            if let Err(error) = &header {
+                assert_eq!(format!("{:?}", largest.err()), format!("{:?}", Some(error)));
+            }
             faults += u64::from(fault_held || matches!(header, Err(Error::Marker(_))));
             if !fault_held && !held_while_open(&header, &alone, decoder.bytes().len() < bytes.len())
             {

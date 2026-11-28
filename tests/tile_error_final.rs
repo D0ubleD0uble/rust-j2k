@@ -35,8 +35,16 @@
 //! file decodes: [`a_poc_in_a_later_tile_part_can_clear_an_error_in_a_tile`]
 //! pins that.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
 #[path = "support/held.rs"]
 mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -247,7 +255,11 @@ impl Track {
     fn check(&mut self, decoder: &mut IncrementalDecoder, context: &str) {
         let lenient = decoder.options().clone().with_strict(false);
         let fed = decoder.bytes().to_vec();
-        let header = match decoder.header() {
+        let got = decoder.header();
+        // Both sides: a hold needs bytes that can change the error, and an
+        // error given must be one the read under the largest limit gives.
+        header_oracle::check(&got, &fed, &lenient, context);
+        let header = match got {
             Ok(None) => Phase::Incomplete,
             Ok(Some(_)) => {
                 if let Err(error) = read_header_with(&fed, &lenient) {
@@ -1011,6 +1023,7 @@ fn a_jp2_file_settles_once_no_box_after_the_codestream_can_be_read() {
             decoder.feed(&bytes);
             assert_eq!(error_of(&decoder.refine()), Some(tiles.clone()), "{name}");
             let header = decoder.header();
+            header_oracle::check(&header, &bytes, &lenient, &name);
             if !(header.is_ok() && held::lifted_by_bytes(&bytes, &lenient)) {
                 assert_eq!(
                     error_of(&header),
@@ -1257,6 +1270,7 @@ fn check_lone_byte(name: &str, codestream: &[u8], options: &DecodeOptions) {
             let mut decoder = IncrementalDecoder::new(lenient.clone()).expect("valid options");
             decoder.feed(&bytes);
             let got = decoder.header();
+            header_oracle::check(&got, &bytes, &lenient, &name);
             // The header read's refusal of a tile over a cap is held where
             // bytes that raise the limit take it away.
             if !(got.is_ok() && held::lifted_by_bytes(&bytes, &lenient)) {

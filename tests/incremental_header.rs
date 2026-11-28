@@ -741,6 +741,11 @@ fn each_header_with_the_fault_walk_kept_is_the_read_of_its_prefix() {
     let lenient = options.clone().with_strict(false);
     for (seed, (name, bytes, want)) in cases.iter().enumerate() {
         let mut rng = Rng(100 + seed as u64);
+        // Under the default limit the shared oracle checks both sides of
+        // each call (`check_refused`): a fault held is one a larger cap
+        // takes away, and one given is one it does not.
+        let default = DecodeOptions::default();
+        check_refused(name, bytes, &default, |_| rng.up_to(20), &[]);
         for most in [1, 20] {
             let refused = check_refused(name, bytes, &options, |_| rng.up_to(most), &[]);
             let seen: Vec<String> = refused.iter().map(|(got, _)| got.clone()).collect();

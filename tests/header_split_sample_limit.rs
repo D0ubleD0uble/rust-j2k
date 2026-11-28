@@ -553,3 +553,46 @@ fn header_holds_the_budget_stop_in_every_file_shape() {
         assert!(part_fault(got), "{name}: a ceiling");
     }
 }
+
+/// The grid of [`a_liftable_tile_before_one_past_the_address_space`] as a
+/// raw codestream fed in three pieces to one decoder: tile 1's tile-part of
+/// index 2, which the decode's parse refuses, and tile 0's; then tile 3's;
+/// then the `EOC`. On the first, the count refuses tile 0 over the default
+/// cap and meets the fault, and the count under the largest cap does not,
+/// so `header` holds it. Once tile 3 is in, the count under the largest cap
+/// refuses tile 3, past the address space, and meets the same fault, so
+/// `header` gives it, and gives it again once the `EOC` closes the
+/// codestream. So the answer kept for the largest cap is for the bytes it
+/// was counted on: one kept for the first piece and taken for the second
+/// would hold the fault still.
+#[test]
+fn the_answer_kept_for_the_largest_cap_is_for_the_bytes_it_was_counted_on() {
+    let (side, origin, tile) = (u32::MAX, (1 << 31) - 4096, 1 << 31);
+    let main = main_header([side, side, origin, origin, tile, tile, 0, 0], 4, 20, 0);
+    let options = DecodeOptions::default()
+        .with_strict(false)
+        .with_resolution_reduction(19);
+    let first = [
+        &main[..],
+        &synth::tile_part(1, 2, 3, &[], &[]),
+        &synth::tile_part(0, 0, 1, &[], &[]),
+    ]
+    .concat();
+    let second = [&first[..], &synth::tile_part(3, 0, 1, &[], &[])].concat();
+    let third = [&second[..], &[0xFF, 0xD9]].concat();
+    let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+    for (piece, (bytes, held)) in [(&first, true), (&second, false), (&third, false)]
+        .into_iter()
+        .enumerate()
+    {
+        decoder.feed(&bytes[decoder.bytes_fed()..]);
+        let at = format!("piece {piece}");
+        let got = inconsistent::checked(decoder.header());
+        header_oracle::check(&got, bytes, &options, &at);
+        if held {
+            assert!(matches!(got, Ok(Some(_))), "{at}: {got:?}");
+        } else {
+            assert!(matches!(&got, Err(Error::Codestream(_))), "{at}: {got:?}");
+        }
+    }
+}

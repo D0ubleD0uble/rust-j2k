@@ -15,8 +15,16 @@
 //! too short"), and each damaged-length file, with or without
 //! `-allow-partial`.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
 #[path = "support/held.rs"]
 mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -232,6 +240,10 @@ fn a_prefix_moves_from_ok_to_one_final_error() {
                 Err(error) => Err(error),
             };
             let got = decoder.header();
+            // Both sides: a hold needs bytes that can change the error, and
+            // an error given must be one the read under the largest limit
+            // gives too.
+            header_oracle::check(&got, prefix, &options(false), &format!("{name}, {length}"));
             // `header` holds an error the read meets only through a tile
             // over a cap, which bytes past the `EOC` raise.
             if !(matches!(got, Ok(Some(_)))

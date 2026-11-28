@@ -16,8 +16,16 @@
 
 #![cfg(feature = "__fuzz")]
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
 #[path = "support/held.rs"]
 mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -138,6 +146,7 @@ fn every_prefix_from_the_first_refusal_gives_one_message() {
             // meets only through a tile over a cap, which bytes past the
             // `EOC` raise.
             let got = decoder.header();
+            header_oracle::check(&got, prefix, &options(false), &format!("{name}, {length}"));
             let held = matches!(got, Ok(Some(_)))
                 && header.is_err()
                 && ((matches!(header, Err(Error::Limit(_))) && !held::closes(prefix))
