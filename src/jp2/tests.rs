@@ -24,12 +24,13 @@ mod uuid_info;
 
 thread_local! {
     /// The bytes of the whole top-level boxes the box walks have read on
-    /// this thread.
+    /// this thread, but for the `jp2c` box, which is sliced, not read.
     pub(crate) static BOX_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The bytes the walks after a `jp2c` box's start have stepped over on
     /// this thread: the main header and tile-parts where the codestream
-    /// ends ([`super::after::codestream_end`]), and the whole boxes after
-    /// it ([`super::boxes::walk_after_codestream`]).
+    /// ends ([`super::after::codestream_end`]), and the headers of the
+    /// whole boxes after it ([`super::boxes::walk_after_codestream_kept`]),
+    /// which is all the walk reads of them.
     pub(crate) static AFTER_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -1050,8 +1051,9 @@ fn the_walk_records_header_boxes_and_the_bytes_around_the_codestream() {
     assert_eq!(parsed.other.len(), 1);
     assert_eq!(parsed.other[0].payload, b"<before/>");
     assert_eq!(parsed.after_codestream.len(), 1);
-    assert_eq!(&parsed.after_codestream[0].kind, b"xml ");
-    assert_eq!(parsed.after_codestream[0].payload, b"<after/>");
+    let after = parsed.after_codestream.get(0).unwrap();
+    assert_eq!(&after.kind, b"xml ");
+    assert_eq!(after.payload, b"<after/>");
 }
 
 /// Before the codestream the walk keeps a record only of the boxes the
@@ -1098,15 +1100,17 @@ fn before_the_codestream_only_the_boxes_the_metadata_reads_are_kept() {
 
 /// The boxes after the codestream are held once when the two walks after it
 /// start at the same byte, and walked again only for a `jp2c` box longer
-/// than its codestream, whose padding the second walk skips.
+/// than its codestream, whose padding the second walk skips. Then only the
+/// walk the metadata reads, the second, holds the `xml ` box. A whole box
+/// of a type no reader reads there, such as `zzzz`, is not held.
 #[test]
 fn the_boxes_after_the_codestream_are_held_once() {
     let trailing = [bx(b"xml ", b"<after/>"), bx(b"zzzz", b"")].concat();
     let exact = [file(&[jp2_ftyp(), good_jp2h(), jp2c()]), trailing.clone()].concat();
     let parsed = super::parse(&exact, &crate::WorkLimit::Default).expect("parses");
     assert!(parsed.after_box.is_none(), "a second copy of the boxes");
-    assert_eq!(parsed.after_box().len(), 2);
-    assert_eq!(parsed.after_box()[0].payload, b"<after/>");
+    assert_eq!(parsed.after_box().len(), 1);
+    assert_eq!(parsed.after_box().get(0).unwrap().payload, b"<after/>");
 
     let padded = [
         file(&[
@@ -1118,11 +1122,13 @@ fn the_boxes_after_the_codestream_are_held_once() {
     ]
     .concat();
     let parsed = super::parse(&padded, &crate::WorkLimit::Default).expect("parses");
-    let after_box = parsed.after_box.as_deref().expect("a walk past the box");
-    assert_eq!(after_box.len(), 2);
-    assert_eq!(after_box[0].payload, b"<after/>");
-    // The zeros inside the box read as one box running to the end.
+    let after_box = parsed.after_box.as_ref().expect("a walk past the box");
+    assert_eq!(after_box.len(), 1);
+    assert_eq!(after_box.get(0).unwrap().payload, b"<after/>");
+    // The zeros inside the box read as one box running to the end, which
+    // is all the walk after the codestream holds.
     assert_eq!(parsed.after_codestream.len(), 1);
+    assert_eq!(&parsed.after_codestream.get(0).unwrap().kind, b"\0\0\0\0");
 }
 
 /// `ihdr.NC` is not held to `Csiz`: the codestream decides the image, as in
@@ -1572,5 +1578,91 @@ fn default_labels_stop_at_the_color_spaces_count() {
             labels.iter().all(|l| l.kind == ChannelType::Color),
             "{space:?}"
         );
+    }
+}
+
+/// The walks [`super::parse_boxes_kept`] keeps are for one `jp2c` box at
+/// one offset of an input that only grows. Kept over an input that breaks
+/// that in a way their key shows, they start again: a `jp2c` box that
+/// starts elsewhere in a longer file, and a shorter file, each give what a
+/// parse from the start gives. Each parse hands back what it was lent, as
+/// a header read does.
+#[test]
+fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
+    use super::{Walks, parse_boxes, parse_boxes_kept};
+    let siz = synth::siz_body([16, 8, 0, 0, 8, 8, 0, 0], &[[7, 1, 1]]);
+    let codestream = |parts: u8| {
+        let mut out = [
+            vec![0xFF, 0x4F],
+            synth::seg(0xFF51, &siz),
+            synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)),
+            synth::seg(0xFF5C, &synth::qcd_none_body(0, &[8])),
+        ]
+        .concat();
+        for tile in 0..2 {
+            for part in 0..parts {
+                // Data that reads as an 8-byte `free` box.
+                out.extend(synth::tile_part(tile, part, parts, &[], b"\0\0\0\x08free"));
+            }
+        }
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    };
+    let file = |before: &[Vec<u8>], codestream: &[u8], after: &[u8]| {
+        let mut out = synth::jp2_file(
+            &[
+                synth::ihdr_for(codestream),
+                synth::bx(b"colr", &synth::colr_enum(17)),
+            ],
+            before,
+            codestream,
+            &[],
+        );
+        out.extend_from_slice(after);
+        out
+    };
+    let xml = synth::bx(b"xml ", b"<a/>");
+    // Kept at the `EOC` of three tile-parts a tile: the walk is past
+    // where the codestream of one tile-part a tile ends.
+    let first = file(&[], &codestream(3), &xml);
+    let pairs = [
+        // The box starts 12 bytes on, in a longer file.
+        file(
+            &[synth::bx(b"free", &[0; 4])],
+            &codestream(1),
+            &[&xml[..], &[0; 200]].concat(),
+        ),
+        // A shorter file.
+        file(&[], &codestream(1), &xml),
+    ];
+    let work = crate::WorkLimit::default();
+    for (index, then) in pairs.iter().enumerate() {
+        assert_ne!(then.len(), first.len());
+        let mut walks = Walks::default();
+        let parsed = parse_boxes_kept(&first, &work, &mut walks).expect("parses");
+        walks.give_back(parsed);
+        assert_eq!(
+            format!("{:?}", parse_boxes_kept(then, &work, &mut walks)),
+            format!("{:?}", parse_boxes(then, &work)),
+            "pair {index}"
+        );
+    }
+    // A `jp2c` box that ends inside its codestream, before the last
+    // tile-part's data, read cut at each byte from the box's end and then
+    // whole: while the `EOC` is out, the walk after the codestream starts
+    // where the box ends and steps over that data as a `free` box, and once
+    // it is in, where the codestream ends, so it starts again.
+    let whole = codestream(3);
+    let cut = whole.len() - 10;
+    let short = [file(&[], &whole[..cut], &whole[cut..]), xml.clone()].concat();
+    let box_end = short.len() - xml.len() - (whole.len() - cut);
+    let fresh = format!("{:?}", parse_boxes(&short, &work));
+    for end in box_end..short.len() {
+        let mut walks = Walks::default();
+        if let Ok(parsed) = parse_boxes_kept(&short[..end], &work, &mut walks) {
+            walks.give_back(parsed);
+        }
+        let kept = parse_boxes_kept(&short, &work, &mut walks);
+        assert_eq!(format!("{kept:?}"), fresh, "cut at {end}");
     }
 }

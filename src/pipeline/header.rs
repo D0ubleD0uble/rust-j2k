@@ -89,7 +89,7 @@ fn read_header_from(
 fn read_header_cut(
     bytes: &[u8],
     options: &DecodeOptions,
-    kept: Option<&mut HeaderCache>,
+    mut kept: Option<&mut HeaderCache>,
     mut cut: Option<&mut KeptCut>,
     hold: bool,
 ) -> Result<Header> {
@@ -106,7 +106,10 @@ fn read_header_cut(
                 return Err(ended);
             }
         }
-        let prefix = match read_jp2_prefix(bytes, options, hold, cut.as_deref_mut()) {
+        let walks = kept
+            .as_deref_mut()
+            .map(|kept| &mut **kept.jp2.get_or_insert_default());
+        let prefix = match read_jp2_prefix(bytes, options, hold, cut.as_deref_mut(), walks) {
             Ok(prefix) => prefix,
             // A fault in a box before the codestream that more bytes can
             // change: the main header is not in, and may never be.
@@ -389,13 +392,14 @@ fn settle(
 ///
 /// A call that keeps keeps what it gives ([`KeptLargest`]), for the
 /// codestream, main header, selected area and reduction. That key holds the
-/// bytes of the codestream too: the codestream's start and length in an
-/// input that only grows. So where the codestream is the same whatever
-/// follows, as in a JP2 file whose codestream ends at its `EOC`, the count
-/// runs once. Where it grows, as a raw codestream does, the count goes on
-/// from what the last call kept of it ([`HeaderCache::largest_kept`]), as
-/// the count under the cap of the bytes so far does. It runs under the same
-/// budgets as that count.
+/// bytes of the codestream too: the codestream's start in an input that
+/// only grows, and where its tile-parts close at an `EOC`, or, until they
+/// do, its length ([`Extent`]). So where the codestream is closed, in a raw
+/// codestream as in a JP2 file, the count runs once, whatever bytes follow
+/// the `EOC`. Where it grows, the count goes on from what the last call
+/// kept of it ([`HeaderCache::kept`]), as the count under the cap of the
+/// bytes so far does: what it keeps does not depend on the cap. It runs
+/// under the same budgets as that count.
 #[allow(clippy::too_many_arguments)]
 fn largest_stop(
     bytes: &[u8],
@@ -409,10 +413,11 @@ fn largest_stop(
 ) -> Option<Error> {
     // `KeptLargest` is not keyed on `strict`: only reads with it off keep.
     debug_assert!(kept.is_none() || !strict);
-    let key = kept.as_ref().map(|&(_, start, main)| KeptLargest {
-        start,
-        len: bytes.len(),
-        main,
+    let mut kept = kept;
+    let key = kept.as_mut().map(|(cache, start, main)| KeptLargest {
+        start: *start,
+        extent: cache.extent(*start, bytes, parsed.main_header_len()),
+        main: *main,
         area: selection.area.image_rect(),
         reduction,
         stop: None,
@@ -434,9 +439,8 @@ fn largest_stop(
         );
         return settle(counted, faults, bytes, parsed, strict).map(|(stop, _)| stop);
     };
-    // The count keeps in `HeaderCache::kept`, so what it keeps for the
-    // largest cap is swapped in there, and the other count's back after.
-    std::mem::swap(&mut cache.kept, &mut cache.largest_kept);
+    // What the count keeps holds for any cap, so it goes on from what the
+    // count under the cap of the bytes so far kept, and keeps for it.
     let counted = count_geometry(
         bytes,
         parsed,
@@ -447,7 +451,6 @@ fn largest_stop(
         Some((&mut *cache, start, main)),
         faults,
     );
-    std::mem::swap(&mut cache.kept, &mut cache.largest_kept);
     let stop = settle(counted, faults, bytes, parsed, strict).map(|(stop, _)| stop);
     cache.largest = Some(Box::new(KeptLargest {
         stop: stop.clone(),
@@ -715,9 +718,12 @@ impl Over {
 /// the selection reads, the precincts and code-blocks of each tile counted
 /// under the main header, and what the count read of each tile-part that
 /// is whole in the input ([`Own`]), and, apart, the walk for the decode's
-/// error for the tile-parts ([`Faults`]), and where a header cut short
-/// stopped ([`KeptCut`]). The bytes fed only grow, so what a call found in
-/// them stays so, and a call gives what a read from the start gives. That
+/// error for the tile-parts ([`Faults`]), where a header cut short
+/// stopped ([`KeptCut`]), the walk to where the codestream ends that keys
+/// the count under the largest cap ([`KeptEnd`]), and in a JP2 file the
+/// walks past the boxes before the codestream ([`jp2::Walks`]). The bytes
+/// fed only grow, so what a call found in them stays so, and a call gives
+/// what a read from the start gives. That
 /// holds for every field here: any future way to truncate, reset or rewrite
 /// the bytes fed must clear the whole cache. [`MainKey`] checks the main
 /// header against a hash, and [`KeptCut`] checks the prefix it was kept for
@@ -734,9 +740,14 @@ pub(crate) struct HeaderCache {
     fault: Option<Box<KeptFault>>,
     /// What the count under the largest cap gave ([`largest_stop`]).
     largest: Option<Box<KeptLargest>>,
-    /// What that count keeps to go on from, as [`kept`](Self::kept) is for
-    /// the count under the cap of the bytes so far ([`largest_stop`]).
-    largest_kept: Option<Box<Kept>>,
+    /// Where the walk that finds where the codestream ends stopped, for
+    /// the key of [`largest`](Self::largest) ([`Extent`]).
+    end: Option<Box<KeptEnd>>,
+    /// In a JP2 file, where the walks past the boxes before the
+    /// codestream stopped ([`jp2::Walks`]). They depend on no option but
+    /// the packet work limit, which keys what depends on it, so a change of
+    /// options keeps them.
+    jp2: Option<Box<jp2::Walks>>,
     /// Where the last call stopped, if it found the main header cut short.
     /// It depends on no option, so a change of options keeps it.
     cut: Option<Box<KeptCut>>,
@@ -936,19 +947,20 @@ impl KeptCut {
 /// [`HeaderCache::largest`]: what [`settle`] gave for the count under the
 /// largest cap, and what it was kept for. The bytes fed only grow (see
 /// [`HeaderCache`]), so a codestream at the same start of the input and of
-/// the same length holds the same bytes, and that count gives the same on
-/// any longer input for the same codestream, main header, selected area and
-/// reduction. A codestream that grows, as a raw one does, is of another
-/// length at each call, so it does not reuse this. A header read keeps
-/// `strict` off, and the sample limit is the decoder's, so neither is
-/// keyed. The largest cap differs between calls only in the default limit
-/// it carries, which no error under it names: every cap refusal there is
-/// `AddressSpace`.
+/// the same [`Extent`] holds the same bytes as far as the count reads, and
+/// that count gives the same on any longer input for the same codestream,
+/// main header, selected area and reduction. A codestream that grows, as a
+/// raw one does until its `EOC`, is of another extent at each call, so it
+/// does not reuse this. A header read keeps `strict` off, and the sample
+/// limit is the decoder's, so neither is keyed. The largest cap differs
+/// between calls only in the default limit it carries, which no error
+/// under it names: every cap refusal there is `AddressSpace`.
 struct KeptLargest {
     /// Where the codestream starts in the input.
     start: usize,
-    /// The length of the codestream.
-    len: usize,
+    /// Where the codestream's tile-parts close, or its length until they
+    /// do.
+    extent: Extent,
     main: MainKey,
     area: codestream::markers::Rect,
     reduction: u8,
@@ -959,11 +971,42 @@ impl KeptLargest {
     /// Whether this was kept for what `key` is for.
     fn is_for(&self, key: &KeptLargest) -> bool {
         self.start == key.start
-            && self.len == key.len
+            && self.extent == key.extent
             && self.main == key.main
             && self.area == key.area
             && self.reduction == key.reduction
     }
+}
+
+/// How far a codestream's bytes reach, for the key of [`KeptLargest`].
+///
+/// A codestream whose tile-parts close at an `EOC` ends there: every
+/// tile-part ends before it by its `Psot`, so the count of the tiles and
+/// the walk for the decode's error for the tile-parts, which step from
+/// tile-part to tile-part by their `Psot`, stop at the `EOC` and read
+/// nothing after it, and in any longer input step through the same
+/// tile-parts, each whole. Bytes after the `EOC` then change neither, so
+/// such a codestream is keyed on where it ends. Any other is keyed on its
+/// length, which a codestream that grows changes at each call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// The tile-parts close at an `EOC` that ends this many bytes in.
+    Closed(usize),
+    /// They do not close in the bytes in, of this length.
+    Open(usize),
+}
+
+/// [`HeaderCache::end`]: the walk of the tile-parts by their `Psot` that
+/// finds where the codestream ends ([`jp2::EndWalk`]), from its first
+/// `SOT`, at `sot`, kept for the codestream at `start` of the input and
+/// `len` bytes long. A codestream at the same start in a longer input that
+/// is no shorter extends it, as the input only grows, so the walk goes on
+/// from there.
+struct KeptEnd {
+    start: usize,
+    sot: usize,
+    len: usize,
+    walk: jp2::EndWalk,
 }
 
 /// [`HeaderCache::fault`], and what it was kept for.
@@ -1049,13 +1092,35 @@ impl HeaderCache {
         self.kept = Some(kept);
     }
 
+    /// The [`Extent`] of the codestream `bytes`, which starts at `start` of
+    /// the input and has its first `SOT` at `sot`, the end of the main
+    /// header the count read, going on with the walk of its tile-parts from
+    /// where the last call left it ([`HeaderCache::end`]). The walk steps
+    /// from that `SOT` by `Psot`, as the count's walks do.
+    fn extent(&mut self, start: usize, bytes: &[u8], sot: usize) -> Extent {
+        let fresh = || KeptEnd {
+            start,
+            sot,
+            len: 0,
+            walk: jp2::EndWalk::tile_parts_from(sot),
+        };
+        let end = self.end.get_or_insert_with(|| Box::new(fresh())).as_mut();
+        if end.start != start || end.sot != sot || end.len > bytes.len() {
+            *end = fresh();
+        }
+        end.len = bytes.len();
+        match end.walk.closes_at(bytes) {
+            Some(at) => Extent::Closed(at),
+            None => Extent::Open(bytes.len()),
+        }
+    }
+
     /// Let go of what was kept for the selection and the reduction. The
     /// walk for the decode's error for the tile-parts depends on neither,
     /// and the header read always reads with `strict` off, so it is kept.
     pub(crate) fn clear_selection(&mut self) {
         self.kept = None;
         self.largest = None;
-        self.largest_kept = None;
     }
 
     /// The fault walk kept, if it was kept for a codestream at `start` of
@@ -1479,19 +1544,45 @@ pub(super) struct Jp2Prefix<'a> {
 /// The metadata fails only on an internal inconsistency, so it is not held.
 ///
 /// `cut` is what a header read keeps while the main header is cut short
-/// ([`KeptCut`]): the main header's parse goes on from there.
+/// ([`KeptCut`]): the main header's parse goes on from there. `walks` is
+/// what it keeps of the walks past the boxes before the codestream
+/// ([`jp2::Walks`]), which go on from there. The boxes they hold are lent
+/// to the parse and taken back once it is read, whatever it gives.
 pub(super) fn read_jp2_prefix<'a>(
     bytes: &'a [u8],
     options: &DecodeOptions,
     streamed: bool,
     cut: Option<&mut KeptCut>,
+    walks: Option<&mut jp2::Walks>,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
-    let file =
-        jp2::parse_boxes(bytes, &options.packet_work_limit).map_err(|fault| jp2::BoxFault {
-            open: streamed && fault.open,
-            ..fault
-        })?;
-    jp2::check_box_layout(&file)?;
+    let work = &options.packet_work_limit;
+    let open = |fault: jp2::BoxFault| jp2::BoxFault {
+        open: streamed && fault.open,
+        ..fault
+    };
+    match walks {
+        Some(walks) => {
+            let file = jp2::parse_boxes_kept(bytes, work, walks).map_err(open)?;
+            let prefix = read_jp2_file(bytes, options, streamed, cut, &file);
+            walks.give_back(file);
+            prefix
+        }
+        None => {
+            let file = jp2::parse_boxes(bytes, work).map_err(open)?;
+            read_jp2_file(bytes, options, streamed, cut, &file)
+        }
+    }
+}
+
+/// [`read_jp2_prefix`] past the parse of the boxes, `file`.
+fn read_jp2_file<'a>(
+    bytes: &'a [u8],
+    options: &DecodeOptions,
+    streamed: bool,
+    cut: Option<&mut KeptCut>,
+    file: &jp2::Jp2File<'a>,
+) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
+    jp2::check_box_layout(file)?;
     let parsed = match cut {
         Some(cut) => {
             // The boxes before the codestream are read and pass, and more
@@ -1561,18 +1652,18 @@ pub(super) fn read_jp2_prefix<'a>(
         raw_channels,
         jp2::is_jph(&file.file_type),
     )?;
-    let mut held = match jp2::check_after_codestream(&file, raw_channels) {
+    let mut held = match jp2::check_after_codestream(file, raw_channels) {
         Err(fault) if streamed && fault.open => Some(fault.error),
         checked => {
             checked.map_err(|fault| fault.error)?;
             None
         }
     };
-    let mut metadata = jp2::metadata(&file, &plans, siz)?;
+    let mut metadata = jp2::metadata(file, &plans, siz)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }
-    let hold = Hold::of(&file);
+    let hold = Hold::of(file);
     let srgb = match options.color {
         ColorOutput::AsCoded => None,
         ColorOutput::Srgb => match plan_srgb_step(&metadata, &plans, &selection, siz, options, cap)
@@ -2295,12 +2386,7 @@ mod tests {
     #[test]
     fn the_count_under_the_largest_cap_is_kept() {
         use crate::synth;
-        let siz = synth::siz_body([512, 512, 0, 0, 16, 16, 0, 0], &vec![[7, 1, 1]; 1024]);
-        let mut codestream = [vec![0xFF, 0x4F], synth::seg(0xFF51, &siz)].concat();
-        codestream.extend(synth::seg(0xFF52, &synth::cod_body(1, 5, 4, 0)));
-        codestream.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[9; 16])));
-        codestream.extend(synth::tile_part(28, 2, 3, &[], &[]));
-        codestream.extend([0xFF, 0xD9]);
+        let codestream = budget_then_tile_part_fault();
         let header = [
             synth::ihdr_for(&codestream),
             synth::bx(b"colr", &synth::colr_enum(16)),
@@ -2334,5 +2420,124 @@ mod tests {
         assert!(kept.largest.is_some());
         kept.clear_selection();
         assert!(kept.largest.is_none());
+    }
+
+    /// The codestream of [`the_count_under_the_largest_cap_is_kept`]: 1024
+    /// tiles of 16 x 16, each of 1024 components under 5 levels, and one
+    /// tile-part, tile 28's of index 2, which the decode's parse refuses,
+    /// then the `EOC`.
+    fn budget_then_tile_part_fault() -> Vec<u8> {
+        use crate::synth;
+        let siz = synth::siz_body([512, 512, 0, 0, 16, 16, 0, 0], &vec![[7, 1, 1]; 1024]);
+        let mut codestream = [vec![0xFF, 0x4F], synth::seg(0xFF51, &siz)].concat();
+        codestream.extend(synth::seg(0xFF52, &synth::cod_body(1, 5, 4, 0)));
+        codestream.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[9; 16])));
+        codestream.extend(synth::tile_part(28, 2, 3, &[], &[]));
+        codestream.extend([0xFF, 0xD9]);
+        codestream
+    }
+
+    /// The same as a raw codestream, with a byte more after its `EOC` at
+    /// each call: the count under the largest cap is keyed on where the
+    /// tile-parts close, not on the length of the input ([`Extent`]), so it
+    /// runs once, and each call gives what a read from the start gives.
+    /// (`the_answer_kept_for_the_largest_cap_is_for_the_bytes_it_was_counted_on`
+    /// holds a codestream that grows to a count at each call.)
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_count_under_the_largest_cap_is_kept_past_a_raw_eoc() {
+        let mut bytes = budget_then_tile_part_fault();
+        let options = DecodeOptions::default().with_strict(false);
+        let counts = || LARGEST_COUNTS.with(|counts| counts.replace(0));
+        let mut kept = HeaderCache::default();
+        counts();
+        for call in 0..6 {
+            let read = read_header_streamed(&bytes, &options, Some(&mut kept));
+            let fresh = read_header_streamed(&bytes, &options, None);
+            assert_eq!(format!("{read:?}"), format!("{fresh:?}"), "call {call}");
+            // The stop is held, as in the JP2 file.
+            assert!(read.is_ok(), "call {call}: {read:?}");
+            bytes.push(call);
+        }
+        // One count kept over the calls, and one for each read from the
+        // start.
+        assert_eq!(counts(), 1 + 6);
+    }
+
+    /// The same codestream before its `EOC`, a byte longer at each call:
+    /// the tile-parts do not close, so the count is keyed on the length
+    /// ([`Extent::Open`]) and runs again at each call, as the bytes it
+    /// reads may differ, and each call gives what a read from the start
+    /// gives.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_count_under_the_largest_cap_runs_again_on_a_codestream_that_grows() {
+        let mut bytes = budget_then_tile_part_fault();
+        bytes.truncate(bytes.len() - 2);
+        let options = DecodeOptions::default().with_strict(false);
+        let counts = || LARGEST_COUNTS.with(|counts| counts.replace(0));
+        let mut kept = HeaderCache::default();
+        counts();
+        for call in 0..4 {
+            let read = read_header_streamed(&bytes, &options, Some(&mut kept));
+            let fresh = read_header_streamed(&bytes, &options, None);
+            assert_eq!(format!("{read:?}"), format!("{fresh:?}"), "call {call}");
+            assert!(read.is_ok(), "call {call}: {read:?}");
+            bytes.push(0);
+        }
+        // A count at each call over the kept cache, and one for each read
+        // from the start.
+        assert_eq!(counts(), 4 + 4);
+    }
+
+    /// The walk [`HeaderCache::extent`] keeps is for one codestream start,
+    /// first `SOT` and an input that only grows. Kept over a codestream
+    /// that breaks that in a way its key shows, it starts again: one at
+    /// another start, one whose first `SOT` is elsewhere, and a shorter
+    /// one, each read after a codestream whose `EOC` is elsewhere, give
+    /// what a fresh cache gives.
+    #[test]
+    fn the_walk_to_the_codestream_end_starts_again_for_another_codestream() {
+        use crate::synth;
+        let siz = synth::siz_body([16, 8, 0, 0, 8, 8, 0, 0], &[[7, 1, 1]]);
+        let codestream = |comment: bool, data: usize| {
+            let mut out = [
+                vec![0xFF, 0x4F],
+                synth::seg(0xFF51, &siz),
+                synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)),
+                synth::seg(0xFF5C, &synth::qcd_none_body(0, &[8])),
+            ]
+            .concat();
+            if comment {
+                out.extend(synth::seg(0xFF64, &[0, 1, b'a', b'b']));
+            }
+            let sot = out.len();
+            for tile in 0..2 {
+                out.extend(synth::tile_part(tile, 0, 1, &[], &vec![0; data]));
+            }
+            out.extend_from_slice(&[0xFF, 0xD9]);
+            (out, sot)
+        };
+        let (short, sot) = codestream(false, 2);
+        let (long, _) = codestream(false, 9);
+        let (other, other_sot) = codestream(true, 9);
+        assert_ne!(sot, other_sot);
+        let cases = [
+            ((0, &short, sot), (4, &long, sot)),
+            ((0, &short, sot), (0, &other, other_sot)),
+            ((0, &long, sot), (0, &short, sot)),
+        ];
+        for (index, ((start, first, first_sot), (then_start, then, then_sot))) in
+            cases.into_iter().enumerate()
+        {
+            let mut cache = HeaderCache::default();
+            cache.extent(start, first, first_sot);
+            let fresh = HeaderCache::default().extent(then_start, then, then_sot);
+            assert_eq!(
+                cache.extent(then_start, then, then_sot),
+                fresh,
+                "case {index}"
+            );
+        }
     }
 }

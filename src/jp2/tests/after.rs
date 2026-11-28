@@ -892,26 +892,141 @@ fn the_walk_to_the_end_goes_on_from_where_it_stopped() {
     for (index, (bytes, open)) in codestreams.iter().enumerate() {
         let feeds: Vec<Option<usize>> = [Some(1), Some(7)].into_iter().chain([None; 16]).collect();
         for piece in feeds {
-            let mut walk = Some(EndWalk::default());
+            // Kept over every prefix, past an end or a fault too: the walk
+            // stops at the step that found it, which finds it again.
+            let mut kept = EndWalk::default();
+            let mut fresh = End::Unknown;
             let mut len = 0;
             while len < bytes.len() {
                 let step = piece.unwrap_or_else(|| 1 + (next() % 9) as usize);
                 len = (len + step).min(bytes.len());
                 let mut from_start = EndWalk::default();
-                let fresh = codestream_end_from(&bytes[..len], &mut from_start);
+                fresh = codestream_end_from(&bytes[..len], &mut from_start);
                 assert_eq!(fresh, codestream_end(&bytes[..len]));
-                if let Some(kept) = &mut walk {
-                    let resumed = codestream_end_from(&bytes[..len], kept);
-                    assert_eq!(resumed, fresh, "codestream {index} at {len}");
-                    if fresh == End::Unknown {
-                        assert_eq!(*kept, from_start, "codestream {index} at {len}");
-                    }
-                }
-                if fresh != End::Unknown {
-                    walk = None;
-                }
+                let resumed = codestream_end_from(&bytes[..len], &mut kept);
+                assert_eq!(resumed, fresh, "codestream {index} at {len}");
+                assert_eq!(kept, from_start, "codestream {index} at {len}");
             }
-            assert_eq!(walk.is_some(), *open, "codestream {index}");
+            assert_eq!(fresh == End::Unknown, *open, "codestream {index}");
+        }
+    }
+}
+
+/// The walk of the boxes after the codestream, kept over prefixes of the
+/// same bytes ([`walk_after_codestream_kept`]), gives on each what a walk
+/// from the start gives: the same boxes held, fault, `open` and `ended`.
+/// The boxes are of every shape the walk tells apart: whole, of a type
+/// held or not, of an `XLBox`, of length 0, shorter than their header, cut
+/// short by the end of the input with a type OpenJPEG reads or not, of an
+/// `XLBox` of 2^32 or more, and a `jp2c`. They are fed a byte at a time,
+/// in pieces of 5 bytes, and in pieces of 1 to 19 bytes drawn at random.
+/// Each is walked holding the boxes the metadata copies, handing those
+/// [`after::check`](crate::jp2::after::check) reads to `fold`, or both:
+/// the boxes handed over the calls are those a walk from the start hands.
+/// A walk kept for another start, or that holds or hands otherwise, goes
+/// on from no box it kept.
+#[test]
+fn the_walk_after_the_codestream_goes_on_from_where_it_stopped() {
+    use crate::jp2::boxes::{AfterWalk, walk_after_codestream_kept};
+    let xl = |kind: &[u8; 4], high: u32, payload: &[u8]| {
+        let mut out = vec![0, 0, 0, 1];
+        out.extend_from_slice(kind);
+        out.extend_from_slice(&high.to_be_bytes());
+        out.extend_from_slice(&(16 + payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(payload);
+        out
+    };
+    let whole = [
+        bx(b"free", &[0; 5]),
+        bx(b"xml ", b"<a/>"),
+        bx(b"colr", &[1, 0, 0, 0, 0, 0, 16]),
+        bx(b"zzzz", b""),
+        xl(b"uuid", 0, &[7; 17]),
+        bx(b"jp2h", &bx(b"ihdr", &[0; 14])),
+        xl(b"free", 0, &[]),
+        bx(b"uuid", &[1; 15]),
+        bx(b"rreq", &[0]),
+        bx(b"ihdr", &[0; 14]),
+        bx(b"rreq", &[1]),
+        bx(b"bpcc", &[7]),
+    ]
+    .concat();
+    let ends: [&[u8]; 9] = [
+        b"",
+        b"\0\0\0\0colr\x01\0\0\0\0\0\x10",
+        b"\0\0\0\0xml <b/>",
+        b"\0\0\0\x03free",
+        b"\0\0\x10\0colr\x01\0",
+        b"\0\0\x10\0free\0\0",
+        b"\0\0\0\x01free\0\0\0\x01\0\0\0\x10",
+        b"\0\0\0\x10jp2c\0\0\0\0\0\0\0\0",
+        b"\0\0\0\x01xml \0\0\0\0\0\0",
+    ];
+    let mut state = 0x747u64;
+    let mut next = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    for (index, end) in ends.iter().enumerate() {
+        let bytes = [&whole[..], end, &bx(b"xml ", b"<c/>")].concat();
+        let feeds: Vec<Option<usize>> = [Some(1), Some(5)].into_iter().chain([None; 8]).collect();
+        for piece in feeds {
+            for (reports, checks) in [(true, false), (false, true), (true, true)] {
+                let walk = |bytes: &[u8], kept: &mut AfterWalk| {
+                    let after = walk_after_codestream_kept(bytes, 3, reports, checks, kept);
+                    let shown = format!("{after:?}");
+                    kept.give_back(after.boxes);
+                    (shown, std::mem::take(&mut kept.unchecked))
+                };
+                let mut kept = AfterWalk::default();
+                // The boxes handed to `fold` over the calls so far.
+                let mut unchecked = Vec::new();
+                let mut len = 0;
+                while len < bytes.len() {
+                    let step = piece.unwrap_or_else(|| 1 + (next() % 19) as usize);
+                    len = (len + step).min(bytes.len());
+                    let fresh = walk(&bytes[..len], &mut AfterWalk::default());
+                    let (resumed, more) = walk(&bytes[..len], &mut kept);
+                    unchecked.extend(more);
+                    assert_eq!(resumed, fresh.0, "end {index} at {len}");
+                    assert_eq!(unchecked, fresh.1, "end {index} at {len}");
+                }
+                // Kept for a walk from offset 3, so one from 4 starts again,
+                // and so does one that reports or checks otherwise.
+                let moved = walk_after_codestream_kept(&bytes[1..], 4, reports, checks, &mut kept);
+                assert_eq!(
+                    format!("{moved:?}"),
+                    format!(
+                        "{:?}",
+                        walk_after_codestream_kept(
+                            &bytes[1..],
+                            4,
+                            reports,
+                            checks,
+                            &mut AfterWalk::default()
+                        )
+                    ),
+                    "end {index}"
+                );
+                let other = walk_after_codestream_kept(&bytes, 4, !reports, checks, &mut kept);
+                assert_eq!(
+                    format!("{other:?}"),
+                    format!(
+                        "{:?}",
+                        walk_after_codestream_kept(
+                            &bytes,
+                            4,
+                            !reports,
+                            checks,
+                            &mut AfterWalk::default()
+                        )
+                    ),
+                    "end {index}"
+                );
+            }
         }
     }
 }

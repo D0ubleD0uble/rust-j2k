@@ -195,7 +195,15 @@ pub struct IncrementalDecoder {
     options: DecodeOptions,
     /// The same options with `strict` off, which `refine` decodes under.
     lenient: DecodeOptions,
-    /// The bytes fed so far.
+    /// The bytes fed so far. They only grow: `feed` appends and nothing
+    /// else changes them. Every field below rests on that, as each holds
+    /// what calls found in a prefix of the bytes, which stays so in a
+    /// longer input: `tried`, `decoded`, `spent` and its packet walks,
+    /// `refused`, `refused_by_repeats`, `repeat_bound`, `failed` and all of
+    /// [`header_kept`](Self::header_kept). A way to truncate, reset or
+    /// rewrite the bytes must reset every one of them. Only a debug build
+    /// checks it, by a sample of the bytes a cut main header was kept for
+    /// (`KeptCut::holds_for`).
     bytes: Vec<u8>,
     /// How many bytes had been fed at the last refine that decoded, or
     /// tried to: the next one waits for twice as many.
@@ -425,11 +433,18 @@ impl IncrementalDecoder {
     /// 13 MB at most under the 65536 segments a main header may have.
     ///
     /// Once the main header is whole, each call parses it again (its `PPM`
-    /// data included), and in a JP2 file reads the boxes before the
-    /// codestream again, so a call costs the main header plus the
-    /// tile-parts fed since. A caller who feeds a file with a large main
-    /// header in small pieces can stop calling `header` once it has a
-    /// header, or call it less often. For the
+    /// data included). In a JP2 file it also reads the boxes before the
+    /// codestream again, and copies into the metadata the boxes after it
+    /// that the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the
+    /// first `rreq`). The walk that finds where the codestream ends and the
+    /// walk of the boxes after it go on from where the last call left them,
+    /// and the header boxes after the codestream (`colr`, `jp2h` and the
+    /// like) are read once, as the walk reaches them. So a call costs the
+    /// main header, the boxes before the codestream, the copy of the boxes
+    /// after it that the metadata reports, and a last box of length 0,
+    /// plus the tile-parts and boxes fed since. A caller who feeds a file
+    /// with a large main header, or many such boxes, in small pieces can
+    /// stop calling `header` once it has a header, or call it less often. For the
     /// tiles over a cap under it, the decoder keeps what the last call
     /// found: the walk of the tile-parts and the counts of the tiles' own
     /// headers. A call goes on from there, so the calls after each feed walk
@@ -451,15 +466,27 @@ impl IncrementalDecoder {
     /// header and a byte for each other tile, plus a key of the main
     /// header (not a copy of it), is held until the options change, which
     /// drops it. Where a call checks a stop against the count under the
-    /// largest cap, that count is kept the same way, and its answer too,
-    /// so what is kept can double. The walk for the decode's error, once it has run, is kept
+    /// largest cap, that count goes on from the same kept walk and counts,
+    /// and its answer is kept while the codestream ends at the same place
+    /// (its `EOC`, or with no end found yet the end of the bytes fed), so
+    /// bytes after the `EOC` do not count it again; the walk that finds
+    /// that place is kept with it, a few dozen bytes, over a change of
+    /// options. The walk for the decode's error, once it has run, is kept
     /// over a change of options, as it depends on none of them, with its
     /// heap as `read_header_with` documents it (up to 14 bytes a tile of
     /// the grid, and the coding of each tile that later tile-parts restate
-    /// with headers that differ). Nothing is
+    /// with headers that differ). For the tiles, nothing is
     /// kept for a file whose tiles' sizes show them within the caps;
-    /// otherwise a few hundred bytes, plus the counts above. A call made
-    /// while another thread is in one reads from the start.
+    /// otherwise a few hundred bytes, plus the counts above. In a JP2 file
+    /// the walks past the boxes before the codestream are kept from the
+    /// first call, a change of options included, for as long as the
+    /// decoder lives: a few hundred bytes, and a record of 24 bytes for
+    /// each box after the codestream that the metadata reports, held in a
+    /// list that grows by doubling, so up to 48 bytes such a box. On a file
+    /// of a million 8-byte `xml ` boxes after its codestream that is 25 MB,
+    /// three bytes for each byte of them; each header the calls return
+    /// holds a copy of each of those boxes too.
+    /// A call made while another thread is in one reads from the start.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is

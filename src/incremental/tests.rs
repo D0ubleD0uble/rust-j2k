@@ -2776,3 +2776,314 @@ fn a_fault_before_a_box_of_length_0_past_2_32_bytes_is_final() {
         assert_eq!(refined, whole, "{name}");
     }
 }
+
+/// A codestream of `tiles` tiles of 8 x 8 in a row, of one component and
+/// no wavelet levels, each in `parts` tile-parts with no data, then `EOC`:
+/// 14 bytes a tile-part.
+fn empty_tile_parts(tiles: u16, parts: u8) -> Vec<u8> {
+    use crate::synth;
+    let width = 8 * u32::from(tiles);
+    let siz = synth::siz_body([width, 8, 0, 0, 8, 8, 0, 0], &[[7, 1, 1]]);
+    let mut bytes = [
+        vec![0xFF, 0x4F],
+        synth::seg(0xFF51, &siz),
+        synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)),
+        synth::seg(0xFF5C, &synth::qcd_none_body(0, &[8])),
+    ]
+    .concat();
+    for tile in 0..tiles {
+        for part in 0..parts {
+            bytes.extend(synth::tile_part(tile, part, parts, &[], &[]));
+        }
+    }
+    bytes.extend_from_slice(&[0xFF, 0xD9]);
+    bytes
+}
+
+/// A JP2 file of `codestream` in a `jp2c` box of its length, then
+/// `trailing`.
+fn jp2_then(codestream: &[u8], trailing: &[u8]) -> Vec<u8> {
+    use crate::synth;
+    let mut bytes = synth::jp2_file(
+        &[
+            synth::ihdr_for(codestream),
+            synth::bx(b"colr", &synth::colr_enum(17)),
+        ],
+        &[],
+        codestream,
+        &[],
+    );
+    bytes.extend_from_slice(trailing);
+    bytes
+}
+
+/// `header` after each 4 KiB fed of a JP2 file goes on with the walks past
+/// the boxes before the codestream from where the last call left them: the
+/// walk of the tile-parts that finds where the codestream ends, and the
+/// walk of the boxes after it. So the calls step over the tile-parts and
+/// those boxes about once in all, on a file of 20,000 tile-parts with no
+/// data and a `colr` of length 0 after them, and on one of 40,000 `free`
+/// boxes of 8 bytes after its codestream. Each call gives what a read from
+/// the start gives.
+#[test]
+fn header_calls_on_a_growing_jp2_walk_the_tile_parts_and_the_boxes_after_once() {
+    use crate::synth;
+    let colr = [
+        &b"\0\0\0\0colr"[..],
+        &synth::colr_enum(16),
+        &vec![0; 64 << 10],
+    ]
+    .concat();
+    let free: Vec<u8> = (0..40_000).flat_map(|_| synth::bx(b"free", &[])).collect();
+    for (name, bytes) in [
+        ("tile-parts", jp2_then(&empty_tile_parts(100, 200), &colr)),
+        ("free boxes", jp2_then(&empty_tile_parts(4, 4), &free)),
+    ] {
+        let spent = header_walk_after_each_feed(&bytes, 4096);
+        let len = bytes.len() as u64;
+        println!("{name}: {len} bytes, {spent} walked");
+        assert!(spent <= 2 * len, "{name}: {spent} bytes walked for {len}");
+    }
+}
+
+/// splitmix64, for the inputs and piece schedules of
+/// [`header_calls_give_what_a_fresh_decoder_gives`].
+struct Mix(u64);
+
+impl Mix {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `n`, which must not be 0.
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// A file for [`header_calls_give_what_a_fresh_decoder_gives`]: a
+/// codestream of a few tiles in a few tile-parts each, its last tile-part
+/// sometimes of `Psot = 0`, sometimes with no `EOC` or a bit flipped; raw,
+/// with bytes after it at times, or in a JP2 file whose `jp2c` box is of
+/// its length, longer, of length 0 or of an `XLBox`, followed by boxes of
+/// the shapes the walk after the codestream tells apart: whole, of length
+/// 0, shorter than their header, cut short by the end of the file, and a
+/// `jp2c`.
+fn random_file(mix: &mut Mix) -> Vec<u8> {
+    use crate::synth;
+    let tiles = 1 + mix.below(4) as u16;
+    let parts = 1 + mix.below(3) as u8;
+    let siz = synth::siz_body([8 * u32::from(tiles), 8, 0, 0, 8, 8, 0, 0], &[[7, 1, 1]]);
+    let mut codestream = [
+        vec![0xFF, 0x4F],
+        synth::seg(0xFF51, &siz),
+        synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)),
+        synth::seg(0xFF5C, &synth::qcd_none_body(0, &[8])),
+    ]
+    .concat();
+    let mut last = 0;
+    for tile in 0..tiles {
+        for part in 0..parts {
+            last = codestream.len();
+            let data = vec![0; mix.below(3)];
+            codestream.extend(synth::tile_part(tile, part, parts, &[], &data));
+        }
+    }
+    if mix.below(5) == 0 {
+        // `Psot` 0: the last tile-part runs to the end.
+        codestream[last + 6..last + 10].fill(0);
+    }
+    // Of the codestream before any bit is flipped, which `ihdr_for` reads.
+    let ihdr = synth::ihdr_for(&codestream);
+    match mix.below(6) {
+        0 => {}
+        1 => {
+            let at = mix.below(codestream.len());
+            codestream[at] ^= 1 << mix.below(8);
+            codestream.extend_from_slice(&[0xFF, 0xD9]);
+        }
+        _ => codestream.extend_from_slice(&[0xFF, 0xD9]),
+    }
+    let junk =
+        |mix: &mut Mix| -> Vec<u8> { (0..mix.below(24)).map(|_| mix.next() as u8).collect() };
+    if mix.below(3) == 0 {
+        if mix.below(2) == 0 {
+            codestream.extend(junk(mix));
+        }
+        return codestream;
+    }
+    let mut file = synth::jp2_file(
+        &[ihdr, synth::bx(b"colr", &synth::colr_enum(17))],
+        &[],
+        &[],
+        &[],
+    );
+    // The empty `jp2c` box the file ends with, replaced.
+    file.truncate(file.len() - 8);
+    match mix.below(5) {
+        0 => file.extend(synth::bx(b"jp2c", &[&codestream[..], &[0; 6]].concat())),
+        1 => {
+            file.extend_from_slice(b"\0\0\0\0jp2c");
+            file.extend_from_slice(&codestream);
+        }
+        2 => {
+            file.extend_from_slice(b"\0\0\0\x01jp2c");
+            file.extend_from_slice(&(16 + codestream.len() as u64).to_be_bytes());
+            file.extend_from_slice(&codestream);
+        }
+        _ => file.extend(synth::bx(b"jp2c", &codestream)),
+    }
+    for _ in 0..mix.below(7) {
+        let pick = mix.below(14);
+        let body = junk(mix);
+        let (whole, kind): (bool, &[u8; 4]) = match pick {
+            0..=2 => (true, b"free"),
+            3 => (true, b"xml "),
+            4 => (true, b"uuid"),
+            5 => (true, b"rreq"),
+            6 => (true, b"jp2h"),
+            7 => (true, b"colr"),
+            8 => (false, b"colr"),
+            9 => (false, b"xml "),
+            10 => (false, b"free"),
+            _ => (true, b"jp2c"),
+        };
+        match (pick, whole) {
+            (7, _) if mix.below(2) == 0 => file.extend(synth::bx(kind, &synth::colr_enum(16))),
+            (_, true) => file.extend(synth::bx(kind, &body)),
+            // A box of length 0, the last.
+            (_, false) => {
+                file.extend_from_slice(&[0, 0, 0, 0]);
+                file.extend_from_slice(kind);
+                file.extend(synth::colr_enum(16));
+                file.extend(body);
+                break;
+            }
+        }
+        match mix.below(12) {
+            // Shorter than its header.
+            0 => file.extend_from_slice(b"\0\0\0\x03free"),
+            // Cut short by the end of the file.
+            1 => file.extend_from_slice(b"\0\0\x10\0colr\x01\0"),
+            2 => file.extend_from_slice(b"\0\0\x10\0free\0\0"),
+            _ => continue,
+        }
+        break;
+    }
+    file
+}
+
+/// Feed `bytes` in pieces of 1 to `most` bytes drawn from `mix`, or of
+/// `step(fed)` bytes, and check that `header` after each feed gives what a
+/// fresh decoder of the same bytes and options gives on its first call,
+/// with the reduction flipped between 0 and 1 after one feed in
+/// `flip_every` (never for 0). Returns how many calls gave a header,
+/// `None` and an error.
+fn header_matches_a_fresh_decoder(
+    name: &str,
+    bytes: &[u8],
+    mut step: impl FnMut(usize) -> usize,
+    mut flip: impl FnMut() -> bool,
+) -> [usize; 3] {
+    let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+    let (mut fed, mut calls) = (0, [0; 3]);
+    while fed < bytes.len() {
+        let to = (fed + step(fed).max(1)).min(bytes.len());
+        decoder.feed(&bytes[fed..to]);
+        fed = to;
+        if flip() {
+            let levels = u8::from(decoder.options().resolution_reduction == 0);
+            decoder.set_resolution_reduction(levels).unwrap();
+        }
+        let mut fresh = IncrementalDecoder::new(decoder.options().clone()).unwrap();
+        fresh.feed(&bytes[..fed]);
+        let got = decoder.header();
+        assert_eq!(
+            format!("{got:?}"),
+            format!("{:?}", fresh.header()),
+            "{name}, at {fed} of {}",
+            bytes.len()
+        );
+        calls[match got {
+            Ok(Some(_)) => 0,
+            Ok(None) => 1,
+            Err(_) => 2,
+        }] += 1;
+    }
+    calls
+}
+
+/// Over generated files of every shape [`random_file`] makes, fed in pieces
+/// of one byte, of up to 64 and of up to a third of the file, `header`
+/// after each feed gives what a fresh decoder of the same bytes and options
+/// gives on its first call, with the reduction set or cleared now and
+/// then. The calls go on from what the last one kept: the walks past the
+/// boxes before the codestream and the counts' keys.
+#[test]
+fn header_calls_give_what_a_fresh_decoder_gives() {
+    let mut mix = Mix(0x5eed_0747);
+    let mut calls = [0; 3];
+    for case in 0..240 {
+        let bytes = random_file(&mut mix);
+        let schedules: &[usize] = if case % 4 == 0 { &[1, 64, 0] } else { &[64, 0] };
+        for &most in schedules {
+            let most = if most == 0 {
+                (bytes.len() / 3).max(1)
+            } else {
+                most
+            };
+            let mut draw = Mix(mix.next());
+            let mut flips = Mix(mix.next());
+            let made = header_matches_a_fresh_decoder(
+                &format!("case {case}, pieces up to {most}"),
+                &bytes,
+                |_| 1 + draw.below(most),
+                || flips.below(16) == 0,
+            );
+            for (all, more) in calls.iter_mut().zip(made) {
+                *all += more;
+            }
+        }
+    }
+    // Headers, `None` and errors, each often enough to be tested.
+    println!("{calls:?}");
+    assert!(calls.iter().all(|&made| made > 1000), "{calls:?}");
+}
+
+/// Every committed seed and file under `tests/fixtures/incremental`, read
+/// as the file itself, and for a `header_split` seed also the file after
+/// its 12 control bytes, fed in pieces of 1, 7 and 61 bytes and in pieces
+/// that double: `header` after each feed gives what a fresh decoder of the
+/// same bytes gives on its first call.
+#[test]
+fn header_calls_on_the_incremental_seeds_give_what_a_fresh_decoder_gives() {
+    let dir = format!("{}/tests/fixtures/incremental", env!("CARGO_MANIFEST_DIR"));
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 25, "{} files", paths.len());
+    for path in &paths {
+        let whole = std::fs::read(path).unwrap();
+        let name = path.display().to_string();
+        let mut files = vec![&whole[..]];
+        if name.contains("header_split_") {
+            files.extend(whole.get(12..));
+        }
+        for bytes in files {
+            for piece in [1, 7, 61, 0] {
+                header_matches_a_fresh_decoder(
+                    &format!("{name}, pieces of {piece}"),
+                    bytes,
+                    |fed| if piece == 0 { fed } else { piece },
+                    || false,
+                );
+            }
+        }
+    }
+}

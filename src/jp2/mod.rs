@@ -36,7 +36,7 @@
 //! `jp2c`. OpenJPEG does not use that box's length: the codestream ends where
 //! its tile-parts end ([`after::codestream_end`]), and the boxes from there on
 //! are walked and read as OpenJPEG reads them once it has decoded the
-//! codestream ([`boxes::walk_after_codestream`], [`after::check`]). When the
+//! codestream ([`boxes::walk_after_codestream_kept`], [`after::check`]). When the
 //! last tile-part has `Psot = 0`, its length does not say where it ends, and
 //! the box's end is used when that tile's packets end exactly there
 //! ([`locate_codestream`]). The two
@@ -88,7 +88,7 @@ use crate::codestream::markers::Siz;
 use crate::{Component, ComponentInfo, Error, Result, WorkLimit};
 use after::End;
 pub(crate) use after::EndWalk;
-use boxes::{Boxes, Jp2Box, type_name, walk_after_codestream};
+use boxes::{AfterWalk, BoxList, Boxes, Jp2Box, type_name, walk_after_codestream_kept};
 use channels::ChannelPlan;
 pub(crate) use header::is_jph;
 use header::{Jp2Header, check_file_type};
@@ -135,11 +135,17 @@ pub(crate) struct Jp2File<'a> {
     /// are skipped without a record, so padding of such boxes holds no
     /// memory.
     pub(crate) other: Vec<Jp2Box<'a>>,
-    /// The whole boxes after the codestream, from just after its last
+    /// The boxes after the codestream, from just after its last
     /// tile-part, as far as OpenJPEG's walk there follows them (see
-    /// [`walk_after_codestream`]). When [`Jp2File::after_read`] is set,
-    /// [`after::check`] reads the header boxes among them.
-    pub(crate) after_codestream: Vec<Jp2Box<'a>>,
+    /// [`boxes::walk_after_codestream_kept`]): those the metadata copies, where
+    /// `after_box` is `None`, and the last box walked when it has length
+    /// 0. When [`Jp2File::after_read`] is set, [`after::check`] reads that
+    /// last box, after the whole ones [`Jp2File::after_checked`] holds the
+    /// reading of.
+    pub(crate) after_codestream: BoxList<'a>,
+    /// What [`after::check`] gives on the whole boxes after the codestream
+    /// that it reads ([`after::fold`]), which are read once and not held.
+    pub(crate) after_checked: after::Checked,
     /// The whole boxes after both the codestream and the `jp2c` box, walked
     /// the same way. Their `xml `, `uuid`, `jp2i` and `uinf` boxes are
     /// reported, like those in `other`. This differs from `after_codestream`
@@ -147,7 +153,7 @@ pub(crate) struct Jp2File<'a> {
     /// skipped by its length here. `None` when the two walks start at the
     /// same byte, so the boxes are held once, in `after_codestream`; read
     /// them through [`Jp2File::after_box`].
-    pub(crate) after_box: Option<Vec<Jp2Box<'a>>>,
+    pub(crate) after_box: Option<BoxList<'a>>,
     /// Whether OpenJPEG reads the boxes after the codestream: true when the
     /// codestream's end was found from its tile-part lengths. When the last
     /// tile-part has `Psot = 0`, OpenJPEG runs it to the end of the file and
@@ -226,8 +232,8 @@ pub(crate) enum CodestreamEnd {
 impl<'a> Jp2File<'a> {
     /// The whole boxes after both the codestream and the `jp2c` box (see
     /// [`Jp2File::after_box`](field@Jp2File::after_box)).
-    pub(crate) fn after_box(&self) -> &[Jp2Box<'a>] {
-        self.after_box.as_deref().unwrap_or(&self.after_codestream)
+    pub(crate) fn after_box(&self) -> &BoxList<'a> {
+        self.after_box.as_ref().unwrap_or(&self.after_codestream)
     }
 }
 
@@ -307,6 +313,21 @@ pub(crate) fn parse_boxes<'a>(
     bytes: &'a [u8],
     packet_work: &WorkLimit,
 ) -> std::result::Result<Jp2File<'a>, BoxFault> {
+    parse_boxes_kept(bytes, packet_work, &mut Walks::default())
+}
+
+/// [`parse_boxes`], going on from where `walks` holds that the walks past
+/// the boxes before the codestream stopped on a shorter input that `bytes`
+/// extend, and keeping in it where they stop now ([`Walks`]). It gives
+/// what `parse_boxes` gives. The records `walks` holds of the boxes after
+/// the codestream go out with the file it gives, which lists those boxes
+/// from them, and [`Walks::give_back`] takes them back; until it does, the
+/// next parse walks those boxes from the start.
+pub(crate) fn parse_boxes_kept<'a>(
+    bytes: &'a [u8],
+    packet_work: &WorkLimit,
+    walks: &mut Walks,
+) -> std::result::Result<Jp2File<'a>, BoxFault> {
     let (mut boxes, file_type) = read_file_type(bytes)?;
     let mut kept = Kept::default();
     let item = walk_to_codestream(&mut boxes, &mut kept)?;
@@ -318,17 +339,27 @@ pub(crate) fn parse_boxes<'a>(
     let color = color::read(&header)?;
     let whole = boxes.last_was_whole();
     let (codestream, rest, reads, end_walk) =
-        locate_codestream(bytes, item.payload, boxes.rest(), packet_work);
-    let after = walk_after_codestream(rest);
+        locate_codestream(bytes, item.payload, boxes.rest(), packet_work, walks);
+    // Both walks after the codestream run to the end of the input, so each
+    // starts where its bytes do.
+    let from = |rest: &[u8]| bytes.len() - rest.len();
+    // Both are ends of the file; the shorter starts later.
+    let past_box = boxes.rest();
+    let box_longer = past_box.len() < rest.len();
+    // The metadata reads the boxes after the `jp2c` box where they are
+    // not those after the codestream, so only that walk holds them.
+    let after = walk_after_codestream_kept(rest, from(rest), !box_longer, true, &mut walks.after);
+    let after_checked = after::fold(&header, rest, &mut walks.after);
     let settled = match reads {
         AfterRead::Yes => after::settled(&after),
         AfterRead::Never | AfterRead::Broken => true,
         AfterRead::NotYet => false,
     };
     let passes_on = reads == AfterRead::Yes && !settled && after::passes_on(&after);
-    // Both are ends of the file; the shorter starts later.
-    let past_box = boxes.rest();
-    let after_box = (past_box.len() < rest.len()).then(|| walk_after_codestream(past_box).boxes);
+    let after_box = box_longer.then(|| {
+        walk_after_codestream_kept(past_box, from(past_box), true, false, &mut walks.after_box)
+            .boxes
+    });
     Ok(Jp2File {
         file_type,
         header,
@@ -336,6 +367,7 @@ pub(crate) fn parse_boxes<'a>(
         codestream,
         other,
         after_codestream: after.boxes,
+        after_checked,
         after_box,
         after_read: reads == AfterRead::Yes,
         after_fault: after.fault,
@@ -618,46 +650,139 @@ impl BoxesCut {
 /// its last packet are refused as for a raw codestream. When the tile-part
 /// chain is broken, the box's contents go to the codestream parser to be
 /// rejected (or to `read_header`, which reads only the main header).
+///
+/// The walks go on from where `walks` holds they stopped ([`Walks`]).
 fn locate_codestream<'a>(
     file: &'a [u8],
     payload: &'a [u8],
     rest: &'a [u8],
     packet_work: &WorkLimit,
+    walks: &mut Walks,
 ) -> (&'a [u8], &'a [u8], AfterRead, Option<EndWalk>) {
     // `payload` and `rest` are the end of `file`, back to back.
-    let tail = file
-        .len()
-        .checked_sub(rest.len() + payload.len())
-        .and_then(|start| file.get(start..));
-    let Some(tail) = tail else {
+    let start = file.len().checked_sub(rest.len() + payload.len());
+    let Some((start, tail)) = start.and_then(|start| Some((start, file.get(start..)?))) else {
         return (payload, rest, AfterRead::NotYet, None);
     };
-    let mut walk = EndWalk::default();
-    let (codestream, rest, reads): (_, &[u8], _) = match after::codestream_end_from(tail, &mut walk)
-    {
-        End::At(end) => (&tail[..end], &tail[end..], AfterRead::Yes),
-        End::OpenLastPart(_) if payload.ends_with(&[0xFF, 0xD9]) => {
-            (payload, rest, AfterRead::Never)
-        }
-        // The codestream parser gives a `Psot = 0` tile-part all but the last
-        // two bytes of its slice, the room for an `EOC`, so a slice two bytes
-        // past the box ends the tile-part at the box's end. `rest` under two
-        // bytes leaves no room for it.
-        End::OpenLastPart(tile)
-            if matches!(after::codestream_end(payload), End::OpenLastPart(_)) =>
-        {
-            match tail.get(..payload.len() + 2) {
-                Some(cut) if packets_end_at(cut, tile, packet_work) => {
-                    (cut, rest, AfterRead::Never)
+    walks.fit(start, file.len());
+    let (codestream, rest, reads): (_, &[u8], _) =
+        match after::codestream_end_from(tail, &mut walks.end) {
+            End::At(end) => (&tail[..end], &tail[end..], AfterRead::Yes),
+            End::OpenLastPart(_) if payload.ends_with(&[0xFF, 0xD9]) => {
+                (payload, rest, AfterRead::Never)
+            }
+            // The codestream parser gives a `Psot = 0` tile-part all but the
+            // last two bytes of its slice, the room for an `EOC`, so a slice
+            // two bytes past the box ends the tile-part at the box's end.
+            // `rest` under two bytes leaves no room for it.
+            End::OpenLastPart(tile) if walks.payload_ends_open(payload) => {
+                match tail.get(..payload.len() + 2) {
+                    Some(cut) if walks.packets_end_at(cut, tile, packet_work) => {
+                        (cut, rest, AfterRead::Never)
+                    }
+                    _ => (tail, &[], AfterRead::Never),
                 }
-                _ => (tail, &[], AfterRead::Never),
+            }
+            End::OpenLastPart(_) => (tail, &[], AfterRead::Never),
+            End::Broken => (payload, rest, AfterRead::Broken),
+            End::Unknown => return (payload, rest, AfterRead::NotYet, Some(walks.end)),
+        };
+    (codestream, rest, reads, None)
+}
+
+/// What a header read of a stream that may still grow keeps of the walks
+/// [`parse_boxes`] takes past the boxes before the codestream, so that the
+/// next read of more of the same input goes on from where they stopped
+/// ([`parse_boxes_kept`]) instead of from the `jp2c` box: the walk that
+/// finds where the codestream ends ([`after::codestream_end_from`]), the
+/// same walk over the `jp2c` box's contents alone, what [`packets_end_at`]
+/// gave, and the two walks of the boxes after the codestream
+/// ([`boxes::walk_after_codestream_kept`]). So the reads after each feed
+/// step over the tile-parts and those boxes about once in all, but for the
+/// last step of each walk, which each read takes again.
+///
+/// Each walk reads only bytes before the end of the input it was taken on,
+/// and goes on in a longer input that starts with the same bytes through
+/// the same steps to the same place, so a read that goes on gives what a
+/// read from the start gives. That rests on the bytes fed only growing:
+/// what is kept is for a `jp2c` box whose contents start at one offset of
+/// the input, and is dropped for another, or for an input shorter than the
+/// one it was kept on, but nothing here checks that the bytes before are
+/// the same.
+#[derive(Debug, Default)]
+pub(crate) struct Walks {
+    /// Where the `jp2c` box's contents start in the input.
+    start: usize,
+    /// The bytes of the input when it was last kept.
+    len: usize,
+    /// The walk that finds where the codestream ends, over the bytes from
+    /// `start` to the end of the input.
+    end: EndWalk,
+    /// The same walk over the `jp2c` box's contents, and their length
+    /// then. The contents of the box in a longer input extend those in a
+    /// shorter one: they are whole and the same, or they run to the end
+    /// of the input.
+    payload: Option<(usize, EndWalk)>,
+    /// What [`packets_end_at`] gave, for the slice from `start` of this
+    /// length, under this work limit.
+    probe: Option<(usize, WorkLimit, bool)>,
+    /// The walk after the codestream ([`Jp2File::after_codestream`]).
+    after: AfterWalk,
+    /// The walk after the `jp2c` box ([`Jp2File::after_box`]).
+    after_box: AfterWalk,
+}
+
+impl Walks {
+    /// Take back the boxes the walks after the codestream lent to `file`,
+    /// their parse, so that the next parse goes on from them
+    /// ([`AfterWalk::give_back`]).
+    pub(crate) fn give_back(&mut self, file: Jp2File<'_>) {
+        self.after.give_back(file.after_codestream);
+        if let Some(boxes) = file.after_box {
+            self.after_box.give_back(boxes);
+        }
+    }
+
+    /// Keep the walks only if they were kept for a `jp2c` box whose
+    /// contents start at `start` of an input no longer than `len`.
+    fn fit(&mut self, start: usize, len: usize) {
+        if self.start != start || self.len > len {
+            *self = Walks {
+                start,
+                ..Walks::default()
+            };
+        }
+        self.len = len;
+    }
+
+    /// Whether the walk that finds where the codestream ends, over the
+    /// `jp2c` box's contents `payload` alone, steps to a tile-part with
+    /// `Psot = 0` ([`End::OpenLastPart`]).
+    fn payload_ends_open(&mut self, payload: &[u8]) -> bool {
+        let (len, walk) = self.payload.get_or_insert_default();
+        if *len > payload.len() {
+            *walk = EndWalk::default();
+        }
+        *len = payload.len();
+        matches!(
+            after::codestream_end_from(payload, walk),
+            End::OpenLastPart(_)
+        )
+    }
+
+    /// [`packets_end_at`] of `cut`, which starts at `start`, from what an
+    /// earlier read found for a slice of the same length there under the
+    /// same work limit: the same bytes, as the input only grows.
+    fn packets_end_at(&mut self, cut: &[u8], tile: u16, packet_work: &WorkLimit) -> bool {
+        if let Some((len, work, ends)) = &self.probe {
+            if *len == cut.len() && work == packet_work {
+                return *ends;
             }
         }
-        End::OpenLastPart(_) => (tail, &[], AfterRead::Never),
-        End::Broken => (payload, rest, AfterRead::Broken),
-        End::Unknown => return (payload, rest, AfterRead::NotYet, Some(walk)),
-    };
-    (codestream, rest, reads, None)
+        let ends = packets_end_at(cut, tile, packet_work);
+        self.probe = Some((cut.len(), packet_work.clone(), ends));
+        ends
+    }
 }
 
 /// Whether OpenJPEG reads the boxes after the codestream
@@ -929,7 +1054,7 @@ struct Passthrough {
 fn passthrough(file: &Jp2File<'_>) -> Passthrough {
     let mut out = Passthrough::default();
     let mut rreq_seen = false;
-    for item in file.other.iter().chain(file.after_box()) {
+    for item in file.other.iter().copied().chain(file.after_box().iter()) {
         match &item.kind {
             b"xml " => out.xml.push(XmlBox {
                 payload: item.payload.to_vec(),

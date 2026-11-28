@@ -665,8 +665,27 @@ own headers between calls, and goes on from where the last call stopped.
 Calls after each feed walk the tile-parts about once in all, and each call
 is charged the budgets as a read from the start is: after each 256 KiB fed
 of the 235 MB file above, 66 ms in all. Once the main header is whole,
-each call also parses it again, so the cost of a call is the main header
-plus the tile-parts fed since, up to the budgets; a main header of
+each call also parses it again, and in a JP2 file reads the boxes before
+the codestream again. The walk that finds where the codestream ends and the
+walk of the boxes after it go on from where the last call left them. The
+header boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG
+checks) are read once, as the walk reaches them, and nothing is kept of
+them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
+a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
+bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for
+as long as the decoder lives, and each call copies those boxes into the
+header it returns. So the cost of a call is the main header, the boxes
+before the codestream, the copy of those reported boxes, and a last box of
+length 0, which runs to the end of the bytes fed, plus the tile-parts and
+boxes fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
+million empty tile-parts and then a 4 MB `colr` of length 0 takes about
+120 ms in all. One of a million 8-byte `free` or `uuid` boxes after its
+`EOC` takes 6 to 8 ms, and one of a million 15-byte `colr` boxes about
+17 ms. One of a million 8-byte `xml ` boxes there takes 4 to 5 s, as each
+call copies the boxes so far. It keeps 25 MB between calls, and a call
+allocates up to about 50 MB while it runs, about six bytes for each byte
+of those boxes, for the copies and the header that holds them; a main
+header of
 megabytes of `PPM` data is parsed on every call from then on. Before that,
 while the bytes fed end inside the main header or before a JP2 file's
 `jp2c`, each call goes on from the last whole marker segment or box, so the
