@@ -178,6 +178,44 @@ fn jp2_closes(bytes: &[u8]) -> bool {
     walk_ends(&bytes[start + end..])
 }
 
+/// Whether the JP2 file `bytes` has a codestream that closes
+/// ([`codestream_end`]) and ends on a `colr` of length 0 after it, with
+/// the walk of the boxes between reading each whole: the decode checks that
+/// `colr`, and one that passes now passes whatever bytes follow, so no
+/// byte brings a fault after the codestream that comes before a refusal of
+/// the sRGB step.
+pub fn passes_on(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(&JP2_SIGNATURE) {
+        return false;
+    }
+    let Some(start) = jp2c_payload(bytes) else {
+        return false;
+    };
+    let Some(end) = codestream_end(&bytes[start..]) else {
+        return false;
+    };
+    let mut rest = &bytes[start + end..];
+    loop {
+        let (Some(lbox), Some(kind)) = (u32_at(rest, 0), rest.get(4..8)) else {
+            return false;
+        };
+        let length = match lbox {
+            0 => return kind == b"colr",
+            // An `XLBox` is not walked: taking the file as not passing on
+            // only lets the oracle allow more holds, never fewer.
+            1 => return false,
+            n => n as usize,
+        };
+        if kind == b"jp2c" || length < 8 {
+            return false;
+        }
+        match rest.get(length..) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+}
+
 /// Where the payload of the first top-level `jp2c` box of `bytes` starts,
 /// if the input holds every box before it and that box's header.
 fn jp2c_payload(bytes: &[u8]) -> Option<usize> {

@@ -50,7 +50,7 @@ fn at_feed(name: &str, fed: usize) -> (Vec<u8>, DecodeOptions) {
     let (control, data) = seed.split_at(12);
     let mut options = DecodeOptions::default()
         .with_strict(false)
-        .with_resolution_reduction(control[0] % 3);
+        .with_resolution_reduction(control[0] % 34);
     let mut reached = false;
     for feed in pieces::Pieces::new(control, data.len()) {
         match feed.change {
