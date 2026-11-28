@@ -359,7 +359,9 @@ pub(crate) fn check(file: &Jp2File<'_>, raw_channels: bool) -> core::result::Res
 /// What [`check_box`] gives on the whole boxes after the codestream that
 /// it reads, in file order, from the state after the decode: the state it
 /// leaves, or the first fault. One for each value of `raw_channels`, off
-/// then on.
+/// then on. A decoder's `raw_channels` is fixed when it is made, so one
+/// slot is never read; both are kept so that a change of that option
+/// needs no new walk.
 #[derive(Debug, Clone)]
 pub(crate) struct Checked([Result<State>; 2]);
 
