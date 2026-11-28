@@ -952,6 +952,119 @@ mod tests {
         }
     }
 
+    /// [`read_last`] on a last box of length 0, cut at each length in
+    /// turn and going on from what it kept on the shorter cuts, gives on
+    /// each what a read with nothing kept gives: the same fault or pass in
+    /// each slot. The box is of each type [`check_box`] reads and of one it
+    /// does not, and the children of the `jp2h` of every shape the walk of
+    /// them tells apart: whole and passing, whole and at fault, of an
+    /// `XLBox`, of length 0, shorter than their header, and running past
+    /// the box. The slots start from every pair of [`states`], a palette
+    /// held with no `cmap` yet, and a fault. The cuts are a byte apart, 3
+    /// and 7 bytes apart.
+    ///
+    /// Through `IncrementalDecoder::header`, what this read gives shows
+    /// only for a `colr` ([`passes_on`]): a box of another type that can
+    /// still turn at fault holds every error of the tile-parts either way.
+    /// So the read is checked here.
+    #[test]
+    fn the_read_of_a_last_box_goes_on_from_where_it_stopped() {
+        let [empty, full] = states();
+        let unmapped = State {
+            mapped: false,
+            channel_definitions: false,
+            ..full.clone()
+        };
+        let child = |kind: &[u8; 4], payload: &[u8]| {
+            let length = u32::try_from(8 + payload.len()).unwrap();
+            [&length.to_be_bytes()[..], kind, payload].concat()
+        };
+        let ihdr = child(b"ihdr", &[0; 14]);
+        let free = child(b"free", b"pad");
+        let colr = child(b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+        let pclr = child(b"pclr", &[0, 2, 1, 7, 0, 255]);
+        let cmap = child(b"cmap", &[0, 0, 1, 0]);
+        let cdef = child(b"cdef", &[0, 1, 0, 0, 0, 0, 0, 1]);
+        let xl = [
+            &[0, 0, 0, 1][..],
+            b"free",
+            &[0, 0, 0, 0, 0, 0, 0, 19],
+            b"pad",
+        ]
+        .concat();
+        let jp2h: [Vec<u8>; 9] = [
+            [&ihdr[..], &free, &colr, &child(b"bpcc", &[7]), &free].concat(),
+            [&free[..], &colr, &free].concat(),
+            [&ihdr[..], &pclr, &free, &cmap, &cdef, &free].concat(),
+            [&free[..], &ihdr, &cmap, &pclr, &pclr].concat(),
+            [&ihdr[..], &cdef, &free, &cdef, &free].concat(),
+            [&ihdr[..], &child(b"bpcc", &[7, 7, 7]), &free].concat(),
+            [&ihdr[..], &free, &[0, 0, 0, 3], b"free", &free].concat(),
+            [&ihdr[..], &xl, &free, &[0, 0, 0, 0], b"free", &free].concat(),
+            [&ihdr[..], &free, &[0, 0, 0, 200], b"free", &[0; 40]].concat(),
+        ];
+        let mut big_pclr = vec![0, 200, 3, 7, 0x8F, 3];
+        big_pclr.extend((0..200 * 4).map(|i| i as u8));
+        let mut shapes: Vec<([u8; 4], Vec<u8>)> = jp2h
+            .into_iter()
+            .map(|payload| (*b"jp2h", payload))
+            .collect();
+        shapes.extend([
+            (*b"pclr", [big_pclr, vec![9; 30]].concat()),
+            (*b"cmap", vec![0, 0, 1, 0, 9, 9]),
+            (*b"cdef", vec![0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 2, 7]),
+            (*b"colr", vec![2, 0, 0, 1, 1, 1, 1]),
+            (*b"colr", vec![1, 0, 0, 0, 0, 0, 17, 0]),
+            (*b"bpcc", vec![7, 7, 7, 7]),
+            (*b"jP  ", vec![0; 6]),
+            (*b"ftyp", b"jp2 \0\0\0\0jp2 ".to_vec()),
+            (*b"free", vec![0; 6]),
+        ]);
+        let faulty = || Err(fault("a fault before the box"));
+        let slots: Vec<[Result<State>; 2]> = vec![
+            [Ok(empty.clone()), Ok(full.clone())],
+            [Ok(full.clone()), Ok(unmapped.clone())],
+            [Ok(unmapped.clone()), Ok(empty.clone())],
+            [faulty(), Ok(unmapped.clone())],
+            [Ok(empty.clone()), faulty()],
+        ];
+        let mut answers = [0usize; 2];
+        for (kind, payload) in &shapes {
+            for start in &slots {
+                let folded = Folded(start.clone());
+                for piece in [1, 3, 7] {
+                    let mut kept = None;
+                    let mut len = 0;
+                    loop {
+                        let item = Jp2Box {
+                            kind: *kind,
+                            payload: &payload[..len],
+                        };
+                        let fresh = read_last(&folded, &item, 5, &mut None);
+                        let resumed = read_last(&folded, &item, 5, &mut kept);
+                        assert_eq!(
+                            format!("{resumed:?}"),
+                            format!("{fresh:?}"),
+                            "{kind:?} of {payload:?}, cut at {len}, from {start:?}, pieces \
+                             of {piece}"
+                        );
+                        for read in &fresh {
+                            answers[usize::from(read.is_ok())] += 1;
+                        }
+                        if len == payload.len() {
+                            break;
+                        }
+                        len = (len + piece).min(payload.len());
+                    }
+                }
+            }
+        }
+        assert!(
+            answers.iter().all(|&n| n > 1000),
+            "faults, passes: {answers:?}"
+        );
+    }
+
     /// What [`read_last`] keeps of a last box of length 0 is for that box
     /// alone: a box at another offset, of another type, or shorter than the
     /// one it was kept on is read from its start, and gives what a read
