@@ -952,6 +952,43 @@ mod tests {
         }
     }
 
+    /// What [`read_last`] keeps of a last box of length 0 is for that box
+    /// alone: a box at another offset, of another type, or shorter than the
+    /// one it was kept on is read from its start, and gives what a read
+    /// with nothing kept gives. The walk after the codestream never goes
+    /// past such a box, and drops what it keeps with the rest of the walk,
+    /// so these keys guard a walk that the bytes fed only growing make
+    /// otherwise safe.
+    #[test]
+    fn the_read_kept_of_a_last_box_is_for_that_box_alone() {
+        let [empty, _] = states();
+        let folded = Folded([Ok(empty.clone()), Ok(empty)]);
+        let ihdr = [&[0, 0, 0, 22][..], b"ihdr", &[0; 14]].concat();
+        let free = [&[0, 0, 0, 8][..], b"free"].concat();
+        let read = |kept: &mut Option<OpenRead>, at: usize, kind: &[u8; 4], payload: &[u8]| {
+            let item = Jp2Box {
+                kind: *kind,
+                payload,
+            };
+            let fresh = format!("{:?}", read_last(&folded, &item, at, &mut None));
+            let kept = format!("{:?}", read_last(&folded, &item, at, kept));
+            assert_eq!(kept, fresh, "{kind:?} at {at}, {payload:?}");
+        };
+        // A `jp2h` read past its `ihdr`, then one with none, at another
+        // offset.
+        let mut kept = None;
+        read(&mut kept, 5, b"jp2h", &ihdr);
+        read(&mut kept, 9, b"jp2h", &free.repeat(4));
+        // A `colr` that passed, then a `pclr` at fault there, then a
+        // `colr` too short.
+        let mut kept = None;
+        read(&mut kept, 5, b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+        read(&mut kept, 5, b"pclr", &[0xFF; 24]);
+        let mut kept = None;
+        read(&mut kept, 5, b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+        read(&mut kept, 5, b"colr", &[1, 0]);
+    }
+
     /// [`fold`] refuses a record of a box past the walk's input as an
     /// internal inconsistency, not by leaving the box out of the check.
     #[test]
