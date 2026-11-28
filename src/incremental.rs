@@ -466,12 +466,14 @@ impl IncrementalDecoder {
     /// take 170 ms. With tile 1's own header at fault as well they take
     /// 1.3 ms: the walk stops at that header and is kept there, so a call
     /// reads only the tile-part at fault.
-    /// What is kept, about 140 bytes for each tile counted under its own
-    /// header and a byte for each other tile, plus a key of the main
-    /// header (not a copy of it), is held until the options change, which
-    /// drops it. Where a call checks a stop against the count under the
-    /// largest cap, that count goes on from the same kept walk and counts,
-    /// and its answer is kept while the codestream ends at the same place
+    /// The walk of the tile-parts and the counts of the tiles' own headers,
+    /// about 140 bytes for each tile counted under its own header and a
+    /// byte for each other tile, plus a key of the main header (not a copy
+    /// of it), are kept until the options change, which drops them, as
+    /// they depend on the selection and the reduction. Where a call checks
+    /// a stop against the count under the largest cap, that count goes on
+    /// from the same kept walk and counts, and its answer is kept until the
+    /// options change, while the codestream ends at the same place
     /// (its `EOC`, or with no end found yet the end of the bytes fed), so
     /// bytes after the `EOC` do not count it again; the walk that finds
     /// that place is kept with it, a few dozen bytes, over a change of

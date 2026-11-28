@@ -116,8 +116,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     codestream's end and the walk of the boxes after it from where the
     last call left them, reads each header box after the codestream once,
     and copies the `xml `, `uuid`, `jp2i`, `uinf` and `rreq` boxes the
-    metadata reports. It keeps 24 to 48 bytes for each such box. A last
-    box of length 0 is read again on each call.
+    metadata reports. The decoder keeps the walks past the boxes before
+    the codestream, with 24 to 48 bytes for each such box, for as long as
+    it lives, a change of options included. A last box of length 0 is read
+    again on each call.
   - For the tiles over a cap, the decoder keeps the walk of the
     tile-parts and the counts of the tiles' own headers, about 140 bytes
     for each tile counted under its own header and a byte for each other
