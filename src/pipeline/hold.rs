@@ -101,9 +101,10 @@ impl Hold {
     /// wherever it stops, gives it too. A refusal that reaches here is not
     /// one more bytes lift, so it is one no cap changes, as past the
     /// address space or of the options, and the tiles before it pass under
-    /// a smaller cap, so under the largest too. In the sRGB step (`read_jp2_prefix`), the one
-    /// check on the cap comes after every other check, so its `largest`,
-    /// the step planned again under the address-space cap, is a guard too.
+    /// a smaller cap, so under the largest too. In the sRGB step
+    /// (`read_jp2_prefix`), the one check on the cap comes after every
+    /// other check, so its `largest`, the step planned again under the
+    /// address-space cap, is a guard too.
     /// Both stay so that a check placed before them that a larger cap
     /// passes holds the stop rather than giving it.
     pub(crate) fn gives(

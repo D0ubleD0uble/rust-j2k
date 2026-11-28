@@ -18,10 +18,9 @@
 //!   [`replaceable`] builds changes it ([`replaced_by_a_built_suffix`]). A
 //!   size-limit refusal more bytes lift may be given before bytes lift it
 //!   (`docs/stability.md`), but only where `header` gives it
-//!   ([`liftable_given_in_time`]): one of
-//!   the image's samples once the main header is in, and one of a tile, or
-//!   of the sRGB step, only once the input closes or the walk after the
-//!   codestream is final.
+//!   ([`liftable_given_in_time`]): one of the image's samples once the main
+//!   header is in, and one of a tile, or of the sRGB step, only once the
+//!   input closes or the walk after the codestream is final.
 //!
 //! The second side is what makes every hold the decoder gets wrong through
 //! the sample limit fail here, in whatever file shape: a raw codestream,
@@ -153,9 +152,8 @@ pub fn liftable_given_in_time(error: &Error, prefix: &[u8], lenient: &DecodeOpti
 /// A given error must be the oracle's. Unless [`liftable`], it must also be
 /// the one `read_header_with` gives on `prefix` under [`grown`], and, in a
 /// JP2 file, one no suffix built changes (not
-/// [`replaced_by_a_built_suffix`]). Where
-/// [`liftable`], it must be given in time ([`liftable_given_in_time`]).
-/// Returns what the oracle gives.
+/// [`replaced_by_a_built_suffix`]). Where [`liftable`], it must be given in
+/// time ([`liftable_given_in_time`]). Returns what the oracle gives.
 #[track_caller]
 pub fn check(
     got: &Result<Option<Header>, Error>,

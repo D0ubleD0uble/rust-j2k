@@ -211,11 +211,11 @@ pub fn after_settles(bytes: &[u8]) -> bool {
     walk_after_settles(bytes, true)
 }
 
-/// [`after_settles`] but for a `colr` of length 0 last: that box can still
-/// be read on, so this is `false` there. The decode's walk after the
-/// codestream is then final (`jp2::AfterBoxes::Final`, where
-/// `after_settles` is also true of `Passing`), so where its codestream
-/// closes too, a size-limit refusal more bytes lift is given.
+/// [`after_settles`], but `false` where the walk ends on a `colr` of length
+/// 0, which can still be read on (`jp2::AfterBoxes::Passing`). Where this
+/// is true, the decode takes the walk after the codestream as final
+/// (`jp2::AfterBoxes::Final`), and gives a size-limit refusal more bytes
+/// lift.
 pub fn after_final(bytes: &[u8]) -> bool {
     walk_after_settles(bytes, false)
 }

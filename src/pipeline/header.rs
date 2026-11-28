@@ -1046,8 +1046,8 @@ struct KeptFault {
 /// and the reduction ([`HeaderCache::clear_selection`]): what it keeps
 /// (the fault walk, the end of the codestream, the JP2 walks and the cut
 /// main header) depends on none of those, and the header read always reads
-/// with `strict` off. The hash is a cheap defense against a read of another input on the same
-/// cache, and probabilistic.
+/// with `strict` off. The hash is a cheap defense against a read of
+/// another input on the same cache, and probabilistic.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MainKey {
     len: usize,
