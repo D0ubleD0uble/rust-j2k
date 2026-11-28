@@ -75,7 +75,7 @@ pub(crate) fn decode_metered(
 /// waits on the error ([`Waiting::Held`](crate::Waiting::Held)).
 /// A JP2 file's error of the boxes that more bytes can replace is noted the
 /// same way, as never `closed`, and so is an error of its tile-parts while
-/// a box after the codestream can still be read.
+/// a box after the codestream can still turn at fault.
 fn held_unless<T>(closed: bool, ledger: Option<&Ledger>, decoded: Result<T>) -> Result<T> {
     if let (Err(_), Some(ledger)) = (&decoded, ledger) {
         ledger.hold(closed);

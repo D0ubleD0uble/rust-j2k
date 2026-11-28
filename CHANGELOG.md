@@ -129,8 +129,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   would, and the tile caps where the main header shows them. A refusal under
   it gives no retry, and in an `IncrementalDecoder` a refusal of the image
   is an error, not a wait. A tile's cap refusal waits as `Held`
-  until the codestream reaches its `EOC`, and in a JP2 file until `finish`,
-  and one met while a refine counts the code-block work ends the count as
+  until the codestream reaches its `EOC`, and in a JP2 file until that
+  `EOC` is in and no box after the codestream can turn at fault. One met
+  while a refine counts the code-block work ends the count as
   `BoundSpent`.
   `AtMost(0)` is `InvalidOptions`. It
   replaces counting the samples by hand from the header (#475).
@@ -311,41 +312,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `colr` of length 0 holding a 1 MiB profile, a `header` call held 1,048,880
   more bytes at its peak and now holds 788. Which files are accepted does
   not change (#741).
-- `IncrementalDecoder::refine` and `header` give a JP2 file's error at once
-  when the last box after the codestream has length 0 and a type the
-  decode does not check there, such as `xml `, `uuid` or `jp2i`. They held
-  a refusal of the sRGB step, or a fault of the tile-parts, as
-  `Waiting::Held` until `finish`, but no box can follow such a box and its
-  contents are never at fault, so no byte appended changes the error. A
-  `colr`, `jp2h`, `ftyp` or other checked box of length 0 there still
-  holds it (#725).
-- Where that last box is a `colr` of length 0 that the decode passes,
-  `refine` gives a fault of the tile-parts at once, as more bytes leave
-  the box passing. `header` gives the fault its tile count meets, or the
-  count's error, at once under `SampleLimit::AtMost` or `Unlimited`, where
-  no byte raises the limit. Under the default or a `Raised` limit it still
-  holds them, as a longer input raises the limit and can take them away.
-  `header` held them under every limit before (#735).
-- In that state, under the default or a `Raised` limit, `header` now gives
-  a refusal at once where the largest limit meets the same one. For
-  example, a tile past what the target can address, which no limit admits,
-  is refused with `LimitKind::AddressSpace`, as `read_header_with` and
-  `refine` refuse it. A refusal that a larger limit takes away or replaces
-  is still held. `header` held both before (#740).
-- `IncrementalDecoder::header` follows one hold rule in every file shape:
-  while more bytes could raise the sample cap, it holds a fault met through
-  a cap or budget stop, and gives it only where the count under the largest
-  cap meets the same stop. A raw codestream closed by its `EOC`, and a JP2
-  file that ends in an `xml ` of length 0 or whose tile-part chain is
-  broken, gave such a fault at once under the default limit, though a
-  longer input takes it away (#749).
-- After a passing `colr` of length 0, `header` and `refine` give a refusal
-  of the sRGB step at once where no byte changes it, such as a color space
-  it does not convert. They held it until `finish`. A sample-limit refusal
-  of the sRGB output that more bytes lift is still held. Where the input
-  ends inside the header of a last box of length 0 whose type so far
-  starts no type the decode checks there, such as `xm`, they give an error
-  at once, as for a whole `xml ` (#745).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
   "resolution reduction 1 leaves no resolution of component 0 (it has 1)"
@@ -403,16 +369,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   last packet is refused with "the packed packet headers of tile N end
   before the last packet", not "the data of tile N ends before the last
   packet": the headers ran out, not the tile data (#596).
-- `IncrementalDecoder::refine` and `header` give a JP2 file's error in a
-  tile at once where its tile-part chain stops on one byte that is not
-  `0xFF`, such as a tile-part that ends with the `jp2c` box, then a `00`.
-  No byte after it makes an `SOT` or an `EOC`, so OpenJPEG reads no box
-  after the codestream, and the decode reads the `jp2c` box's contents
-  whatever follows. They held the error for good. A tile refused by a cap
-  that more bytes lift is still held, as the cap grows with the input.
-  Where the `jp2c` box runs to the end of the file, or the input ends
-  inside it, more bytes still extend the codestream, and the error stays
-  held (#657).
 - A JP2 file whose main header holds a reserved marker 0xFF30 to 0xFF3F
   has the boxes after its codestream read, as OpenJPEG reads them. The
   step to the codestream's end read a length after such a marker, which
@@ -424,28 +380,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were then counted under the main header's coding, and
   `IncrementalDecoder::header` gave the header on a prefix where
   `read_header_with` refuses the code (#653).
-- `IncrementalDecoder::header` holds back a tile refused by a tile cap
-  under the default or a `Raised` sample limit until the input closes, as
-  it holds one refused under `AtMost`. It returned the `Error::Limit` at
-  once, and a later tile-part's fault then replaced it in the whole file,
-  so `header` gave an error the whole file does not. It now gives the
-  header until a codestream's `EOC` is in, and in a JP2 file until that
-  `EOC` is in and no box after the codestream can be read. `refine` still
-  waits on it as `Waiting::SampleLimit`. `read_header_with` is unchanged
-  (#649, #651).
-- `IncrementalDecoder::refine` and `header` give a JP2 file's fault of the
-  tile-parts once no byte can change it, where they held it until
-  `finish`. Boxes after the codestream are checked first, so the fault
-  waits while one can still be read. None can where the last tile-part has
-  `Psot` 0, where the tile-part chain is broken on the bytes fed (such as
-  a tile-part followed by `FE 90`), or once the walk after the codestream
-  meets a `jp2c` or an `XLBox` of 2^32 or more. From there the tile-parts
-  are held as a codestream's are, so an error in a tile is given at the
-  `EOC`. A box of length 0 after the codestream still holds them. `header`
-  also gave a refusal of the sRGB step that more bytes lift while a box
-  after the codestream could still replace it; it now gives the header
-  with the channels as coded, as for any other refusal of that step
-  (#651).
 - A `SOT` marker segment whose `Lsot` is not 10 is refused as soon as the
   input holds `Lsot`, with `strict` on and off, with the `Error::Marker`
   the whole segment gives: a length below 2, a body too short for the
@@ -487,55 +421,67 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   such as `0xFF12`, was refused as an unrecognized marker, and is now
   refused as `Error::Codestream` for the `SOD` after it. A whole file whose
   main header reaches `SOT` gives the same error as before (#606).
-- With `strict` off, `IncrementalDecoder` no longer takes an error in a
-  tile as final while a later tile-part can still replace it.
-  `decode_with` parses every tile-part before it decodes any tile, so a
-  later tile-part's fault, such as a `COD` that differs from the first
-  tile-part's, comes before an error in a tile: a reduction past the
-  tile's levels (`InvalidOptions`), a tile cap under `AtMost` or past the
-  address space (`Limit`), a damaged packet header, or too many
-  bit-planes. `refine` returned such an error for good on a prefix, and
-  then no longer matched `decode_with` or `finish` on more bytes. It now
-  waits on it with the new `Waiting::Held`, and `header` holds it back,
-  until the input closes: a codestream closes once the bytes fed reach the
-  `EOC` after the last tile-part. A JP2 file never closes, as the decode
-  checks the boxes after the codestream before its tile-parts, and a file
-  whose last tile-part has `Psot` 0 never closes either: for these `refine`
-  waits and `finish` reports the error. In a JP2 file a fault of the
-  tile-parts waits the same way. An image can still follow a `Held`,
-  for example where a later tile-part's `POC` changes which packets are
-  read. A caller that
-  stopped on such an error from
-  `refine` now sees a wait: a tile cap refusal under `AtMost`, for one,
-  comes at the `EOC` in a codestream and from `finish` in a JP2 file. The
-  refine that waits does not build the refused tile. Errors of the image and
-  the main header stay final at once. `decode_with`, `read_header_with` and
-  `finish` are unchanged (#605).
-- With `strict` off, `IncrementalDecoder` no longer takes as final an error
-  of a JP2 file's boxes that more bytes can replace. A box after the
-  codestream that the bytes fed end inside was refused as cut short
-  (`FileFormat`), and a box of length 0, which runs to the end of the
-  input, was judged on the contents so far, before the codestream or after
-  it, and a box after the signature cut inside its `XLBox` on its type,
-  before its length; a refusal of the sRGB step was
-  final too, though a box still to come after the codestream comes first.
-  `refine` now waits on these as `Waiting::Held`, and `header` gives
-  the header, or `None` for such a box before the codestream, until
-  `finish`. A fault in a box the bytes fed hold whole stays final at once.
-  So does a fault of a whole child of a `jp2h` of length 0 before the
-  codestream, and a refusal of the sRGB step where no box after the
-  codestream can still be read: past a last tile-part with `Psot` 0, a
-  `jp2c`, or an `XLBox` of 2^32 or more.
-  `decode_with`, `read_header_with` and `finish` are unchanged. The wait
-  for tile errors, `Waiting::Held`, carries these errors of the boxes too
-  (#642, #645).
+- With `strict` off, `IncrementalDecoder::refine` no longer stops for good
+  on an error that more bytes can replace. It returned such an error on a
+  prefix, and then no longer matched `decode_with` or `finish` on more
+  bytes. It now waits on it with the new `Waiting::Held`, and the new
+  `header` holds it back and gives the header, or `None` for a box before
+  the codestream. The rule, which `docs/stability.md` states:
+  - An error of the tiles met once every tile-part fed has parsed waits: a
+    reduction past the tile's levels (`InvalidOptions`), a tile cap under
+    `AtMost` or past the address space (`Limit`), a damaged packet header,
+    or too many bit-planes. `decode_with` parses every tile-part before it
+    decodes a tile, so a later tile-part's fault comes first. In a
+    codestream the error is given once the bytes fed reach the `EOC` after
+    the last tile-part. A last tile-part whose `Psot` is 0 runs to the end
+    of the input, so only `finish` reports the error.
+  - In a JP2 file the decode checks the boxes after the codestream first,
+    so every error from the tile-parts on, a fault of the tile-parts
+    included, waits while a box there can still turn at fault. None can
+    once the walk there meets a `jp2c` or an `XLBox` of 2^32 or more, or
+    ends on a box of length 0 of a type the decode does not check there
+    (such as `xml `), inside the header of one whose type so far starts no
+    type it checks, or on a `colr` of length 0 that the decode passes. Nor
+    can one where the last tile-part has `Psot` 0 or the tile-part chain is
+    broken on the bytes fed. From there a fault of the tile-parts is final,
+    and an error in a tile waits until the tile-parts close, as in a
+    codestream. Where the chain is broken and the `jp2c` box's length ends
+    the box within the bytes fed, `refine` gives an error in a tile at
+    once.
+  - A fault in a box the bytes fed end inside waits: a box cut short after
+    the codestream, a box of length 0, which runs to the end of the input,
+    or a box other than a `jp2c` after the signature, cut inside its
+    `XLBox`. A fault of a whole box, or of a whole child of a `jp2h` of
+    length 0 before the codestream, is final.
+  - A refusal of the sRGB step waits while a box after the codestream can
+    still turn at fault, and `header` gives the header with the channels
+    as coded meanwhile. `refine` waits on one that more bytes lift as
+    `Waiting::SampleLimit`, and `header` gives it once no box after the
+    codestream can still be checked.
+  - `header` follows one rule more, in every file shape: while more bytes
+    could raise the sample cap (the default or a `Raised` limit on a 64-bit
+    target), it holds an error met through a cap or budget stop (a fault of
+    the tile-parts, a refusal of the reduction, or a refusal of a tile),
+    and gives it only where the count under the largest cap meets the same
+    stop, as for a tile past the address space. A size-limit refusal more
+    bytes lift, which `refine` waits on as `Waiting::SampleLimit`, is given
+    once the tile-parts close and no box after the codestream can still be
+    checked. A refusal of the image's samples comes as soon as the main
+    header is in.
+
+  A caller that stopped on such an error from `refine` now sees a wait. An
+  image can still follow a `Held`, for example where a later tile-part's
+  `POC` changes which packets are read. `decode_with`, `read_header_with`
+  and `finish` are unchanged, as is anything with `strict` on (#605, #642,
+  #645, #649, #651, #657, #725, #735, #740, #745, #749).
 - `IncrementalDecoder` no longer waits on a `jp2c` box after the signature,
   where the `ftyp` belongs, that the input ends inside its `XLBox`. While
-  the `XLBox` was all 0 so far, `header` gave `None` and `refine` waited,
-  where `read_header_with` refuses the file ("the `ftyp` box must follow
-  the signature"). A `jp2c`'s `XLBox` is never at fault, so that error is
-  final. A box of another type there still waits while its `XLBox` can be
-  below 16, which a read of the whole box refuses first (#718).
+  the `XLBox` was all 0 so far, `refine` waited, where `read_header_with`
+  refuses the file ("the `ftyp` box must follow the signature"). A
+  `jp2c`'s `XLBox` is never at fault, so that error is final, and `refine`
+  and `header` give it at once. A box of another type there still waits
+  while its `XLBox` can be below 16, which a read of the whole box refuses
+  first (#718).
 - A tile-part header is read no further than its `Psot`, where the
   tile-part ends inside the input. With `strict` off, input cut inside a
   header that runs past its `Psot` was refused as "truncated marker

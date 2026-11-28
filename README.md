@@ -66,8 +66,9 @@ The values are the image's samples. Unsigned ones run from 0 to
 To try it on a file, see the
 [examples](https://github.com/D0ubleD0uble/rust-j2k/tree/main/examples):
 `decode` writes a PGM or PPM, `info` prints a file's header, `thumbnail`
-decodes at a smaller size or a window, and `stream` decodes a file fed in
-chunks.
+decodes at a smaller size or a window, `stream` decodes a file fed in
+chunks, `untrusted` decodes a file from a source you don't trust, and
+`grib2` decodes and scales a GRIB2 grid.
 
 To show a `.jp2` image, decode it with
 `DecodeOptions::default().with_color(ColorOutput::Srgb)` through `decode_with`,
@@ -232,6 +233,8 @@ in the grid's scanning order. To get the physical values Y, take the reference
 value R, the binary scale factor E and the decimal scale factor D from section
 5, and compute Y = (R + X × 2^E) / 10^D (WMO regulation 92.9.4, note 4). If the
 message has a bitmap in section 6, the values fill only the points it marks.
+The `grib2` example takes the codestream and R, E and D, and prints the
+scaled values.
 
 If section 5 gives 0 bits per value (octet 20), the field is constant and
 section 7 may hold no codestream at all. Don't call `decode` then: every point
@@ -258,7 +261,9 @@ files](#large-files)). A damaged header can show up as either one.
 `Error::InvalidOptions` means your options are invalid, or don't fit this
 file (such as a reduction past its levels).
 `Error::Inconsistent` is a bug in this decoder; please report it. The other
-variants mean the input is damaged or isn't JPEG 2000.
+variants mean the input is damaged or isn't JPEG 2000. The `untrusted`
+example shows one way to handle these: it prints a limit refusal's details,
+and decodes a cut-short file again with `strict` off.
 
 ```rust
 use rust_j2k::{Error, decode};

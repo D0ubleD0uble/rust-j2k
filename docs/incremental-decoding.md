@@ -25,7 +25,7 @@ does again on each refine.
   | `BoundSpent { limit, .. }` | The earlier refines spent the code-block bound the refines share, so the refine stopped decoding at a tile, the cut, whose work fits the whole bound. Decode the bytes fed now or start a new decoder. That decode can be refused for work or fail: where the whole bound refuses a later tile, the detail's `refused_at` gives it and its work, and that decode is refused there or fails first in a tile the refine did not decode. |
   | `MissingTiles { limit, .. }` | The charge for missing tiles passed the packet bound. |
   | `RepeatLimit { .. }` | The bound on the walks of tiles not kept is spent (see [Work and memory](#work-and-memory)). |
-  | `Held { error }` | The decode of the bytes fed fails with `error`, but more bytes can still put an earlier error, or an image, in its place: a fault in a later tile-part, or in a JP2 box still to come or still arriving. `error` is a tile error met once every tile-part has parsed (a reduction past the tile's own levels, a tile cap under `AtMost`, a damaged packet header, too many bit-planes), in a JP2 file also a fault of the tile-parts, or an error of the boxes that more bytes can replace (see [Errors in a JP2 file's boxes](#errors-in-a-jp2-files-boxes)). In a codestream, the next refine that decodes once the `EOC` is in gives the final answer. In a JP2 file it does once that `EOC` is in and no box after the codestream can still be read; otherwise `finish` does, under the decoder's options, so with `strict` on it can give a stricter error than `error`. An image can still follow it, for example where a later tile-part's `POC` changes which packets are read. See [When an error in a tile is final](#when-an-error-in-a-tile-is-final). |
+  | `Held { error }` | The decode of the bytes fed fails with `error`, but more bytes can still put an earlier error, or an image, in its place: a fault in a later tile-part, or in a JP2 box still to come or still arriving. `error` is a tile error met once every tile-part has parsed (a reduction past the tile's own levels, a tile cap under `AtMost`, a damaged packet header, too many bit-planes), in a JP2 file also a fault of the tile-parts, or an error of the boxes that more bytes can replace (see [Errors in a JP2 file's boxes](#errors-in-a-jp2-files-boxes)). In a codestream, the next refine that decodes once the `EOC` is in gives the final answer. In a JP2 file it does once that `EOC` is in and no box after the codestream can still turn at fault; otherwise `finish` does, under the decoder's options, so with `strict` on it can give a stricter error than `error`. An image can still follow it, for example where a later tile-part's `POC` changes which packets are read. See [When an error in a tile is final](#when-an-error-in-a-tile-is-final). |
 
   More bytes can complete the header, the bounds grow with the bytes, and
   the missing tiles shrink, so each of these is a wait, and such a limit is
@@ -136,21 +136,23 @@ input, which may still grow, so such a codestream never closes.
 In a JP2 file the decode checks the boxes after the codestream before it
 parses the tile-parts, so a damaged box that follows the codestream comes
 before every error of the tiles, a fault of the tile-parts included. So
-each such error waits while a box after the codestream can still be read.
-None can once OpenJPEG's walk there meets a `jp2c` or an `XLBox` of 2^32
-or more, and none ever is where the last tile-part has `Psot` 0, which runs
-to the end of the file, or where the tile-part chain is broken on the bytes
-fed, so that OpenJPEG's walk cannot reach the boxes after it. A box of
-length 0 after the codestream is still read while under 2^32 bytes follow
-it, so it does not end the wait, unless the decode does not check its type
-there, such as `xml `: no box can follow it, and its contents are never at
-fault. Once 2^32 bytes or more follow it, OpenJPEG skips it unread, so it
-ends the wait whatever its type. Once no box there can be read, the
+each such error waits while a box after the codestream can still turn at
+fault. None can once OpenJPEG's walk there meets a `jp2c` or an `XLBox` of
+2^32 or more, nor where the last tile-part has `Psot` 0, which runs to the
+end of the file, or where the tile-part chain is broken on the bytes fed,
+so that OpenJPEG's walk cannot reach the boxes after it. A box of length 0
+after the codestream is still read while under 2^32 bytes follow it, so it
+does not end the wait, unless the decode does not check its type there,
+such as `xml `: no box can follow it, and its contents are never at fault.
+The same goes where the input ends inside the header of a box of length 0
+whose type so far starts no type the decode checks there, such as `xm`.
+Once 2^32 bytes or more follow a box of length 0, OpenJPEG skips it
+unread, so it ends the wait whatever its type.
+A `colr` of length 0 that the decode passes ends the wait too, as it
+passes with any bytes more. Once no box there can turn at fault, the
 tile-parts are held as a codestream's are: a fault of the tile-parts is
-final, and an error in a tile waits until they close. A `colr` of length 0
-that the decode passes ends the wait too, as it passes with any bytes
-more. `header` holds one more kind of error there, as in every file shape
-(below).
+final, and an error in a tile waits until they close. `header` holds one
+more kind of error there, as in every file shape (below).
 
 Until the input closes, `refine` waits on the error as `Waiting::Held`,
 which carries the error `decode_with` gives on the bytes fed, and `header`
@@ -167,7 +169,7 @@ caller that stops on a `Held` gives up on such a file. A caller that
 stopped on such an error from
 `refine` now waits for it: a tile cap refusal under `AtMost`, for one, comes
 at the `EOC` in a codestream, and in a JP2 file at the `EOC` once no box
-after the codestream can be read, or else from `finish`.
+after the codestream can turn at fault, or else from `finish`.
 
 The rule covers every error the decode meets once it has parsed the
 tile-parts. A refusal under the default or a `Raised` limit waits anyway,
@@ -177,21 +179,23 @@ codestream closes, `header` gives it, and more bytes may still lift it. An
 error of the image (its samples, or a reduction past the main header's
 levels) or of the main header depends on no tile-part, so it stays final
 at once, except a refusal of the sRGB step in a JP2 file, which waits
-while a box after the codestream can still be read. In a codestream, so
-does a fault of a tile-part. In a JP2 file every error from the
+while a box after the codestream can still turn at fault. In a codestream,
+so does a fault of a tile-part. In a JP2 file every error from the
 tile-parts on, a fault of a tile-part included, waits as `Waiting::Held`
-while a box after the codestream can still be read, as a damaged one
+while a box after the codestream can still turn at fault, as a damaged one
 comes before it, and is then held as in a codestream.
 `finish`, `decode_with` and `read_header_with` are not changed, nor is
 anything with `strict` on, as `refine` and `header` always read with it
 off.
 
 `header` follows one rule more, the same in every file shape: while more
-bytes could raise the sample cap, it holds a fault met through a cap or
-budget stop, and gives it only where the count under the largest cap meets
-the same stop. The default limit and a `Raised` one grow with the input,
-and any bytes raise them, even ones past the `EOC` or past a box of length
-0 that nothing reads. The header read counts the tiles under the caps they
+bytes could raise the sample cap, it holds an error met through a cap or
+budget stop (a fault of the tile-parts, a refusal of the reduction, or a
+refusal of a tile), and gives it only where the count under the largest
+cap meets the same stop. On a 64-bit target the default limit and a
+`Raised` one grow with the input, and any bytes raise them, even ones past
+the `EOC` or past a box of length 0 that nothing reads. On a 32-bit target
+no byte raises any limit. The header read counts the tiles under the caps they
 set, and reads a tile's own header only where its size does not show it
 within them, so where the read refuses a tile over a cap, or its count
 stops at its budget, it can meet a fault there, or refuse the reduction,
@@ -204,10 +208,11 @@ the default limit, and give it at once under `AtMost` or `Unlimited`, which
 no byte raises, or where the count still meets it at the largest cap, such
 as through a tile past the address space. A refusal of the sample limit or
 a tile cap that more bytes lift is the exception: once the input closes
-(in a JP2 file, once no box after the codestream can be read), `header`
-gives it, as [`docs/stability.md`](stability.md) states. `refine` waits on
-it as `Waiting::SampleLimit`, and does not need the rule: its decode parses
-every tile-part whatever the limit.
+(in a JP2 file, once no box after the codestream can still be checked,
+so not after a passing `colr` of length 0), `header` gives it, as
+[`docs/stability.md`](stability.md) states. `refine` waits on it as
+`Waiting::SampleLimit`, and does not need the rule: its decode parses every
+tile-part whatever the limit.
 
 A refine that waits decodes no more than the one-shot decode of its bytes
 does: that decode stops at the refused tile before it builds the tile's
@@ -241,8 +246,9 @@ wait the same way:
   as its length is never at fault.
 - A refusal of the sRGB step. `decode_with` checks the boxes after the
   codestream before it plans that step, so a box at fault there, still to
-  come, replaces it. That holds for a refusal more bytes lift too: `header`
-  gives the header for it, and `refine` waits on it as
+  come, replaces it. `header` holds a refusal more bytes lift while a box
+  there can still be checked, a passing `colr` of length 0 included, and
+  gives the header for it meanwhile. `refine` waits on it as
   `Waiting::SampleLimit`.
 
 Some of these are final all the same, and are given at once:
@@ -251,11 +257,16 @@ Some of these are final all the same, and are given at once:
   such as an `ihdr` that declares a height of 0, or a child whose length
   is shorter than its header. The children are read in order, so the
   ones after it come too late.
-- A refusal of the sRGB step where OpenJPEG reads no box after the
-  codestream, whatever follows: its last tile-part has `Psot` 0, so it
-  runs to the end of the file, or the walk after it stops at a `jp2c` or
-  at an `XLBox` of 2^32 or more. So is one where the walk ends on a box
-  of length 0 of a type the decode does not check there, such as `xml `.
+- A refusal of the sRGB step where no box after the codestream can still
+  turn at fault, whatever follows. OpenJPEG reads no box there where the
+  last tile-part has `Psot` 0, which runs to the end of the file, where the
+  tile-part chain is broken on the bytes fed, or where the walk after it
+  stops at a `jp2c` or at an `XLBox` of 2^32 or more.
+  The walk can also end on a box of length 0 of a type the decode does not
+  check there, such as `xml `, or inside the header of one whose type so
+  far starts no type it checks. Or it can end on a `colr` of length 0 that
+  the decode passes, which passes with any bytes more; there, a refusal
+  more bytes lift is still held (above).
 
 An unsupported brand in an `ftyp` of length 0 is not final: more bytes
 add compatibility codes, and `jp2 ` among them makes the file readable,

@@ -813,15 +813,15 @@ largest limit gives, the replay of this seed fails at 2999 bytes
 `3211a1a6037b49a5bb25f9b580cdfad7e9704bdc0903f2bb74483e601dc09091`) is
 that seed with the box of length 0 made a `colr` holding `METH` 1 and
 `EnumCS` 17, then zeros, written by a one-off script (#730). The decode
-checks a `colr` there, so `header` still holds the fault, and it is right
-to: past 2^32 bytes OpenJPEG skips the box, and the bytes raise the default
-limit, to about 2^35 at 2^32 bytes and to what `Unlimited` allows past
-about 2^58. On a long enough suffix the header read no longer meets the
-fault, though `finish` and `decode_with`, which parse every tile-part,
-still refuse. The target's `replaceable` reads the input up to that box
-under the limit of the longest such suffix (`Unlimited`, or an `AtMost`
-ceiling as it is). Without that, the target fails on the seed at 2999
-bytes.
+passes that `colr` with any bytes more, so no box after the codestream can
+turn at fault, but under the default limit `header` still holds the fault,
+and it is right to: any bytes raise the default limit, to about 2^35 at
+2^32 bytes and to what `Unlimited` allows past about 2^58. On a long
+enough suffix the header read no longer meets the fault, though `finish`
+and `decode_with`, which parse every tile-part, still refuse. The target's
+`replaceable` reads the input up to that box under the limit of the
+longest such suffix (`Unlimited`, or an `AtMost` ceiling as it is).
+Without that, the target fails on the seed at 2999 bytes.
 `tests/header_split_sample_limit.rs` checks this at that feed, and that
 under `AtMost(2^29)` the same fault is final. It is synthetic, so it has
 no license restriction.
