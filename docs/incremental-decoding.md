@@ -149,16 +149,15 @@ ends the wait whatever its type. Once no box there can be read, the
 tile-parts are held as a codestream's are: a fault of the tile-parts is
 final, and an error in a tile waits until they close. A `colr` of length 0
 that the decode passes ends the wait too, as it passes with any bytes
-more. There `header` still holds what its count of the tiles meets while
-the sample limit can grow with the input, under the default or a `Raised`
-limit, as a larger limit can take it away, and gives it at once under
-`AtMost` or `Unlimited`.
+more. `header` holds one more kind of error there, as in every file shape
+(below).
 
 Until the input closes, `refine` waits on the error as `Waiting::Held`,
 which carries the error `decode_with` gives on the bytes fed, and `header`
 holds it back and gives the header. Once a codestream closes, the next
 refine that decodes returns the error `decode_with` gives then, the error
-in the tile or the fault, and `header` gives what `read_header_with` gives.
+in the tile or the fault, and `header` gives what `read_header_with` gives,
+but for the hold that follows.
 Where the input never closes, `refine` waits and `finish` reports the error.
 More bytes can replace the error with one that comes earlier in the
 input, and an image can still follow, for example where a later
@@ -186,6 +185,29 @@ comes before it, and is then held as in a codestream.
 `finish`, `decode_with` and `read_header_with` are not changed, nor is
 anything with `strict` on, as `refine` and `header` always read with it
 off.
+
+`header` follows one rule more, the same in every file shape: while more
+bytes could raise the sample cap, it holds a fault met through a cap or
+budget stop, and gives it only where the count under the largest cap meets
+the same stop. The default limit and a `Raised` one grow with the input,
+and any bytes raise them, even ones past the `EOC` or past a box of length
+0 that nothing reads. The header read counts the tiles under the caps they
+set, and reads a tile's own header only where its size does not show it
+within them, so where the read refuses a tile over a cap, or its count
+stops at its budget, it can meet a fault there, or refuse the reduction,
+that a longer input does not: under a larger cap it counts no such tile.
+The largest cap more bytes can bring is the one at the samples the target
+can address. So, for example, a raw codestream closed by its `EOC`, a JP2
+file that ends in an `xml ` or a passing `colr` of length 0, and a JP2 file
+whose tile-part chain is broken on bytes in, all hold such a fault under
+the default limit, and give it at once under `AtMost` or `Unlimited`, which
+no byte raises, or where the count still meets it at the largest cap, such
+as through a tile past the address space. A refusal of the sample limit or
+a tile cap that more bytes lift is the exception: once the input closes
+(in a JP2 file, once no box after the codestream can be read), `header`
+gives it, as [`docs/stability.md`](stability.md) states. `refine` waits on
+it as `Waiting::SampleLimit`, and does not need the rule: its decode parses
+every tile-part whatever the limit.
 
 A refine that waits decodes no more than the one-shot decode of its bytes
 does: that decode stops at the refused tile before it builds the tile's
@@ -352,7 +374,7 @@ there keeps its error with where that walk stopped (`KeptCut::unended`), and
 each later call goes on with the walk over the bytes fed since and gives that
 error while it finds neither. Once it does, the call reads from the start.
 Where the codestream is then the box's payload whatever follows
-(`jp2::Jp2File::after_settled`), the error of that read is kept
+(`jp2::AfterBoxes::Final`), the error of that read is kept
 (`KeptCut::ended`) and given by every later call, and the parse is let go. The
 header of a tile-part not yet fed in full is read
 again on each call, as is that of a last tile-part whose `Psot` is 0, which is
@@ -362,8 +384,13 @@ what `read_header_with` gives with `strict` off on the same bytes. It keeps
 about 140 bytes for each tile counted under its own header and a byte for each
 other tile, and a key of the main header (two integers), not a copy. A file
 whose tiles' sizes show them within the caps keeps nothing; any other keeps a
-few hundred bytes, plus the per-tile counts. What it keeps is for one selected
-area and reduction, and a change of options drops it.
+few hundred bytes, plus the per-tile counts. Where a call checks a stop
+against the count under the largest cap (the hold rule above), it keeps that
+count the same way, and its answer, so what it keeps can double. On a JP2
+file whose codestream ends at its `EOC`, the answer is reused while the
+codestream stays the same; on a raw codestream, which bytes past the `EOC`
+extend, the count goes on from what it kept. What it keeps is for one
+selected area and reduction, and a change of options drops it.
 
 ## Changing the options
 

@@ -18,6 +18,7 @@
 
 pub(crate) mod decode;
 pub(crate) mod header;
+pub(crate) mod hold;
 pub(crate) mod meter;
 mod report;
 

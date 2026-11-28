@@ -162,30 +162,12 @@ pub(crate) struct Jp2File<'a> {
     /// codestream reached, the fault's or the last whole one's (see
     /// [`boxes::AfterCodestream::open`]).
     pub(crate) after_open: bool,
-    /// Whether no byte appended to the input changes what [`after::check`]
-    /// gives: OpenJPEG never reads the boxes after the codestream, as it
-    /// steps to a last tile-part with `Psot = 0` or the tile-part chain is
-    /// broken on bytes in, or its walk there stopped for good
-    /// ([`boxes::AfterCodestream::ended`]) or ends on a box of length 0 of
-    /// a type `check` does not read, such as `xml ` ([`after::settled`]).
-    /// Then the
-    /// [`codestream`](Self::codestream) of a longer input starts with this
-    /// one, as a raw codestream's does: it is fixed, or it runs to the end
-    /// of the input.
-    pub(crate) after_settled: bool,
-    /// Whether, though a box after the codestream can still be read,
-    /// [`after::check`] gives what it gives now whatever bytes follow, where
-    /// it passes now: OpenJPEG reads the boxes after the codestream, and
-    /// its walk there ends on a `colr` of length 0 ([`after::passes_on`]).
-    /// The codestream is then the same whatever follows.
-    pub(crate) after_passes_on: bool,
-    /// Whether the decode reads the same codestream, and nothing after it,
-    /// whatever bytes follow: the tile-part chain is broken on bytes in
-    /// ([`after::End::Broken`]), so the codestream is the `jp2c` box's
-    /// payload, and the box ends where its header says, within the input
-    /// ([`boxes::Boxes::last_was_whole`]). Then the decode's answer is
-    /// final, as a raw codestream's is once it closes.
-    pub(crate) codestream_fixed: bool,
+    /// What the boxes after the codestream can still do as bytes are
+    /// appended ([`AfterBoxes`]).
+    pub(crate) after: AfterBoxes,
+    /// Whether the codestream a longer input decodes is this one
+    /// ([`CodestreamEnd`]).
+    pub(crate) codestream_end: CodestreamEnd,
     /// Where the walk that finds where the codestream ends stopped
     /// ([`after::codestream_end_from`]), when the input cuts it short and
     /// the `jp2c` box ends where its header says, within the input. Until a
@@ -193,6 +175,52 @@ pub(crate) struct Jp2File<'a> {
     /// of that input is this one, the box's payload, and nothing after it
     /// is read.
     pub(crate) end_walk: Option<after::EndWalk>,
+}
+
+/// What the boxes after the codestream can still do as bytes are appended
+/// to the input, for the hold of a stream that may still grow
+/// ([`Hold`](crate::pipeline::hold::Hold)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AfterBoxes {
+    /// A box there can still be read and turn at fault, which the decode
+    /// meets before the tile-parts: the end of the codestream is not found
+    /// yet, or the walk after it can still read a box whose type
+    /// [`after::check`] reads.
+    Open,
+    /// A box there can still be read, but what [`after::check`] gives now
+    /// it gives whatever bytes follow, where it passes now: OpenJPEG reads
+    /// the boxes after the codestream, and its walk there ends on a `colr`
+    /// of length 0 ([`after::passes_on`]). The codestream ends at its
+    /// `EOC`, so it is the same whatever follows.
+    Passing,
+    /// No byte appended changes what [`after::check`] gives: OpenJPEG never
+    /// reads the boxes after the codestream, as it steps to a last
+    /// tile-part with `Psot = 0` or the tile-part chain is broken on bytes
+    /// in, or its walk there stopped for good
+    /// ([`boxes::AfterCodestream::ended`]) or ends on a box of length 0 of a
+    /// type `check` does not read, such as `xml ` ([`after::settled`]).
+    /// Then the [`codestream`](Jp2File::codestream) of a longer input
+    /// starts with this one, as a raw codestream's does: it is fixed, or it
+    /// runs to the end of the input.
+    Final,
+}
+
+/// Whether the codestream a longer input decodes is this one, for the hold
+/// of a stream that may still grow
+/// ([`Hold`](crate::pipeline::hold::Hold)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodestreamEnd {
+    /// More bytes can add tile-parts to it until they close at an `EOC`, or
+    /// its last tile-part has `Psot = 0` and runs to the end of the input.
+    /// One that ends at an `EOC` is the same whatever follows, and the walk
+    /// of its tile-parts closes.
+    Grows,
+    /// The decode reads the same codestream, and nothing after it, whatever
+    /// bytes follow, though its tile-parts never close: the tile-part chain
+    /// is broken on bytes in ([`after::End::Broken`]), so the codestream is
+    /// the `jp2c` box's payload, and the box ends where its header says,
+    /// within the input ([`boxes::Boxes::last_was_whole`]).
+    Fixed,
 }
 
 impl<'a> Jp2File<'a> {
@@ -312,9 +340,18 @@ pub(crate) fn parse_boxes<'a>(
         after_read: reads == AfterRead::Yes,
         after_fault: after.fault,
         after_open: after.open,
-        after_settled: settled,
-        after_passes_on: passes_on,
-        codestream_fixed: reads == AfterRead::Broken && whole,
+        after: if settled {
+            AfterBoxes::Final
+        } else if passes_on {
+            AfterBoxes::Passing
+        } else {
+            AfterBoxes::Open
+        },
+        codestream_end: if reads == AfterRead::Broken && whole {
+            CodestreamEnd::Fixed
+        } else {
+            CodestreamEnd::Grows
+        },
         end_walk: end_walk.filter(|_| whole),
     })
 }

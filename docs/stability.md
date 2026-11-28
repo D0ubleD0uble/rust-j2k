@@ -203,6 +203,32 @@ Once `refine` returns an error, every later `refine` returns it again until
 a change of options. An error from `header` is final too: more bytes do not
 change it.
 
+To keep it so, `header` holds an error while more bytes could change it,
+and returns the header meanwhile. In every file shape, while more bytes
+could raise the sample cap, `header` holds an error met through a cap or
+budget stop: a fault of the tile-parts, a refusal of the resolution
+reduction (`Error::InvalidOptions`), or a refusal of a tile. It gives the
+error only where the count under the largest cap meets the same stop.
+On a 64-bit target, under the default or a `Raised` sample limit any bytes
+raise the cap, those past the end of the codestream included. Under
+`AtMost` or `Unlimited` no byte does, nor on a 32-bit target under any
+limit (see [32-bit targets](#32-bit-targets)).
+
+Bytes still to come can also bring an error that comes first, and
+`header` holds for those too:
+
+- In a JP2 file, it holds every such error while a box after the
+  codestream can still turn at fault.
+- It holds a refusal until the tile-parts close at the `EOC`, as a later
+  tile-part's fault comes first. In a JP2 file whose `jp2c` box holds a
+  broken tile-part chain whole, no tile-part can follow, so it does not
+  wait for that. It does not hold a fault for this.
+
+So where no byte raises the cap, a fault met through a cap is given at
+once in a codestream, even one that has not closed, and in a JP2 file once
+no box after the codestream can turn at fault. A refusal is given once the
+tile-parts close as well.
+
 There is one exception. `header` can return a size-limit refusal that more
 bytes would lift: an `Error::Limit` of kind `Samples`, `TileCodeBlocks` or
 `TilePrecincts` whose `retry_with` is `Raised` or `Unlimited`.

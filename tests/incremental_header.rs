@@ -12,15 +12,24 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
 #[path = "support/held.rs"]
 mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/skip.rs"]
 mod skip;
 #[path = "support/synth.rs"]
 mod synth;
 
 use rust_j2k::{
-    DecodeOptions, Error, IncrementalDecoder, Region, Window, read_header, read_header_with,
+    DecodeOptions, Error, IncrementalDecoder, Region, SampleLimit, Window, read_header,
+    read_header_with,
 };
 
 /// A splitmix64 stream: small, and the same on every platform.
@@ -47,22 +56,6 @@ fn shown(result: Result<Option<rust_j2k::Header>, Error>) -> String {
     format!("{result:?}")
 }
 
-/// What [`oracle`] gives where `header` holds the refusal back.
-const HELD: &str = "held";
-
-/// What `IncrementalDecoder::header` must give on `prefix` under
-/// `options`: `read_header_with` with `strict` off, with an incomplete main
-/// header as `None`, and an error the decoder may hold back while the input
-/// has not closed ([`held::closes`]) as [`HELD`].
-fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
-    match read_header_with(prefix, &options.clone().with_strict(false)) {
-        Ok(header) => shown(Ok(Some(header))),
-        Err(Error::Incomplete(_)) => shown(Ok(None)),
-        Err(error) if !held::closes(prefix) => format!("{HELD} {}", shown(Err(error))),
-        Err(error) => shown(Err(error)),
-    }
-}
-
 /// A change of options a feed can make before the read.
 #[derive(Clone)]
 enum Change {
@@ -72,7 +65,9 @@ enum Change {
 
 /// Feed `bytes` to a decoder under `options` in the pieces `pieces` gives,
 /// making each change of `changes` when the bytes fed first reach its
-/// offset, and check each `header` after a feed against [`oracle`]. Returns
+/// offset, and check each `header` after a feed against the shared oracle
+/// ([`header_oracle::check`]), which allows a hold only where more bytes
+/// can change the error, and an error only where none can. Returns
 /// what each call gave, in order.
 fn check(
     name: &str,
@@ -113,19 +108,11 @@ fn check_refused(
             }
             .expect("valid options");
         }
-        let got = shown(decoder.header());
-        let want = oracle(&bytes[..fed], decoder.options());
-        let refused = want.starts_with(HELD) || want.starts_with("Err(");
-        if let Some(error) = want.strip_prefix(HELD).map(str::trim_start) {
-            // The error, or the header where it is held back.
-            assert!(
-                got == error || got.starts_with("Ok(Some("),
-                "{name}: {fed} of {}: {got}, where the read gives {error}",
-                bytes.len()
-            );
-        } else {
-            assert_eq!(got, want, "{name}: {fed} of {} bytes", bytes.len());
-        }
+        let got_result = decoder.header();
+        let at = format!("{name}: {fed} of {} bytes", bytes.len());
+        let want = header_oracle::check(&got_result, &bytes[..fed], decoder.options(), &at);
+        let got = shown(got_result);
+        let refused = want.starts_with("Err(");
         // A second call on the same bytes gives the same again.
         assert_eq!(shown(decoder.header()), got, "{name}: {fed} again");
         seen.push((got, refused));
@@ -432,16 +419,32 @@ fn each_header_of_a_tiled_file_over_a_cap_is_the_read_of_its_prefix() {
         );
     }
     // The file of a tile of no levels is refused at a reduction of 1 once
-    // that tile's tile-part `COD` comes in, for that tile.
+    // that tile's tile-part `COD` comes in, for that tile. The header read
+    // reads that `COD` only because tile 30 is over a cap under the main
+    // header, and bytes past the `EOC` raise the cap, so `header` holds the
+    // refusal, the file whole too.
     let bytes = &cases[3].1;
     let reduced = DecodeOptions::default().with_resolution_reduction(1);
     let mut rng = Rng(7);
-    let seen = check("no levels", bytes, &reduced, |_| rng.up_to(30), &[]);
+    let seen = check_refused("no levels", bytes, &reduced, |_| rng.up_to(30), &[]);
     let refused = seen
         .iter()
-        .position(|s| s.starts_with("Err(InvalidOptions(") && s.contains("in tile 30"))
+        .position(|(_, refused)| *refused)
         .expect("the reduction refusal");
-    assert!(seen[..refused].iter().any(|s| s.starts_with("Ok(Some(")));
+    assert!(
+        seen[..refused]
+            .iter()
+            .any(|(s, _)| s.starts_with("Ok(Some("))
+    );
+    assert!(
+        matches!(
+            read_header_with(bytes, &reduced),
+            Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 30")
+        ),
+        "the reduction refusal"
+    );
+    assert!(held::lifted_by_bytes(bytes, &reduced));
+    assert!(seen.last().is_some_and(|(s, _)| s.starts_with("Ok(Some(")));
 }
 
 #[test]
@@ -729,10 +732,20 @@ fn each_header_with_the_fault_walk_kept_is_the_read_of_its_prefix() {
         "Err(Codestream(\"expected `SOT` or `EOC` after a tile-part, found 0x1234",
     ));
 
-    let options = DecodeOptions::default();
+    // The read meets these faults through tiles over a cap under the main
+    // header. Under the default limit, bytes past the `EOC` raise the cap,
+    // so `header` holds a fault the count under the largest cap does not
+    // meet; a ceiling of the default's 2^29 samples, which no byte raises,
+    // makes each final once the file closes.
+    let options = DecodeOptions::default().with_sample_limit(SampleLimit::AtMost(1 << 29));
     let lenient = options.clone().with_strict(false);
     for (seed, (name, bytes, want)) in cases.iter().enumerate() {
         let mut rng = Rng(100 + seed as u64);
+        // Under the default limit the shared oracle checks both sides of
+        // each call (`check_refused`): a fault held is one a larger cap
+        // takes away, and one given is one it does not.
+        let default = DecodeOptions::default();
+        check_refused(name, bytes, &default, |_| rng.up_to(20), &[]);
         for most in [1, 20] {
             let refused = check_refused(name, bytes, &options, |_| rng.up_to(most), &[]);
             let seen: Vec<String> = refused.iter().map(|(got, _)| got.clone()).collect();

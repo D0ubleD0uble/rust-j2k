@@ -1,0 +1,294 @@
+//! The oracle for `IncrementalDecoder::header`, shared by the
+//! `header_split` fuzz target and the tests: [`check`] holds what one call
+//! gives to `read_header_with` on the bytes fed, from both sides, and
+//! [`run`] is the target's body, which feeds a file in pieces and checks
+//! every call.
+//!
+//! - **A held error is one more bytes can change.** Where `header` gives
+//!   the header and `read_header_with` refuses, some longer input must give
+//!   another answer: one whose tile-parts or boxes after the codestream
+//!   are still to come ([`held::closes`], [`replaceable`]), or one long
+//!   enough to raise the sample limit, read here as the prefix under the
+//!   largest limit such bytes bring ([`grown`]).
+//! - **A given error is one no byte changes.** Where `header` gives an
+//!   error, it is what `read_header_with` gives on the prefix, and, but for
+//!   a size-limit refusal more bytes lift (`docs/stability.md`), what it
+//!   gives on the prefix under [`grown`] too: a longer input that raises
+//!   the limit does not take it away.
+//!
+//! The second side is what makes every hold the decoder gets wrong through
+//! the sample limit fail here, in whatever file shape: a raw codestream,
+//! one closed by its `EOC`, or a JP2 file whatever follows its codestream.
+//!
+//! This file depends on `rust_j2k` and on `held.rs`, `inconsistent.rs`,
+//! `pieces.rs` and `replaceable.rs`, which the including crate declares as
+//! sibling modules, so the fuzz target includes them all with `#[path]`.
+
+#![allow(dead_code)]
+
+use super::held::{self, grown, lifted_by_bytes, same_error};
+use super::inconsistent::checked;
+use super::pieces::{Change, Feed, Pieces};
+use super::replaceable::replaceable;
+use rust_j2k::{
+    ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind, Raise, Region,
+    SampleLimit, Window, read_header_with,
+};
+
+/// A region from two input bytes, and `salt` (the bytes fed or the file's
+/// length) for the small window. The windows are laid out for tiles 1040
+/// wide and 512 high, which the synthetic seeds use.
+pub fn region(code: u8, arg: u8, salt: usize) -> Region {
+    match code % 4 {
+        0 => Region::Whole,
+        1 => Region::Tile(u32::from(arg % 80)),
+        2 => {
+            let x = u32::from(arg) * 1040 / 8;
+            Region::Window(Window::new(x, 0, x + 1040 * 3, 512))
+        }
+        _ => {
+            let x = (salt as u32 % 7) * 3;
+            let size = 1 + u32::from(arg);
+            Region::Window(Window::new(x, x, x + size, x + size))
+        }
+    }
+}
+
+/// What `header()` must give on `prefix` under `options`, as text (`Header`
+/// and `Error` have no `PartialEq`, and their `Debug` text holds every
+/// field): `read_header_with` with `strict` off, an incomplete main header
+/// as `None`.
+pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
+    format!(
+        "{:?}",
+        match checked(read_header_with(
+            prefix,
+            &options.clone().with_strict(false)
+        )) {
+            Ok(header) => Ok(Some(header)),
+            Err(Error::Incomplete(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    )
+}
+
+/// Whether `limit` is a size-limit refusal more bytes lift: the sample
+/// limit or a tile cap under a limit that grows with the input. `header`
+/// may give it before more bytes lift it (`docs/stability.md`), and
+/// `refine` waits on it as `Waiting::SampleLimit`.
+pub fn liftable(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Limit(limit)
+            if matches!(
+                limit.kind(),
+                LimitKind::Samples | LimitKind::TileCodeBlocks | LimitKind::TilePrecincts
+            ) && matches!(limit.retry_with(), Some(Raise::Raised(_) | Raise::Unlimited))
+    )
+}
+
+/// Check `got`, what `header()` gave on `prefix` under `options`, against
+/// the [`oracle`], from both sides (see the module's notes).
+///
+/// A held error, `got` the header where the oracle gives an error, needs
+/// more bytes that can change it: the limit alone ([`lifted_by_bytes`]),
+/// or, while the input has not closed ([`held::closes`]), in a codestream,
+/// any; in a JP2 file, a suffix that changes what `read_header_with` gives
+/// ([`replaceable`]), or, for a refusal of the sRGB step, as the header
+/// with the channels as coded, or for a size-limit refusal more bytes lift
+/// ([`liftable`]). A JP2 file's `None` for an error needs such a suffix
+/// too: a fault in a box of length 0 before the codestream that more bytes
+/// do not change, such as one of a whole child of a `jp2h`, is final.
+///
+/// A given error must be the oracle's, and, unless [`liftable`], the one
+/// `read_header_with` gives on `prefix` under [`grown`]. Returns what the
+/// oracle gives.
+#[track_caller]
+pub fn check(
+    got: &Result<Option<Header>, Error>,
+    prefix: &[u8],
+    options: &DecodeOptions,
+    at: &str,
+) -> String {
+    let want = oracle(prefix, options);
+    let lenient = options.clone().with_strict(false);
+    if let Err(error) = got {
+        if !liftable(error) {
+            let longer = checked(read_header_with(prefix, &grown(&lenient)));
+            assert!(
+                matches!(&longer, Err(longer) if same_error(error, longer)),
+                "{at}: header gave {error:?}, which a longer input that raises the sample \
+                 limit takes away: under the largest such limit read_header_with gives \
+                 {longer:?}"
+            );
+        }
+    }
+    if format!("{got:?}") == want {
+        return want;
+    }
+    let refused = matches!(
+        read_header_with(prefix, &lenient),
+        Err(error) if !matches!(error, Error::Incomplete(_))
+    );
+    let codestream = prefix.starts_with(&[0xFF, 0x4F]);
+    let as_coded = || {
+        matches!(options.color(), ColorOutput::Srgb)
+            && matches!(got, Ok(Some(_)))
+            && format!("{got:?}")
+                == format!(
+                    "{:?}",
+                    checked(read_header_with(
+                        prefix,
+                        &lenient.clone().with_color(ColorOutput::AsCoded)
+                    ))
+                    .map(Some)
+                )
+    };
+    // Held as the header, never as `None`, which in a JP2 file is a fault
+    // of a box of length 0 before the codestream.
+    let liftable_held = || {
+        matches!(got, Ok(Some(_)))
+            && matches!(read_header_with(prefix, &lenient), Err(error) if liftable(&error))
+    };
+    let lifted = || matches!(got, Ok(Some(_))) && lifted_by_bytes(prefix, options);
+    let held = refused
+        && (lifted()
+            || (!held::closes(prefix)
+                && (codestream || replaceable(prefix, options) || as_coded() || liftable_held())));
+    match got {
+        Ok(Some(_)) if held => {}
+        Ok(None) if held && !codestream => {}
+        _ => panic!("{at}: {got:?}, where read_header_with gives {want}"),
+    }
+    want
+}
+
+/// Check `decoder`'s `header()` once it holds the first `fed` bytes of
+/// `data`, under its options ([`check`]), and, where `again`, a second
+/// call, which must give the same. Returns what the oracle gives.
+pub fn check_call(
+    decoder: &IncrementalDecoder,
+    data: &[u8],
+    fed: usize,
+    again: bool,
+    at: &str,
+) -> String {
+    let got = checked(decoder.header());
+    let want = check(&got, &data[..fed], decoder.options(), at);
+    // An error is final: more bytes do not change it, so it is what
+    // `read_header_with` gives on the whole input. A size-limit refusal
+    // more bytes lift, given once the input closes, can still be lifted by
+    // bytes after the `EOC` (about 128 MiB for the tile of #649), which is
+    // past the fuzz input size limit.
+    if let Err(error) = &got {
+        let whole = checked(read_header_with(
+            data,
+            &decoder.options().clone().with_strict(false),
+        ));
+        assert_eq!(
+            format!("{:?}", Err::<Header, _>(error)),
+            format!("{:?}", whole.as_ref()),
+            "{at}: an error the whole input does not give",
+        );
+    }
+    if again {
+        assert_eq!(
+            format!("{:?}", checked(decoder.header())),
+            format!("{got:?}"),
+            "{at}: again"
+        );
+    }
+    want
+}
+
+/// Whether the oracle's answer is a refusal of the options.
+fn refuses_options(want: &str) -> bool {
+    want.starts_with("Err(InvalidOptions(")
+}
+
+/// The `header_split` fuzz target's body: 12 control bytes, then the file
+/// (see `fuzz/fuzz_targets/header_split.rs` for the layout), fed in the
+/// pieces [`Pieces`] gives, with `header()` checked after each feed.
+pub fn run(input: &[u8]) {
+    if input.len() < 12 {
+        return;
+    }
+    let (c, data) = input.split_at(12);
+    let mut options = DecodeOptions::default()
+        .with_resolution_reduction(c[0] % 3)
+        .with_strict(c[1] & 1 == 1)
+        .with_region(region(c[2], c[3], data.len()));
+    options = options.with_sample_limit(match c[1] >> 1 & 3 {
+        0 => SampleLimit::Default,
+        1 => SampleLimit::Raised(1 + u32::from(c[4] % 8)),
+        2 => SampleLimit::Unlimited,
+        _ => SampleLimit::AtMost(1 + (u64::from(c[4]) << 16)),
+    });
+    if c[5] & 1 == 1 {
+        options = options.with_color(ColorOutput::Srgb);
+    }
+    if c[5] & 2 == 2 {
+        options = options.with_raw_channels(true);
+    }
+    if c[5] & 4 == 4 {
+        options = options.with_components(Some(vec![0]));
+    }
+    if c[5] & 8 == 8 {
+        options = options.with_max_quality_layers(Some(1));
+    }
+    // Options the decoder refuses at the start leave nothing to check.
+    let Ok(mut decoder) = checked(IncrementalDecoder::new(options.clone())) else {
+        return;
+    };
+    let mut fed = 0;
+    // A decoder under the starting options, started the first time the
+    // oracle refuses the decoder's options but not those.
+    let mut shadow: Option<IncrementalDecoder> = None;
+    // About 24 feeds on average, so the oracle's reads from the start cost
+    // about that many passes over the input.
+    for Feed { to, change, again } in Pieces::new(c, data.len()) {
+        decoder.feed(&data[fed..to]);
+        fed = to;
+        // A change that is refused leaves the options as they were, and
+        // the oracle reads them back from the decoder.
+        let _ = match change {
+            Some(Change::Region { code, arg }) => {
+                checked(decoder.set_region(region(code, arg, fed)))
+            }
+            Some(Change::Reduction(levels)) => checked(decoder.set_resolution_reduction(levels)),
+            Some(Change::Layers(layers)) => checked(decoder.set_max_quality_layers(Some(layers))),
+            None => Ok(()),
+        };
+        let at = format!("at {fed} of {}", data.len());
+        let want = check_call(&decoder, data, fed, again, &at);
+        match &mut shadow {
+            Some(shadow) => {
+                shadow.feed(&data[shadow.bytes_fed()..fed]);
+                check_call(shadow, data, fed, again, &format!("{at}, shadow"));
+            }
+            // While the decoder's options stay refused, its checks meet that
+            // refusal, so the starting options are checked alongside from
+            // here on, where they are not refused too.
+            None if refuses_options(&want) && !refuses_options(&oracle(&data[..fed], &options)) => {
+                let mut started =
+                    checked(IncrementalDecoder::new(options.clone())).expect("accepted above");
+                started.feed(&data[..fed]);
+                check_call(&started, data, fed, again, &format!("{at}, shadow"));
+                shadow = Some(started);
+            }
+            None => {}
+        }
+    }
+    // A refused change of options can hide what the checks after it test,
+    // so the whole input is checked once more under the options it starts
+    // with, which the decoder accepted above.
+    let mut whole = checked(IncrementalDecoder::new(options)).expect("accepted above");
+    whole.feed(data);
+    check_call(
+        &whole,
+        data,
+        data.len(),
+        true,
+        &format!("the whole {} at once", data.len()),
+    );
+}

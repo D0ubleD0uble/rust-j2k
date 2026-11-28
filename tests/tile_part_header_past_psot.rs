@@ -15,6 +15,16 @@
 //! too short"), and each damaged-length file, with or without
 //! `-allow-partial`.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -193,8 +203,9 @@ fn options(strict: bool) -> DecodeOptions {
 /// longer one fails with the whole file's error. (A prefix that ends inside
 /// the first `SOT` is still `Incomplete`.) The header of each prefix, from
 /// `read_header_with` and from an `IncrementalDecoder` fed a byte at a
-/// time, agree, and an error from it is the decode's. The two tile-part
-/// walks agree on each prefix.
+/// time, agree, but where `header` holds an error that bytes raising the
+/// sample limit take away, and an error from it is the decode's. The two
+/// tile-part walks agree on each prefix.
 #[test]
 fn a_prefix_moves_from_ok_to_one_final_error() {
     for (name, bytes, at, first, whole) in cases() {
@@ -228,11 +239,19 @@ fn a_prefix_moves_from_ok_to_one_final_error() {
                 Err(Error::Incomplete(_)) => Ok(None),
                 Err(error) => Err(error),
             };
-            assert_eq!(
-                format!("{:?}", decoder.header()),
-                format!("{want:?}"),
-                "{name}, {length}"
-            );
+            let got = decoder.header();
+            // Both sides: a hold needs bytes that can change the error, and
+            // an error given must be one the read under the largest limit
+            // gives too.
+            header_oracle::check(&got, prefix, &options(false), &format!("{name}, {length}"));
+            // `header` holds an error the read meets only through a tile
+            // over a cap, which bytes past the `EOC` raise.
+            if !(matches!(got, Ok(Some(_)))
+                && want.is_err()
+                && held::lifted_by_bytes(prefix, &options(false)))
+            {
+                assert_eq!(format!("{got:?}"), format!("{want:?}"), "{name}, {length}");
+            }
         }
         assert_eq!(failed.as_deref(), Some(whole.as_str()), "{name}");
     }

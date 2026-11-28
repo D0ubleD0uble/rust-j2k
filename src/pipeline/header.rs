@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use super::decode::{check_format_known, check_options, check_raw_color, check_reduction, pick};
-use super::meter;
+use super::hold::{Hold, Stop};
 use crate::{
     ColorOutput, ComponentInfo, DecodeOptions, Error, Header, Jp2Metadata, Result, TileGrid,
     codestream, header, jp2, samples, tier2, window,
@@ -35,22 +35,16 @@ pub(crate) fn read_header_kept(
 }
 
 /// [`read_header_kept`] for a stream that may still grow, with `strict` off.
-/// The decode parses every tile-part before it counts a tile, so an error
-/// of the tile-parts may yet give way to a fault in a later one. In a
-/// codestream, a tile refusal, by the reduction or a tile cap, is held, and
-/// the header given, while the tile-parts have not closed with an `EOC`
-/// ([`codestream::Codestream::closed`]). In a JP2 file, an error of its
-/// boxes that more bytes can replace is held ([`read_jp2_prefix`]). Boxes
-/// can follow the codestream, and the decode checks them first, so every
-/// error of the tile-parts is held while a box after the codestream can
-/// still be read ([`jp2::Jp2File::after_settled`]). Once none can, the
-/// tile-parts are held as a codestream's are, or, where the codestream is
-/// the same whatever follows ([`jp2::Jp2File::codestream_fixed`]), only a
-/// tile refusal more bytes lift is. Where a box after the codestream can
-/// still be read but passes whatever follows
-/// ([`jp2::Jp2File::after_passes_on`]), an error of the count of the tiles
-/// is held only while the sample limit can grow. Past that, it gives what
-/// [`read_header`] gives.
+/// It gives the header, and holds an error back, where more bytes can
+/// change the error. In a JP2 file, that is an error of its boxes that more
+/// bytes can replace ([`read_jp2_prefix`]), and every error of the
+/// tile-parts while a box after the codestream can still turn at fault, as
+/// the decode checks those boxes first. Past that, in every file shape, an
+/// error the count of the tiles stops on is held as [`Hold::gives`] has
+/// it: a refusal while a later tile-part can bring a fault first, and,
+/// while a longer input can raise the sample limit, any stop that the count
+/// under the largest such limit does not meet the same way. Past that, it
+/// gives what [`read_header`] gives.
 pub(crate) fn read_header_streamed(
     bytes: &[u8],
     options: &DecodeOptions,
@@ -148,17 +142,11 @@ fn read_header_cut(
             if !hold {
                 return Err(held.clone());
             }
-        } else if !hold || prefix.settled || prefix.passes_on {
-            // Once no box after the codestream can be read, the codestream
-            // grows as a raw one does, and its tile-parts are held as a raw
-            // one's are, or, where it is the same whatever follows, only a
-            // tile refusal more bytes lift is
-            // ([`jp2::Jp2File::codestream_fixed`]). Where a box there can
-            // still be read but passes whatever follows, more bytes change
-            // only the sample limit, so only an error they can lift is
-            // held ([`Hold::Lifting`]). Otherwise a fault of such a box
-            // comes first, so every error of the tile-parts is held, and
-            // they are not walked.
+        } else if !hold || prefix.hold.parse_final() {
+            // Where a box after the codestream can still turn at fault, that
+            // fault comes first, so every error of the tile-parts is held,
+            // and they are not walked. Otherwise they are held as [`Hold`]
+            // has it.
             check_geometry(
                 prefix.codestream,
                 &prefix.parsed,
@@ -166,12 +154,7 @@ fn read_header_cut(
                 reduction,
                 samples::cap(&options.sample_limit, bytes.len()),
                 options.strict,
-                match (hold, prefix.fixed, prefix.settled) {
-                    (false, ..) => Hold::Never,
-                    (true, true, _) => Hold::Liftable,
-                    (true, false, true) => Hold::UntilClosed,
-                    (true, false, false) => Hold::Lifting,
-                },
+                hold.then_some(prefix.hold),
                 kept.map(|kept| (kept, start)),
             )?;
         }
@@ -228,7 +211,7 @@ fn read_header_cut(
         reduction,
         samples::cap(&options.sample_limit, bytes.len()),
         options.strict,
-        if hold { Hold::UntilClosed } else { Hold::Never },
+        hold.then_some(Hold::RAW),
         kept.map(|kept| (kept, 0)),
     )?;
     let (width, height) = selection.area.image_extent_at(reduction);
@@ -293,12 +276,9 @@ const GEOMETRY_STEPS: u64 = 1 << 22;
 /// on or off (`codestream::tile_parts_fault`, a walk that keeps no tile
 /// record).
 ///
-/// With [`Hold::UntilClosed`], a refusal with no fault in the tile-parts is
-/// held while the walk of the tile-parts has not closed (see
-/// [`read_header_streamed`]), one more bytes lift included. With
-/// [`Hold::Liftable`], only a refusal more bytes lift is held. With
-/// [`Hold::Lifting`], an error is held only where a larger cap can take
-/// it away.
+/// With `hold`, the read is of a stream that may still grow, and an error
+/// is given only where [`Hold::gives`] gives it (see
+/// [`read_header_streamed`]). Without, every error is given.
 ///
 /// `kept` is what an earlier call on the start of the same input left, with
 /// where the codestream `bytes` starts in that input (see [`HeaderCache`]).
@@ -310,7 +290,7 @@ fn check_geometry(
     reduction: u8,
     cap: samples::Cap,
     strict: bool,
-    hold: Hold,
+    hold: Option<Hold>,
     kept: Option<(&mut HeaderCache, usize)>,
 ) -> Result<()> {
     let (mut cache, start) = kept.map_or((None, 0), |(kept, start)| (Some(kept), start));
@@ -341,16 +321,17 @@ fn check_geometry(
     // The decode parses every tile-part before it counts any tile, whatever
     // the selection, so where the count refuses a tile or stops at a budget,
     // that parse's fault comes first.
-    let checked = if hold == Hold::Lifting && cap.grows() {
-        // Only a larger cap can take a stop away here, so the error of this
-        // count is given at once only where the count under the largest cap
-        // more bytes can bring, at the samples the target can address,
-        // meets the same stop ([`same_stop`]): no byte lifts it. Otherwise
-        // a longer input takes it away or gives another, and it is held.
-        match settle(counted, &mut faults, bytes, parsed, strict) {
-            None => Ok(()),
-            Some(now) => {
-                let largest = largest_stop(
+    let checked = match settle(counted, &mut faults, bytes, parsed, strict) {
+        None => Ok(()),
+        Some((error, _)) if hold.is_none() => Err(error),
+        Some((error, fault)) => {
+            let stop = Stop {
+                error,
+                fault,
+                closed: faults.closed,
+            };
+            let largest = || {
+                largest_stop(
                     bytes,
                     parsed,
                     selection,
@@ -362,31 +343,13 @@ fn check_geometry(
                         .zip(main)
                         .map(|(cache, main)| (cache, start, main)),
                     &mut faults,
-                );
-                match largest {
-                    Some(largest) if same_stop(&now, &largest) => Err(now),
-                    _ => Ok(()),
-                }
+                )
+            };
+            if hold.is_some_and(|hold| hold.gives(&stop, cap, largest)) {
+                Err(stop.error)
+            } else {
+                Ok(())
             }
-        }
-    } else {
-        let mut fault = || faults.find(bytes, parsed, strict);
-        match counted {
-            Ok(true) => Ok(()),
-            Ok(false) => fault().map_or(Ok(()), Err),
-            Err(error @ (Error::Limit(_) | Error::InvalidOptions(_))) => match fault() {
-                Some(fault) => Err(fault),
-                // A later tile-part may yet hold a fault, which comes first,
-                // whether or not more bytes would lift the refusal.
-                None if hold == Hold::UntilClosed && !faults.closed => Ok(()),
-                None if hold == Hold::Liftable
-                    && matches!(&error, Error::Limit(limit) if meter::lifts_with_bytes(limit)) =>
-                {
-                    Ok(())
-                }
-                None => Err(error),
-            },
-            Err(error) => Err(error),
         }
     };
     if let (Some(cache), Some(main), Some(walk)) = (cache, main, faults.walk) {
@@ -397,31 +360,42 @@ fn check_geometry(
 
 /// The error [`check_geometry`] gives for `counted`, the count's result,
 /// where it holds none: the decode's fault for the tile-parts where the
-/// count refuses a tile or stops at a budget, else the refusal. `None`
-/// where it gives none.
+/// count refuses a tile or stops at a budget, else the refusal, with
+/// whether it is that fault (or another of the parse the count met), not a
+/// refusal ([`Stop::fault`]). `None` where it gives none.
 fn settle(
     counted: Result<bool>,
     faults: &mut Faults,
     bytes: &[u8],
     parsed: &codestream::ParsedHeader,
     strict: bool,
-) -> Option<Error> {
+) -> Option<(Error, bool)> {
     match counted {
         Ok(true) => None,
-        Ok(false) => faults.find(bytes, parsed, strict),
-        Err(error @ (Error::Limit(_) | Error::InvalidOptions(_))) => {
-            Some(faults.find(bytes, parsed, strict).unwrap_or(error))
-        }
-        Err(error) => Some(error),
+        Ok(false) => faults
+            .find(bytes, parsed, strict)
+            .map(|fault| (fault, true)),
+        Err(error @ (Error::Limit(_) | Error::InvalidOptions(_))) => Some(
+            faults
+                .find(bytes, parsed, strict)
+                .map_or((error, false), |fault| (fault, true)),
+        ),
+        Err(error) => Some((error, true)),
     }
 }
 
 /// What [`settle`] gives for the count under the largest cap more bytes can
-/// bring `cap` to: one at the samples the target can address. Under
-/// [`Hold::Lifting`] the codestream is the same whatever follows, so a call
-/// that keeps counts it once for the codestream, main header, selected area
-/// and reduction, and keeps what it gives ([`KeptLargest`]). The count keeps
-/// nothing else, and runs under the same budgets as the first.
+/// bring `cap` to: one at the samples the target can address.
+///
+/// A call that keeps keeps what it gives ([`KeptLargest`]), for the
+/// codestream, main header, selected area and reduction. That key holds the
+/// bytes of the codestream too: the codestream's start and length in an
+/// input that only grows. So where the codestream is the same whatever
+/// follows, as in a JP2 file whose codestream ends at its `EOC`, the count
+/// runs once. Where it grows, as a raw codestream does, the count goes on
+/// from what the last call kept of it ([`HeaderCache::largest_kept`]), as
+/// the count under the cap of the bytes so far does. It runs under the same
+/// budgets as that count.
 #[allow(clippy::too_many_arguments)]
 fn largest_stop(
     bytes: &[u8],
@@ -435,21 +409,15 @@ fn largest_stop(
 ) -> Option<Error> {
     // `KeptLargest` is not keyed on `strict`: only reads with it off keep.
     debug_assert!(kept.is_none() || !strict);
-    let (cache, key) = match kept {
-        Some((cache, start, main)) => (
-            Some(cache),
-            Some(KeptLargest {
-                start,
-                len: bytes.len(),
-                main,
-                area: selection.area.image_rect(),
-                reduction,
-                stop: None,
-            }),
-        ),
-        None => (None, None),
-    };
-    if let (Some(cache), Some(key)) = (&cache, &key) {
+    let key = kept.as_ref().map(|&(_, start, main)| KeptLargest {
+        start,
+        len: bytes.len(),
+        main,
+        area: selection.area.image_rect(),
+        reduction,
+        stop: None,
+    });
+    if let (Some((cache, ..)), Some(key)) = (&kept, &key) {
         if let Some(largest) = cache.largest.as_deref().filter(|kept| kept.is_for(key)) {
             return largest.stop.clone();
         }
@@ -460,16 +428,31 @@ fn largest_stop(
         allowed: samples::ADDRESSABLE_SAMPLES,
         ..cap
     };
+    let (Some((cache, start, main)), Some(key)) = (kept, key) else {
+        let counted = count_geometry(
+            bytes, parsed, selection, reduction, largest, strict, None, faults,
+        );
+        return settle(counted, faults, bytes, parsed, strict).map(|(stop, _)| stop);
+    };
+    // The count keeps in `HeaderCache::kept`, so what it keeps for the
+    // largest cap is swapped in there, and the other count's back after.
+    std::mem::swap(&mut cache.kept, &mut cache.largest_kept);
     let counted = count_geometry(
-        bytes, parsed, selection, reduction, largest, strict, None, faults,
+        bytes,
+        parsed,
+        selection,
+        reduction,
+        largest,
+        strict,
+        Some((&mut *cache, start, main)),
+        faults,
     );
-    let stop = settle(counted, faults, bytes, parsed, strict);
-    if let (Some(cache), Some(key)) = (cache, key) {
-        cache.largest = Some(Box::new(KeptLargest {
-            stop: stop.clone(),
-            ..key
-        }));
-    }
+    std::mem::swap(&mut cache.kept, &mut cache.largest_kept);
+    let stop = settle(counted, faults, bytes, parsed, strict).map(|(stop, _)| stop);
+    cache.largest = Some(Box::new(KeptLargest {
+        stop: stop.clone(),
+        ..key
+    }));
     stop
 }
 
@@ -477,52 +460,6 @@ fn largest_stop(
 thread_local! {
     /// The counts [`largest_stop`] has run on this thread.
     static LARGEST_COUNTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Whether `now`, the error of the count under the cap of the bytes so
-/// far, is the stop the count under the largest cap meets, `largest`: the
-/// same error, or a refusal of a limit of the same kind for the same tile,
-/// which differs only in what it says of the cap. Then no byte lifts it.
-fn same_stop(now: &Error, largest: &Error) -> bool {
-    match (now, largest) {
-        // Guards no reachable input tells apart: at the largest cap every
-        // cap refusal is `AddressSpace`, and a tile over it is over every
-        // smaller cap, so a match of kind is a match of tile.
-        (Error::Limit(now), Error::Limit(largest)) => {
-            now.kind() == largest.kind()
-                && now.refused_at().map(|at| at.tile()) == largest.refused_at().map(|at| at.tile())
-        }
-        _ => format!("{now:?}") == format!("{largest:?}"),
-    }
-}
-
-/// Whether [`check_geometry`] holds a tile refusal back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hold {
-    /// It gives every error: a call on the whole input.
-    Never,
-    /// It holds a tile refusal until the tile-parts close.
-    UntilClosed,
-    /// It holds only a tile refusal more bytes lift, a cap that grows with
-    /// the input ([`meter::lifts_with_bytes`]), as `refine` waits on
-    /// it: the tile-parts never close, and no byte changes them
-    /// ([`jp2::Jp2File::codestream_fixed`]).
-    Liftable,
-    /// It holds every error of the count of the tiles, and the fault of
-    /// the tile-parts each meets, while the cap can grow
-    /// ([`samples::Cap::grows`]), and gives them once it cannot: under a
-    /// ceiling the caller set
-    /// ([`SampleLimit::AtMost`](crate::SampleLimit::AtMost)), or at the
-    /// samples the target can address, as under `Unlimited`. The codestream
-    /// is the same whatever follows, and a box after it can still be read
-    /// but passes whatever follows ([`jp2::Jp2File::after_passes_on`]), so
-    /// more bytes change only the cap. A larger one can take a stop of the
-    /// count away: a refusal, a stop at a budget, or the refusal of a lower
-    /// tile counted only because a tile over the cap follows it. So a stop
-    /// is given at once only where the count under a cap at the samples
-    /// the target can address meets the same one ([`same_stop`]), as for a
-    /// tile past the address space, and held otherwise.
-    Lifting,
 }
 
 /// The walk of the tile-parts for the decode's error for them
@@ -795,9 +732,11 @@ pub(crate) struct HeaderCache {
     /// The walk for the decode's error for the tile-parts, which does not
     /// depend on the selection or the reduction, so it is kept apart.
     fault: Option<Box<KeptFault>>,
-    /// What the count under the largest cap gave, under [`Hold::Lifting`]
-    /// ([`largest_stop`]).
+    /// What the count under the largest cap gave ([`largest_stop`]).
     largest: Option<Box<KeptLargest>>,
+    /// What that count keeps to go on from, as [`kept`](Self::kept) is for
+    /// the count under the cap of the bytes so far ([`largest_stop`]).
+    largest_kept: Option<Box<Kept>>,
     /// Where the last call stopped, if it found the main header cut short.
     /// It depends on no option, so a change of options keeps it.
     cut: Option<Box<KeptCut>>,
@@ -830,7 +769,7 @@ pub(crate) struct KeptCut {
     /// starts at `.0` in the input.
     main: Option<(usize, Box<codestream::MainCut>)>,
     /// In a JP2 file whose codestream no appended byte changes
-    /// ([`jp2::Jp2File::after_settled`]), and whose main header that
+    /// (`jp2::AfterBoxes::Final`), and whose main header that
     /// codestream, the `jp2c` box's payload, cuts short, the error every
     /// read of more bytes gives: the boxes before the codestream, the box
     /// and its payload are all in and do not change.
@@ -995,11 +934,16 @@ impl KeptCut {
 }
 
 /// [`HeaderCache::largest`]: what [`settle`] gave for the count under the
-/// largest cap, and what it was kept for. Under [`Hold::Lifting`] the
-/// codestream is whole in the input and no byte appended changes it, so
-/// that count gives the same on any longer input for the same codestream,
-/// main header, selected area and reduction. A header read keeps `strict`
-/// off, and the sample limit is the decoder's, so neither is keyed.
+/// largest cap, and what it was kept for. The bytes fed only grow (see
+/// [`HeaderCache`]), so a codestream at the same start of the input and of
+/// the same length holds the same bytes, and that count gives the same on
+/// any longer input for the same codestream, main header, selected area and
+/// reduction. A codestream that grows, as a raw one does, is of another
+/// length at each call, so it does not reuse this. A header read keeps
+/// `strict` off, and the sample limit is the decoder's, so neither is
+/// keyed. The largest cap differs between calls only in the default limit
+/// it carries, which no error under it names: every cap refusal there is
+/// `AddressSpace`.
 struct KeptLargest {
     /// Where the codestream starts in the input.
     start: usize,
@@ -1111,6 +1055,7 @@ impl HeaderCache {
     pub(crate) fn clear_selection(&mut self) {
         self.kept = None;
         self.largest = None;
+        self.largest_kept = None;
     }
 
     /// The fault walk kept, if it was kept for a codestream at `start` of
@@ -1481,19 +1426,9 @@ pub(super) struct Jp2Prefix<'a> {
     /// later box can replace ([`read_jp2_prefix`]), held back. It is `None`
     /// for a read of the whole input, which returns that error instead.
     pub(super) held: Option<Error>,
-    /// Whether no box after the codestream can still be read, whatever
-    /// bytes follow ([`jp2::Jp2File::after_settled`]).
-    pub(super) settled: bool,
-    /// Whether, though a box after the codestream can still be read, the
-    /// boxes there that pass now pass whatever bytes follow, and the
-    /// codestream is the same ([`jp2::Jp2File::after_passes_on`]). More
-    /// bytes then change only the sample limit, so only an error a larger
-    /// limit can take away is held ([`Hold::Lifting`]).
-    pub(super) passes_on: bool,
-    /// Whether the codestream the decode reads is the same whatever bytes
-    /// follow, with no box after it read ([`jp2::Jp2File::codestream_fixed`]),
-    /// so that the tile-parts' errors are final though they have not closed.
-    pub(super) fixed: bool,
+    /// The facts of the file that decide which errors of the tile-parts a
+    /// read of a stream that may still grow holds back.
+    pub(super) hold: Hold,
 }
 
 /// Read a JP2 file up to its tile data, in OpenJPEG's order, all of it
@@ -1527,7 +1462,7 @@ pub(super) struct Jp2Prefix<'a> {
 /// - A refusal of the sRGB step. It comes after the header boxes after the
 ///   codestream, and a box yet to come there can be at fault, which comes
 ///   first. It is final where OpenJPEG reads no box there whatever follows
-///   ([`jp2::Jp2File::after_settled`]): a last tile-part with `Psot = 0`,
+///   ([`jp2::AfterBoxes::Final`]): a last tile-part with `Psot = 0`,
 ///   or a walk after the codestream stopped by a `jp2c` or an `XLBox` of
 ///   2^32 or more, or ending on a box of length 0 of a type it does not
 ///   check, such as `xml `.
@@ -1565,7 +1500,7 @@ pub(super) fn read_jp2_prefix<'a>(
             // codestream, so every read of more bytes gives this error:
             // the boxes before it are whole and pass, and nothing it parses
             // changes. Where the walk after the codestream is settled
-            // (`after_settled`), a cut main header means the codestream is
+            // (`AfterBoxes::Final`), a cut main header means the codestream is
             // a whole `jp2c` box's payload, by the arms of
             // `locate_codestream`:
             // - an end found at `EOC`, whatever the walk after it met (a
@@ -1587,7 +1522,7 @@ pub(super) fn read_jp2_prefix<'a>(
             // fault, so a later read gives this error while it does not
             // ([`KeptCut::main_still_cut`]).
             if let Err(error @ Error::Incomplete(_)) = &parsed {
-                if file.after_settled {
+                if file.after == jp2::AfterBoxes::Final {
                     cut.main = None;
                     cut.ended = Some(error.clone());
                 } else if let Some(walk) = file.end_walk {
@@ -1665,7 +1600,9 @@ pub(super) fn read_jp2_prefix<'a>(
                 // Only the first error is held: it is the one the decode
                 // gives. With no box after the codestream left to read,
                 // none can come first.
-                Err(error) if streamed && (held.is_some() || !file.after_settled) => {
+                Err(error)
+                    if streamed && (held.is_some() || file.after != jp2::AfterBoxes::Final) =>
+                {
                     held.get_or_insert(error);
                     None
                 }
@@ -1681,9 +1618,7 @@ pub(super) fn read_jp2_prefix<'a>(
         srgb,
         selection,
         held,
-        settled: file.after_settled,
-        passes_on: file.after_passes_on,
-        fixed: file.codestream_fixed,
+        hold: Hold::of(&file),
     })
 }
 
@@ -1925,7 +1860,10 @@ mod tests {
     /// fault: a `COD` of one level under a main `QCD` of one step, which
     /// the decode's parse refuses for the tile-parts. The fault walk stops
     /// in tile 1's first tile-part and is kept there, so the calls still
-    /// read each `SOT` about once in all.
+    /// read each `SOT` about once in all. The read meets that fault through
+    /// tile 0's refusal, which a larger cap lifts, so on a 64-bit target
+    /// `header` holds it, the file whole too, while the one-shot read gives
+    /// it.
     #[test]
     fn header_after_each_feed_of_a_tile_header_at_fault_walks_about_once() {
         use crate::synth;
@@ -1969,16 +1907,38 @@ mod tests {
             let header = decoder.header();
             kept += codestream::tests::SOT_READS.with(std::cell::Cell::get);
             calls += 1;
-            faults += u64::from(matches!(header, Err(Error::Marker(_))));
             let alone = match read_header(decoder.bytes(), &lenient) {
                 Ok(header) => Ok(Some(header)),
                 Err(Error::Incomplete(_)) => Ok(None),
                 Err(error) => Err(error),
             };
-            if !held_while_open(&header, &alone, decoder.bytes().len() < bytes.len()) {
+            // The read meets the fault only through tile 0's refusal, which
+            // a larger cap takes away. Where the cap grows with the input,
+            // as on a 64-bit target, `header` holds it, even at the `EOC`;
+            // on a 32-bit one the cap is at the address space, and it gives
+            // it.
+            let fault_held = matches!((&header, &alone), (Ok(Some(_)), Err(Error::Marker(_))));
+            assert!(!fault_held || cfg!(target_pointer_width = "64"));
+            // Both sides: a held fault is one the read under the largest
+            // limit does not meet, and an error given is one it does.
+            let unlimited = lenient
+                .clone()
+                .with_sample_limit(crate::SampleLimit::Unlimited);
+            let largest = read_header(decoder.bytes(), &unlimited);
+            if fault_held {
+                assert!(largest.is_ok(), "{largest:?}");
+            }
+            if let Err(error) = &header {
+                assert_eq!(format!("{:?}", largest.err()), format!("{:?}", Some(error)));
+            }
+            faults += u64::from(fault_held || matches!(header, Err(Error::Marker(_))));
+            if !fault_held && !held_while_open(&header, &alone, decoder.bytes().len() < bytes.len())
+            {
                 assert_eq!(format!("{header:?}"), format!("{alone:?}"));
             }
         }
+        #[cfg(target_pointer_width = "64")]
+        assert!(matches!(decoder.header(), Ok(Some(_))));
         let parts = 64 * 16;
         eprintln!("{kept} reads in {calls} calls, {faults} at fault");
         assert!(faults * 10 > calls * 9, "{faults} of {calls}");
@@ -2284,8 +2244,9 @@ mod tests {
         assert_eq!(format!("{got:?}"), format!("{want:?}"));
     }
 
-    /// Under `Hold::Lifting` the count under the largest cap is kept: a
-    /// call on one byte more, or a second call, does not count again,
+    /// The count under the largest cap, which a hold of a stop checks
+    /// ([`Hold::gives`]), is kept: a call on one byte more, or a second
+    /// call, does not count again,
     /// while a change of the reduction does. The file is 1024 tiles of
     /// 16 x 16, each of 1024 components under 5 levels, whose count stops
     /// at its budget under the default cap and meets tile 28's tile-part
