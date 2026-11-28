@@ -14,7 +14,10 @@
 //! before leave, of an `XLBox`, of length 0, shorter than their header, and
 //! cut short. Each file is read with `raw_channels` off and on, and after a
 //! header with no palette and one with a palette, its `cmap` and a `cdef`,
-//! which the two settings leave held otherwise.
+//! which the two settings leave held otherwise. Two more settings put a
+//! whole box at fault before the open one, a `bpcc` of the wrong length or
+//! a second `cdef`, so the fault of a whole box is given while the open box
+//! still grows.
 
 #[path = "support/header_oracle.rs"]
 mod header_oracle;
