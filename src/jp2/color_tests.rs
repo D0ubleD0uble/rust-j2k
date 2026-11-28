@@ -367,7 +367,7 @@ fn a_colr_payload_under_3_bytes_is_not_usable() {
     for payload in [&[][..], &[1], &[1, 0], &[2, 0]] {
         assert!(matches!(super::color::is_usable(payload), Ok(false)));
     }
-    assert!(matches!(super::color::is_usable(&[1, 0, 0]), Err(_)));
+    assert!(super::color::is_usable(&[1, 0, 0]).is_err());
     assert!(matches!(
         super::color::is_usable(&[1, 0, 0, 0, 0, 0, 16]),
         Ok(true)
