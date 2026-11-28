@@ -12,14 +12,15 @@ name: Dependabot auto-merge
 # we only enable auto-merge; no review-approval step is needed.
 on: pull_request_target
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   auto-merge:
     name: Enable auto-merge for low-risk updates
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     # Gate on both the PR author and github.actor. On pull_request_target the
     # actor is whoever caused the event, so the author check stops Dependabot
     # acting on a PR someone else opened, and the actor check stops a person

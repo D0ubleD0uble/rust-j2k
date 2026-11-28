@@ -75,7 +75,9 @@ the package hygiene check and packaged tests ([layer
 7](#7-package-contents)), the fuzz smoke ([layer 3](#3-fuzzing)), `cargo test`
 on macOS aarch64, and on `wasm32-wasip1` the library tests (`--lib`) and the
 `jp2_icc`, `sample_limit` and `limit_32bit` test binaries.
-Coverage, CodeQL and Semgrep run in their own workflows.
+Coverage, CodeQL and Semgrep run in their own workflows. Semgrep's rule packs
+(`--config p/...`) are fetched at run time and float on purpose, while the
+Semgrep image is pinned by digest.
 
 Each PR also gets an independent review by a reviewer who did not write it.
 The reviewer breaks the new code by hand to confirm a test catches it, and
