@@ -1912,7 +1912,7 @@ pub fn decode_with(bytes: &[u8], options: &DecodeOptions) -> Result<Image> {
 
 // The Tier-1 work-bound tests still name `tile_bytes` at the root.
 #[cfg(test)]
-pub(crate) use pipeline::decode::tile_bytes;
+pub(crate) use codestream::tile_bytes;
 
 // The synthetic-bytes builders the unit tests share with `tests/` and `fuzz/`.
 // Std only, so one `#[path]` include here serves every unit test.

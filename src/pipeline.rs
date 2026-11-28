@@ -7,6 +7,8 @@
 //! `strict` off says is missing. `header` reads a header without decoding, and
 //! keeps what the incremental decoder reads again as its input grows. `meter`
 //! holds the work bounds that the decodes of one incremental decoder share.
+//! `checks` holds the option and format checks that `decode` and `header` both
+//! run, so neither depends on the other.
 //!
 //! The types here flow *between* stages, so they live apart from any one stage
 //! that happens to produce them. The coefficient pyramid ([`Band`],
@@ -16,6 +18,7 @@
 //! its types. [`Samples`] carries one component's reconstructed values from the
 //! inverse DWT through the color transform to image assembly.
 
+pub(crate) mod checks;
 pub(crate) mod decode;
 pub(crate) mod header;
 pub(crate) mod hold;

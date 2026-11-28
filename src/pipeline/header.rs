@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use super::decode::{check_format_known, check_options, check_raw_color, check_reduction, pick};
+use super::checks::{check_format_known, check_options, check_raw_color, check_reduction, pick};
 use super::hold::{Hold, Stop};
 use crate::{
     ColorOutput, ComponentInfo, DecodeOptions, Error, Header, Jp2Metadata, Result, TileGrid,
@@ -725,12 +725,31 @@ impl Over {
 /// fed only grow, so what a call found in them stays so, and a call gives
 /// what a read from the start gives. That
 /// holds for every field here: any future way to truncate, reset or rewrite
-/// the bytes fed must clear the whole cache. [`MainKey`] checks the main
-/// header against a hash, and [`KeptCut`] checks the prefix it was kept for
-/// in a debug build, but neither makes a cache safe to reuse over other
-/// bytes. It is kept for one codestream, main header, selection and
-/// reduction; a call that reads another, as after a change of region,
-/// starts again.
+/// the bytes fed must clear the whole cache.
+///
+/// # Key rules
+///
+/// Each part is kept under its own key: the inputs it depends on and no
+/// more, so a call drops a part only when one of those changed. A part keyed
+/// `<=` on length goes on in a longer input, because the bytes only grow. A
+/// part keyed `==` on length or [`Extent`] gives what a longer input can
+/// change, so it is reused only on the same bytes it read.
+///
+/// | Part | Key | Why |
+/// | --- | --- | --- |
+/// | [`Kept`] | codestream start, main header ([`MainKey`]), area and reduction `==`; length `<=` | The tile-part walk and the counts depend on the selection and extend over more bytes. |
+/// | [`KeptFault`] | codestream start and main header `==` | The error for the tile-parts does not depend on the selection or the reduction. The walk checks itself that the input has not shrunk. |
+/// | [`KeptLargest`] | start, main header, area, reduction and [`Extent`] `==` | The count under the largest cap reads up to the codestream's end, so it holds for a codestream that closed at the same `EOC`. One that grows has another extent at each call and does not reuse it. |
+/// | [`KeptEnd`] | start and first `SOT` `==`; length `<=` | The walk that finds where the codestream ends goes on over the bytes fed since. It gives the [`Extent`] that keys [`KeptLargest`]. |
+/// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. |
+/// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
+/// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
+///
+/// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
+/// the prefix it was kept for in a debug build, but neither makes a cache
+/// safe to reuse over other bytes. It is kept for one codestream, main
+/// header, selection and reduction; a call that reads another, as after a
+/// change of region, starts again.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.
