@@ -566,6 +566,7 @@ fn header_holds_the_budget_stop_in_every_file_shape() {
 /// was counted on: one kept for the first piece and taken for the second
 /// would hold the fault still.
 #[test]
+#[cfg(target_pointer_width = "64")]
 fn the_answer_kept_for_the_largest_cap_is_for_the_bytes_it_was_counted_on() {
     let (side, origin, tile) = (u32::MAX, (1 << 31) - 4096, 1 << 31);
     let main = main_header([side, side, origin, origin, tile, tile, 0, 0], 4, 20, 0);
