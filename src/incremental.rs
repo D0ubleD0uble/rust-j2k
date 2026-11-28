@@ -1085,9 +1085,9 @@ pub enum Waiting {
     /// box's contents whatever follows, so the file closes there. A box of
     /// length 0 there is read while under 2^32 bytes follow it, so it keeps
     /// the file open, unless the decode does not check its type, such as
-    /// `xml `: no box follows it, and its contents are never at fault. The
-    /// same goes for one whose header the input ends inside, once its type
-    /// so far starts no type the decode checks. A `colr` of length 0 that the
+    /// `xml `: no box follows it, and its contents are never at fault. Nor
+    /// does one where the input ends inside its header, once its type so
+    /// far starts no type the decode checks. A `colr` of length 0 that the
     /// decode passes does not keep it open either, as it passes with any
     /// bytes more.
     ///

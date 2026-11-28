@@ -144,15 +144,15 @@ so that OpenJPEG's walk cannot reach the boxes after it. A box of length 0
 after the codestream is still read while under 2^32 bytes follow it, so it
 does not end the wait, unless the decode does not check its type there,
 such as `xml `: no box can follow it, and its contents are never at fault.
-The same goes where the input ends inside the header of a box of length 0
-whose type so far starts no type the decode checks there, such as `xm`.
-Once 2^32 bytes or more follow a box of length 0, OpenJPEG skips it
-unread, so it ends the wait whatever its type.
-A `colr` of length 0 that the decode passes ends the wait too, as it
-passes with any bytes more. Once no box there can turn at fault, the
-tile-parts are held as a codestream's are: a fault of the tile-parts is
-final, and an error in a tile waits until they close. `header` holds one
-more kind of error there, as in every file shape (below).
+Where the input ends inside the header of a box of length 0 whose type so
+far starts no type the decode checks there, such as `xm`, that ends the
+wait too. Once 2^32 bytes or more follow a box of length 0, OpenJPEG skips
+it unread, so it ends the wait whatever its type. A `colr` of length 0
+that the decode passes ends the wait too, as it passes with any bytes
+more. Once no box there can turn at fault, the tile-parts are held as a
+codestream's are: a fault of the tile-parts is final, and an error in a
+tile waits until they close. `header` holds one more kind of error there,
+as in every file shape (below).
 
 Until the input closes, `refine` waits on the error as `Waiting::Held`,
 which carries the error `decode_with` gives on the bytes fed, and `header`
@@ -195,9 +195,9 @@ refusal of a tile), and gives it only where the count under the largest
 cap meets the same stop. On a 64-bit target the default limit and a
 `Raised` one grow with the input, and any bytes raise them, even ones past
 the `EOC` or past a box of length 0 that nothing reads. On a 32-bit target
-no byte raises any limit. The header read counts the tiles under the caps they
-set, and reads a tile's own header only where its size does not show it
-within them, so where the read refuses a tile over a cap, or its count
+no byte raises any limit. The header read counts the tiles under the caps
+they set, and reads a tile's own header only where its size does not show
+it within them, so where the read refuses a tile over a cap, or its count
 stops at its budget, it can meet a fault there, or refuse the reduction,
 that a longer input does not: under a larger cap it counts no such tile.
 The largest cap more bytes can bring is the one at the samples the target

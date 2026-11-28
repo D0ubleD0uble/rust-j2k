@@ -96,8 +96,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `IncrementalDecoder` methods too, and says a security fix may lower a
   default limit in a patch release (#515).
 - `IncrementalDecoder::header` reads the header of the bytes fed so far
-  (`Ok(None)` until the main header is whole), and
-  `IncrementalDecoder::bytes` borrows them.
+  (`Ok(None)` until the main header is whole), as `read_header_with` reads
+  it with `strict` off, except that it holds back an error more bytes can
+  replace (see Fixed). `IncrementalDecoder::bytes` borrows the bytes.
+  What a call costs and what the decoder keeps between calls:
+  - While the main header is cut short, a call goes on from the last whole
+    box before the codestream and the last whole marker segment of the
+    main header, and, where the `jp2c` box ends inside its own main
+    header, from where the last call left the walk that finds where the
+    codestream ends. A box of length 0 before the codestream has each call
+    read the boxes from the start. Until the main header is whole, the
+    decoder keeps what the segments read so far set: up to about 20 bytes
+    for each byte of `COC`, `QCC` and `RGN` segments, plus under 1 KB and 4
+    bytes for each component, and 24 to 48 bytes for each `PPM` segment,
+    about 13 MB at most.
+  - Once the main header is whole, each call parses it again. The decoder
+    keeps a key of it, not a copy. In a JP2 file a call also reads the
+    boxes before the codestream again, goes on with the walk to the
+    codestream's end and the walk of the boxes after it from where the
+    last call left them, reads each header box after the codestream once,
+    and copies the `xml `, `uuid`, `jp2i`, `uinf` and `rreq` boxes the
+    metadata reports. It keeps 24 to 48 bytes for each such box. A last
+    box of length 0 is read again on each call.
+  - For the tiles over a cap, the decoder keeps the walk of the
+    tile-parts and the counts of the tiles' own headers, about 140 bytes
+    for each tile counted under its own header and a byte for each other
+    tile, until the options change. It also keeps the walk for the
+    decode's error for the tile-parts, over a change of options too. So
+    the calls after each feed walk the tile-parts about once in all: a
+    call walks those fed since, plus up to the read's budget, and the walk
+    for the decode's error reads a tile's first tile-part header again at
+    most twice. The header of a tile-part not yet fed in full, or of a last
+    tile-part whose `Psot` is 0, is read again on each call. Bytes after
+    an `EOC` do not recount the tiles under the largest cap. On a window
+    of 1530 tiles of a 235 MB file of 16.7 million tile-parts, calls after
+    each 256 KiB fed take 66 ms in all; with tile 0 refused and read alone,
+    calls after each 1 MiB fed take 170 ms (#502, #556, #560, #590, #682,
+    #707, #719, #747).
 - `IncrementalDecoder::set_resolution_reduction`, `set_max_quality_layers`
   and `set_region` change the options between refines. Each later image is
   the strict-off decode of its bytes under the new options. A change of
@@ -259,27 +294,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   those tiles in index order, so where its budget runs out no longer
   depends on the order of the tile-parts, and it never refuses a file the
   decode admits (#495).
-- `IncrementalDecoder::header` goes on from what its last call found for
-  the tiles over a cap, so calls after each feed walk the tile-parts about
-  once in all. On the window above, calls after each 256 KiB fed took
-  5.9 s in all and now take 66 ms. The header of a tile-part not yet fed
-  in full, or of a last tile-part whose `Psot` is 0, is still read again
-  on each call. Each call still gives what `read_header_with` gives with
-  `strict` off on the bytes fed (#502).
-- `IncrementalDecoder::header` keeps no copy of the main header: a
-  key of it (two integers), and nothing for a file whose tiles' sizes show them
-  within the caps (a few hundred bytes otherwise, plus the per-tile counts).
-  On a 16.8 MB main header of `PPM` data it held 100 MB after a call and
-  now holds none, and the decoder is 464 bytes, not 896. Each call
-  parses the main header again, so it costs the main header plus the
-  tile-parts fed since (#556).
-- `IncrementalDecoder::header` on a JP2 file goes on with the walk to the
-  codestream's end and the walk of the boxes after it from where its last
-  call left them, and reads each header box after the codestream once, so
-  a call costs what was fed since, plus the `xml `, `uuid`, `jp2i`, `uinf`
-  and `rreq` boxes the metadata reports, which it copies. Bytes after an
-  `EOC` do not recount the tiles under the largest cap. The decoder keeps
-  24 to 48 bytes for each reported box until it is dropped (#747).
 - A marker fault gets the same error variant in the main header and in a
   tile-part header, and a file the standard forbids is no longer reported
   as a feature not decoded. Each of these files was refused before and
@@ -307,35 +321,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `IncrementalDecoder::header` and `refine` no longer copy the ICC profile of
-  a `colr` box after the codestream to decide whether it passes. On a
-  `colr` of length 0 holding a 1 MiB profile, a `header` call held 1,048,880
-  more bytes at its peak and now holds 788. Which files are accepted does
-  not change (#741).
+- `decode_with` and `IncrementalDecoder::refine` no longer copy the ICC
+  profile of a `colr` box after the codestream to check it. Which files are
+  accepted does not change (#741).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
   "resolution reduction 1 leaves no resolution of component 0 (it has 1)"
   (#715).
 - sRGB output no longer builds its 98 KB shaper table on the stack, which
   could overflow a thread with a small stack (#683).
-- `IncrementalDecoder::header` called after every feed no longer reads the
-  whole input again on each call while the main header is still coming in.
-  Each call goes on from the last whole box before the codestream and the
-  last whole marker segment of the main header, so the calls read a large
-  `PPM` main header, or many boxes before the `jp2c`, about once in all. A
-  256 KiB `PPM` main header fed 256 bytes at a time was walked 506 times
-  over and is now walked once. Where the `jp2c` box ends inside its own
-  main header, each call also goes on from where the last one left the
-  walk of the segment and tile-part lengths after the box, which finds
-  where the codestream ends, so a large `Psot` there no longer has each
-  call read the box again. Each call still reads from the start when a
-  box of length 0 comes before the codestream. The headers and errors it
-  returns are unchanged. Once the main header is whole, each call still
-  parses it. While it is cut short, the decoder holds what its segments
-  read so far set: up to about 20 bytes for each byte of `COC`, `QCC` and
-  `RGN` segments, plus under 1 KB and 4 bytes for each component, and 24
-  to 48 bytes for each `PPM` segment, as their table grows by doubling.
-  That is about 13 MB at most (#682, #707, #719).
 - A JP2 file padded with boxes holds less memory while its boxes are read.
   The boxes after the codestream are held once instead of twice, and a box
   the decoder neither reads nor reports (an unknown box, a JPX box, an
@@ -375,11 +369,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has no segment, so it lost the end and skipped those boxes: a file with
   a `colr` too short after the codestream decoded, where OpenJPEG refuses
   it. The step now agrees with the codestream parser on every marker with
-  no segment. The same fault in a tile-part header could hide a `COD`
-  after such a marker, or after a code that is no marker. The tile's caps
-  were then counted under the main header's coding, and
-  `IncrementalDecoder::header` gave the header on a prefix where
-  `read_header_with` refuses the code (#653).
+  no segment (#653).
 - A `SOT` marker segment whose `Lsot` is not 10 is refused as soon as the
   input holds `Lsot`, with `strict` on and off, with the `Error::Marker`
   the whole segment gives: a length below 2, a body too short for the
@@ -471,17 +461,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
   A caller that stopped on such an error from `refine` now sees a wait. An
   image can still follow a `Held`, for example where a later tile-part's
-  `POC` changes which packets are read. `decode_with`, `read_header_with`
-  and `finish` are unchanged, as is anything with `strict` on (#605, #642,
-  #645, #649, #651, #657, #725, #735, #740, #745, #749).
-- `IncrementalDecoder` no longer waits on a `jp2c` box after the signature,
-  where the `ftyp` belongs, that the input ends inside its `XLBox`. While
-  the `XLBox` was all 0 so far, `refine` waited, where `read_header_with`
-  refuses the file ("the `ftyp` box must follow the signature"). A
-  `jp2c`'s `XLBox` is never at fault, so that error is final, and `refine`
-  and `header` give it at once. A box of another type there still waits
-  while its `XLBox` can be below 16, which a read of the whole box refuses
-  first (#718).
+  `POC` changes which packets are read. A refine that waits on an error in
+  a tile does not build that tile. Errors of the image and the main header
+  stay final at once, except a refusal of the sRGB step (above).
+  `decode_with`, `read_header_with` and `finish` are unchanged, as is
+  anything with `strict` on (#605, #642, #645, #649, #651, #657, #725,
+  #735, #740, #745, #749).
 - A tile-part header is read no further than its `Psot`, where the
   tile-part ends inside the input. With `strict` off, input cut inside a
   header that runs past its `Psot` was refused as "truncated marker
@@ -559,23 +544,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `IncrementalDecoder::header` gives the error once the decode would.
   This holds for a fault in a tile-part not whole in the input
   (cut, or with a `Psot` of 0) too (#578, #560).
-- `IncrementalDecoder::header` keeps the walk for the decode's error for
-  the tile-parts between calls. A call that refuses a tile, stops at the
-  count's budget, or meets a tile whose own header is at fault walked
-  every tile-part fed again, so calls after each feed took time quadratic
-  in the input: 21.5 s for calls after each 1 MiB of a
-  235 MB file with tile 0 refused, now 170 ms; with tile 1's own header
-  at fault as well, 18 s, now 1.3 ms, as the walk stops at the faulty
-  header and is kept there.
-  The walk is kept over a change of options. With `strict` off the
-  `TNsot` look-ahead is taken only where its answer changes an error's
-  counts (#560).
-- That walk reads a tile's first tile-part header again at most twice,
-  however many later tile-parts restate its coding. It read a header of
-  1 KiB or less again for each, so a refusal of a 12.5 MB file of 2048
-  tiles, whose first headers of 143 `QCC`s each 254 later tile-parts
-  restate, took 9.8 s where the decode takes 130 ms; it now takes 135 ms
-  (#590).
 - With `strict` off, a fault in the header of a tile-part that runs to the
   end of the input, a last one with `Psot` 0 or one whose `Psot` runs past
   the end, is refused with the error a strict decode gives when the input

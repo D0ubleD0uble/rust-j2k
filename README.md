@@ -234,7 +234,7 @@ value R, the binary scale factor E and the decimal scale factor D from section
 5, and compute Y = (R + X × 2^E) / 10^D (WMO regulation 92.9.4, note 4). If the
 message has a bitmap in section 6, the values fill only the points it marks.
 The `grib2` example takes the codestream and R, E and D, and prints the
-scaled values.
+first few scaled values.
 
 If section 5 gives 0 bits per value (octet 20), the field is constant and
 section 7 may hold no codestream at all. Don't call `decode` then: every point
