@@ -339,6 +339,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   file that ends in an `xml ` of length 0 or whose tile-part chain is
   broken, gave such a fault at once under the default limit, though a
   longer input takes it away (#749).
+- After a passing `colr` of length 0, `header` and `refine` give a refusal
+  of the sRGB step at once where no byte changes it, such as a color space
+  it does not convert. They held it until `finish`. A sample-limit refusal
+  of the sRGB output that more bytes lift is still held. Where the input
+  ends inside the header of a last box of length 0 whose type so far
+  starts no type the decode checks there, such as `xm`, they give an error
+  at once, as for a whole `xml ` (#745).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
   "resolution reduction 1 leaves no resolution of component 0 (it has 1)"

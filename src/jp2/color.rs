@@ -105,10 +105,13 @@ pub(super) fn parse_usable(payload: &[u8]) -> Result<Option<ColorSpace>> {
 /// Whether [`parse_usable`] takes a `colr` of at least 3 bytes as usable,
 /// with the same errors, without copying its profile. Reads the method, the
 /// length of an enumerated color space, and whether a profile is empty,
-/// nothing more: [`super::after::passes_on`] depends on that.
+/// nothing more: [`super::after::passes_on`] depends on that. A payload
+/// under 3 bytes, which the callers refuse first, is not usable.
 pub(super) fn is_usable(payload: &[u8]) -> Result<bool> {
-    let rest = &payload[3..];
-    match payload[0] {
+    let (Some(&method), Some(rest)) = (payload.first(), payload.get(3..)) else {
+        return Ok(false);
+    };
+    match method {
         ENUMERATED if rest.len() < 4 => Err(short_enumerated(payload.len())),
         RESTRICTED_ICC if rest.is_empty() => Err(Error::file_format(
             "a `colr` box with `METH` 2 holds no ICC profile",

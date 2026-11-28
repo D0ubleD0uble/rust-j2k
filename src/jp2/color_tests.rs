@@ -358,3 +358,18 @@ fn a_bpcc_before_ihdr_must_be_empty() {
         ColorSpace::Grayscale
     );
 }
+
+/// `is_usable` guards its own length: a payload under the 3 bytes of
+/// `METH`, `PREC` and `APPROX`, which its callers refuse first, is not
+/// usable, and reading it does not panic.
+#[test]
+fn a_colr_payload_under_3_bytes_is_not_usable() {
+    for payload in [&[][..], &[1], &[1, 0], &[2, 0]] {
+        assert!(matches!(super::color::is_usable(payload), Ok(false)));
+    }
+    assert!(super::color::is_usable(&[1, 0, 0]).is_err());
+    assert!(matches!(
+        super::color::is_usable(&[1, 0, 0, 0, 0, 0, 16]),
+        Ok(true)
+    ));
+}

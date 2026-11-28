@@ -23,8 +23,8 @@ pub(crate) struct Hold {
     pub(crate) after: jp2::AfterBoxes,
 }
 
-/// An error a header read's count of the tiles stops on, where it gives one
-/// ([`Hold::gives`]).
+/// An error a header read's count of the tiles stops on, where it gives one,
+/// or a refusal of the sRGB step of a JP2 file ([`Hold::gives`]).
 pub(crate) struct Stop {
     /// The error: the decode's fault for the tile-parts, where its parse
     /// finds one, or else the refusal.
@@ -33,7 +33,9 @@ pub(crate) struct Stop {
     /// rather than a refusal a fault in a later tile-part can come before.
     pub(crate) fault: bool,
     /// Whether the walk of the tile-parts closed at an `EOC`
-    /// ([`crate::codestream::Codestream::closed`]).
+    /// ([`crate::codestream::Codestream::closed`]), or no tile-part can come
+    /// before the error, as for the sRGB step, which the decode plans before
+    /// it parses any.
     pub(crate) closed: bool,
 }
 
@@ -71,10 +73,11 @@ impl Hold {
     }
 
     /// Whether a header read gives `stop`, an error its count of the tiles
-    /// stops on, under the sample limit `cap`, or holds it and gives the
-    /// header. `largest` is the stop the same count meets under the largest
-    /// cap any number of bytes can bring, one at the samples the target can
-    /// address, or `None` where it passes there.
+    /// stops on or a refusal of the sRGB step, under the sample limit `cap`,
+    /// or holds it and gives the header. `largest` is the stop the same
+    /// count, or step, meets under the largest cap any number of bytes can
+    /// bring, one at the samples the target can address, or `None` where it
+    /// passes there.
     ///
     /// It holds a refusal while a later tile-part can bring a fault first.
     /// Past that, a stop is given at once where no byte changes it: the cap

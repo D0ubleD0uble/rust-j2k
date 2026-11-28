@@ -20,7 +20,8 @@
 //!
 //! Layout: 12 control bytes, then the file.
 //!
-//! - Byte 0, mod 3: the resolution reduction.
+//! - Byte 0, mod 34: the resolution reduction, past the 32 levels a
+//!   component can have too.
 //! - Byte 1: bit 0 is `strict` (the oracle reads with it off, as `header()`
 //!   documents), bits 1 and 2 the sample limit (`Default`, `Raised`,
 //!   `Unlimited` or `AtMost`, sized by byte 4).
