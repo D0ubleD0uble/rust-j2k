@@ -30,8 +30,8 @@
 //!
 //! Nothing read here is applied to the image.
 
-use super::boxes::{AfterCodestream, Boxes, Jp2Box};
-use super::{BoxFault, Jp2File};
+use super::boxes::{AfterCodestream, AfterWalk, Boxes, Jp2Box};
+use super::{BoxFault, Jp2File, Jp2Header};
 use super::{channels, color, palette};
 use crate::codestream::markers::marker::{EOC, SOC, SOD, SOT, has_segment, is_marker};
 use crate::{Error, Result};
@@ -202,7 +202,8 @@ fn stepped(at: usize, to: usize, bytes: &[u8]) -> usize {
 
 /// What OpenJPEG still holds when it walks the boxes after the codestream,
 /// updated as the walk reads them.
-#[cfg_attr(test, derive(Debug, Clone, PartialEq))]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 struct State {
     /// `ihdr.NC`, which a `bpcc` must match.
     components: usize,
@@ -219,8 +220,7 @@ struct State {
 impl State {
     /// The state after the decode, from the header boxes and whether the
     /// palette and channel definitions were skipped (`raw_channels`).
-    fn after_decode(file: &Jp2File<'_>, raw_channels: bool) -> Self {
-        let header = &file.header;
+    fn after_decode(header: &Jp2Header<'_>, raw_channels: bool) -> Self {
         let mapped = !header.cmap().is_empty();
         // The header's boxes have passed their checks, so the first `pclr`
         // parses; a palette with no `cmap` is dropped unless it was skipped.
@@ -330,11 +330,22 @@ pub(crate) fn check(file: &Jp2File<'_>, raw_channels: bool) -> core::result::Res
     if !file.after_read {
         return Ok(());
     }
-    let mut state = State::after_decode(file, raw_channels);
-    let last = file.after_codestream.len().checked_sub(1);
-    for (index, item) in file.after_codestream.iter().enumerate() {
-        let open = file.after_open && file.after_fault.is_none() && Some(index) == last;
-        check_box(&mut state, item).map_err(|error| BoxFault { error, open })?;
+    // The whole boxes it reads came first, and were read once
+    // ([`fold`]); a fault among them is final, as they are whole.
+    let mut state = match &file.after_checked.0[usize::from(raw_channels)] {
+        Ok(state) => state.clone(),
+        Err(error) => {
+            return Err(BoxFault {
+                error: error.clone(),
+                open: false,
+            });
+        }
+    };
+    // The other boxes listed are those the metadata copies, which
+    // `check_box` takes whatever they hold: none is of a type it reads.
+    if let Some(item) = file.after_codestream.open_last() {
+        let open = file.after_open && file.after_fault.is_none();
+        check_box(&mut state, &item).map_err(|error| BoxFault { error, open })?;
     }
     match &file.after_fault {
         Some(error) => Err(BoxFault {
@@ -345,11 +356,48 @@ pub(crate) fn check(file: &Jp2File<'_>, raw_channels: bool) -> core::result::Res
     }
 }
 
+/// What [`check_box`] gives on the whole boxes after the codestream that
+/// it reads, in file order, from the state after the decode: the state it
+/// leaves, or the first fault. One for each value of `raw_channels`, off
+/// then on.
+#[derive(Debug, Clone)]
+pub(crate) struct Checked([Result<State>; 2]);
+
+/// Read the whole boxes after the codestream that [`check`] reads, which
+/// the walk `walk` has stepped over since the last call
+/// ([`AfterWalk::unchecked`]), into what it keeps of them
+/// ([`AfterWalk::checked`]), and give that. `rest` is the walk's input and
+/// `header` the file's header boxes. The walk is kept for one `jp2c` box
+/// at one offset (see [`super::Walks`]), so the header boxes before it are
+/// the same on every call. Each box is read once over the calls, and holds
+/// no memory after.
+pub(crate) fn fold(header: &Jp2Header<'_>, rest: &[u8], walk: &mut AfterWalk) -> Checked {
+    let checked = walk.checked.get_or_insert_with(|| {
+        Checked([false, true].map(|raw| Ok(State::after_decode(header, raw))))
+    });
+    for (kind, start, end) in walk.unchecked.drain(..) {
+        // The walk records only boxes within its input, `rest`.
+        let Some(payload) = rest.get(start..end) else {
+            debug_assert!(false, "a record past the walk's input");
+            continue;
+        };
+        let item = Jp2Box { kind, payload };
+        for slot in &mut checked.0 {
+            if let Ok(state) = slot {
+                if let Err(error) = check_box(state, &item) {
+                    *slot = Err(error);
+                }
+            }
+        }
+    }
+    checked.clone()
+}
+
 /// The top-level types [`check_box`] reads after the codestream: those it
 /// judges on their type, `jp2h`, and the `jp2h` children it reads at the
 /// top level ([`State::read`]). It takes every other type, `ihdr` included,
 /// whatever the box holds and whatever came before it.
-const CHECKED: [&[u8; 4]; 8] = [
+pub(crate) const CHECKED: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];
 

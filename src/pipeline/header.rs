@@ -1546,7 +1546,8 @@ pub(super) struct Jp2Prefix<'a> {
 /// `cut` is what a header read keeps while the main header is cut short
 /// ([`KeptCut`]): the main header's parse goes on from there. `walks` is
 /// what it keeps of the walks past the boxes before the codestream
-/// ([`jp2::Walks`]), which go on from there.
+/// ([`jp2::Walks`]), which go on from there. The boxes they hold are lent
+/// to the parse and taken back once it is read, whatever it gives.
 pub(super) fn read_jp2_prefix<'a>(
     bytes: &'a [u8],
     options: &DecodeOptions,
@@ -1555,15 +1556,33 @@ pub(super) fn read_jp2_prefix<'a>(
     walks: Option<&mut jp2::Walks>,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
     let work = &options.packet_work_limit;
-    let file = match walks {
-        Some(walks) => jp2::parse_boxes_kept(bytes, work, walks),
-        None => jp2::parse_boxes(bytes, work),
-    }
-    .map_err(|fault| jp2::BoxFault {
+    let open = |fault: jp2::BoxFault| jp2::BoxFault {
         open: streamed && fault.open,
         ..fault
-    })?;
-    jp2::check_box_layout(&file)?;
+    };
+    match walks {
+        Some(walks) => {
+            let file = jp2::parse_boxes_kept(bytes, work, walks).map_err(open)?;
+            let prefix = read_jp2_file(bytes, options, streamed, cut, &file);
+            walks.give_back(file);
+            prefix
+        }
+        None => {
+            let file = jp2::parse_boxes(bytes, work).map_err(open)?;
+            read_jp2_file(bytes, options, streamed, cut, &file)
+        }
+    }
+}
+
+/// [`read_jp2_prefix`] past the parse of the boxes, `file`.
+fn read_jp2_file<'a>(
+    bytes: &'a [u8],
+    options: &DecodeOptions,
+    streamed: bool,
+    cut: Option<&mut KeptCut>,
+    file: &jp2::Jp2File<'a>,
+) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
+    jp2::check_box_layout(file)?;
     let parsed = match cut {
         Some(cut) => {
             // The boxes before the codestream are read and pass, and more
@@ -1633,18 +1652,18 @@ pub(super) fn read_jp2_prefix<'a>(
         raw_channels,
         jp2::is_jph(&file.file_type),
     )?;
-    let mut held = match jp2::check_after_codestream(&file, raw_channels) {
+    let mut held = match jp2::check_after_codestream(file, raw_channels) {
         Err(fault) if streamed && fault.open => Some(fault.error),
         checked => {
             checked.map_err(|fault| fault.error)?;
             None
         }
     };
-    let mut metadata = jp2::metadata(&file, &plans, siz)?;
+    let mut metadata = jp2::metadata(file, &plans, siz)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }
-    let hold = Hold::of(&file);
+    let hold = Hold::of(file);
     let srgb = match options.color {
         ColorOutput::AsCoded => None,
         ColorOutput::Srgb => match plan_srgb_step(&metadata, &plans, &selection, siz, options, cap)
@@ -2443,6 +2462,32 @@ mod tests {
         // One count kept over the calls, and one for each read from the
         // start.
         assert_eq!(counts(), 1 + 6);
+    }
+
+    /// The same codestream before its `EOC`, a byte longer at each call:
+    /// the tile-parts do not close, so the count is keyed on the length
+    /// ([`Extent::Open`]) and runs again at each call, as the bytes it
+    /// reads may differ, and each call gives what a read from the start
+    /// gives.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_count_under_the_largest_cap_runs_again_on_a_codestream_that_grows() {
+        let mut bytes = budget_then_tile_part_fault();
+        bytes.truncate(bytes.len() - 2);
+        let options = DecodeOptions::default().with_strict(false);
+        let counts = || LARGEST_COUNTS.with(|counts| counts.replace(0));
+        let mut kept = HeaderCache::default();
+        counts();
+        for call in 0..4 {
+            let read = read_header_streamed(&bytes, &options, Some(&mut kept));
+            let fresh = read_header_streamed(&bytes, &options, None);
+            assert_eq!(format!("{read:?}"), format!("{fresh:?}"), "call {call}");
+            assert!(read.is_ok(), "call {call}: {read:?}");
+            bytes.push(0);
+        }
+        // A count at each call over the kept cache, and one for each read
+        // from the start.
+        assert_eq!(counts(), 4 + 4);
     }
 
     /// The walk [`HeaderCache::extent`] keeps is for one codestream start,

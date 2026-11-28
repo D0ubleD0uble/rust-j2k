@@ -666,16 +666,24 @@ Calls after each feed walk the tile-parts about once in all, and each call
 is charged the budgets as a read from the start is: after each 256 KiB fed
 of the 235 MB file above, 66 ms in all. Once the main header is whole,
 each call also parses it again, and in a JP2 file reads the boxes before
-the codestream and the contents of the boxes after it that a reader reads
-(header boxes, `xml ` and `uuid`). The walk that finds where the codestream
-ends and the walk of the boxes after it go on from where the last call left
-them, holding a record of 24 bytes for each box after the codestream that a
-reader reads. So the cost of a call is the main header, the boxes before the
-codestream and those read after it, plus the tile-parts and boxes fed since,
-up to the budgets (a JP2 file of a million empty tile-parts and then a 4 MB
-`colr` of length 0, or of a million 8-byte `free` boxes after its `EOC`,
-fed 4 KiB at a time: 8.2 s and 10 s in all when each call walked them from
-the start, 115 ms and 5 ms now); a main header of
+the codestream again. The walk that finds where the codestream ends and the
+walk of the boxes after it go on from where the last call left them. The
+header boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG
+checks) are read once, as the walk reaches them, and nothing is kept of
+them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
+a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
+bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for
+as long as the decoder lives, and each call copies those boxes into the
+header it returns. So the cost of a call is the main header, the boxes
+before the codestream, the copy of those reported boxes, and a last box of
+length 0, which runs to the end of the bytes fed, plus the tile-parts and
+boxes fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
+million empty tile-parts and then a 4 MB `colr` of length 0 takes 118 ms
+in all (7.3 s when each call walked them from the start), and one of a
+million 8-byte `free`, `uuid` or `colr` boxes after its `EOC` 6 to 17 ms
+(6 to 17 s). One of a million 8-byte `xml ` boxes there takes 4.4 s (17 s),
+as each call copies the boxes so far, and keeps 25 MB between calls; a
+main header of
 megabytes of `PPM` data is parsed on every call from then on. Before that,
 while the bytes fed end inside the main header or before a JP2 file's
 `jp2c`, each call goes on from the last whole marker segment or box, so the
