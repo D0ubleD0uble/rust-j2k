@@ -97,7 +97,8 @@ fn cases() -> Vec<(&'static str, Vec<u8>, &'static str, &'static str)> {
 /// is passed over: an `IncrementalDecoder` waits on it, as the limit grows
 /// with the bytes fed. `read_header_with`'s error is the decode's,
 /// `IncrementalDecoder::header` fed a byte at a time agrees with
-/// `read_header_with` but where it holds a tile refusal back, and the two
+/// `read_header_with` but where it holds a tile refusal back or an error
+/// that bytes raising the sample limit take away, and the two
 /// tile-part walks agree on each prefix.
 #[test]
 fn every_prefix_from_the_first_refusal_gives_one_message() {
@@ -133,12 +134,15 @@ fn every_prefix_from_the_first_refusal_gives_one_message() {
                 Err(error) => Err(error),
             };
             // `header` holds a tile refusal back until the input closes, as
-            // a later tile-part's fault replaces it.
+            // a later tile-part's fault replaces it, and an error the read
+            // meets only through a tile over a cap, which bytes past the
+            // `EOC` raise.
             let got = decoder.header();
-            if !(matches!(header, Err(Error::Limit(_)))
-                && matches!(got, Ok(Some(_)))
-                && !held::closes(prefix))
-            {
+            let held = matches!(got, Ok(Some(_)))
+                && header.is_err()
+                && ((matches!(header, Err(Error::Limit(_))) && !held::closes(prefix))
+                    || held::lifted_by_bytes(prefix, &options(false)));
+            if !held {
                 assert_eq!(
                     format!("{got:?}"),
                     format!("{header:?}"),

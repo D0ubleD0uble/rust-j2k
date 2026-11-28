@@ -8,6 +8,7 @@
 //! format checks that [`super::header`] shares with the decode.
 
 use super::header::read_jp2_prefix;
+use super::hold::Hold;
 use super::meter::{Ledger, Refusal};
 use super::report::{Scope, report_part, report_tile};
 use crate::{
@@ -69,7 +70,7 @@ pub(crate) fn decode_metered(
     let selection = selection?;
     let cs = codestream::parse_tiles_with(bytes, parsed, options.strict)?;
     let cap = samples::cap(&options.sample_limit, bytes.len());
-    let closed = cs.closed;
+    let closed = Hold::RAW.past_parse_final(cs.closed);
     held_unless(
         closed,
         ledger,
@@ -213,21 +214,16 @@ fn decode_jp2(bytes: &[u8], options: &DecodeOptions, ledger: Option<&Ledger>) ->
         return held_unless(false, ledger, Err(error));
     }
     // Boxes can follow the codestream, and their faults come before those of
-    // the tile-parts, so while one can still be read every error here is
-    // held. Once none can, the codestream grows as a raw one does
-    // ([`jp2::Jp2File::after_settled`]), and its errors are held as a raw
-    // one's are: a fault of the parse of the tile-parts is final, and an
-    // error past it is held until they close, or, where the codestream is
-    // the same whatever follows ([`jp2::Jp2File::codestream_fixed`]), not
-    // at all. Where a box there can still be read but passes whatever
-    // follows, and the codestream is the same
-    // ([`jp2::Jp2File::after_passes_on`]), they are held as once none can.
-    let settled = prefix.settled || prefix.passes_on;
+    // the tile-parts, so while one can still turn at fault every error here
+    // is held. Past that, the errors are held as a raw codestream's are: a
+    // fault of the parse of the tile-parts is final, and an error past it
+    // is held until they close or the codestream is fixed ([`Hold`]).
+    let hold = prefix.hold;
     let cs = match codestream::parse_tiles_with(prefix.codestream, prefix.parsed, options.strict) {
         Ok(cs) => cs,
-        Err(fault) => return held_unless(settled, ledger, Err(fault)),
+        Err(fault) => return held_unless(hold.parse_final(), ledger, Err(fault)),
     };
-    let closed = prefix.fixed || (settled && cs.closed);
+    let closed = hold.past_parse_final(cs.closed);
     let decoded = || {
         let cap = samples::cap(&options.sample_limit, bytes.len());
         let image = decode_codestream(cs, options, &prefix.selection, cap, ledger)?;

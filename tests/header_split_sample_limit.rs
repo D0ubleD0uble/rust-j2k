@@ -25,6 +25,10 @@
 //! away: one the count still meets at the samples the target can address,
 //! such as a tile past the address space, is given at once.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
 #[path = "support/inconsistent.rs"]
 mod inconsistent;
 #[path = "support/pieces.rs"]
@@ -128,20 +132,6 @@ fn seed_of(name: &str) -> Vec<u8> {
     synth::read_file(synth::fixtures(&format!("incremental/{name}.seed")))
 }
 
-/// What `header()` must give on `prefix`, as the target has it:
-/// `read_header_with` with `strict` off, an incomplete main header as
-/// `None`, as text.
-fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
-    format!(
-        "{:?}",
-        match inconsistent::checked(read_header_with(prefix, options)) {
-            Ok(header) => Ok(Some(header)),
-            Err(Error::Incomplete(_)) => Ok(None),
-            Err(error) => Err(error),
-        }
-    )
-}
-
 /// `refine` on a decoder fed `prefix` under `options`, as an error.
 fn refined(prefix: &[u8], options: &DecodeOptions) -> Result<(), Error> {
     let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
@@ -175,10 +165,12 @@ fn a_fault_no_byte_lifts_is_given_at_once(name: &str, limit: SampleLimit) {
     let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
     for feed in pieces::Pieces::new(control, file.len()) {
         decoder.feed(&file[decoder.bytes_fed()..feed.to]);
-        let got = format!("{:?}", inconsistent::checked(decoder.header()));
+        let result = inconsistent::checked(decoder.header());
+        let got = format!("{result:?}");
         if feed.to >= 2999 {
             let at = format!("{name} at {}", feed.to);
-            assert_eq!(got, oracle(&file[..feed.to], &options), "{at}");
+            let want = header_oracle::check(&result, &file[..feed.to], &options, &at);
+            assert_eq!(got, want, "{at}");
             assert_eq!(format!("{:?}", decoder.header()), got, "{at}: again");
         }
     }
@@ -308,8 +300,9 @@ fn header_gives_a_tile_past_the_address_space_at_once_under_a_limit_that_grows()
         );
         let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
         decoder.feed(&file);
-        let got = format!("{:?}", inconsistent::checked(decoder.header()));
-        assert_eq!(got, oracle(&file, &options), "{at}: header");
+        let result = inconsistent::checked(decoder.header());
+        let want = header_oracle::check(&result, &file, &options, &at);
+        assert_eq!(format!("{result:?}"), want, "{at}: header");
         assert!(past_the_address_space_refused(decoder.header()), "{at}");
         assert!(
             past_the_address_space_refused(decoder.refine()),
@@ -400,8 +393,9 @@ fn a_stop_at_the_budget_the_largest_cap_still_meets_is_given_at_once() {
     }
     let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
     decoder.feed(&file);
-    let got = format!("{:?}", inconsistent::checked(decoder.header()));
-    assert_eq!(got, oracle(&file, &options));
+    let result = inconsistent::checked(decoder.header());
+    let want = header_oracle::check(&result, &file, &options, "the largest cap");
+    assert_eq!(format!("{result:?}"), want);
     assert!(part_fault(decoder.header()));
 }
 
@@ -460,4 +454,97 @@ fn a_refusal_a_larger_cap_replaces_with_a_later_tile_is_held() {
     // One byte more changes neither.
     decoder.feed(&[0]);
     assert!(matches!(decoder.header(), Ok(Some(_))));
+}
+
+/// The seed of #749: the file of [`SEED`] with an `xml ` of length 0 in
+/// place of the `colr`, a box the decode never checks.
+const XML_SEED: &str = "header_split_lbox0_after_codestream_tile_part_fault";
+
+/// At 2999 bytes the read meets the tile-part fault through a tile over a
+/// cap, which more bytes raise, so `header` holds it under the default
+/// limit, as after the `colr`. Before, it gave the fault at once after an
+/// `xml ` of length 0, which a longer input takes away. Under a ceiling
+/// no byte raises, it gives the fault at once.
+#[test]
+fn after_an_xml_of_length_0_header_holds_a_fault_a_larger_cap_takes_away() {
+    let (prefix, options) = at_feed(XML_SEED, 2999);
+    assert_eq!(fault_of(read_header_with(&prefix, &options)), Some(FAULT));
+    assert!(held::lifted_by_bytes(&prefix, &options));
+    let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+    decoder.feed(&prefix);
+    let got = inconsistent::checked(decoder.header());
+    header_oracle::check(&got, &prefix, &options, "the default limit");
+    assert!(matches!(got, Ok(Some(_))), "{got:?}");
+    let ceiling = options.with_sample_limit(SampleLimit::AtMost(1 << 29));
+    let mut decoder = IncrementalDecoder::new(ceiling.clone()).unwrap();
+    decoder.feed(&prefix);
+    let got = inconsistent::checked(decoder.header());
+    header_oracle::check(&got, &prefix, &ceiling, "a ceiling");
+    assert_eq!(fault_of(got), Some(FAULT));
+}
+
+/// The file of [`a_budget_stop_meets_a_tile_part_fault`] in four shapes:
+/// a raw codestream closed by its `EOC`; in JP2, then an `xml ` of length
+/// 0, a box the decode never checks; then a passing `colr` of length 0;
+/// and a codestream whose tile-part chain is broken on bytes in (`12 34`
+/// where the `EOC` belongs) in a `jp2c` box of explicit length, then the
+/// `xml `.
+fn the_budget_stop_in_four_shapes() -> Vec<(&'static str, Vec<u8>)> {
+    let main = main_header([512, 512, 0, 0, 16, 16, 0, 0], 1024, 5, 4);
+    let part = synth::tile_part(28, 2, 3, &[], &[]);
+    let closed = [&main[..], &part, &[0xFF, 0xD9]].concat();
+    let broken = [&main[..], &part, &[0x12, 0x34, 0, 0]].concat();
+    let in_jp2 = |codestream: &[u8], after: &[u8]| {
+        let header = [
+            synth::ihdr_for(codestream),
+            synth::bx(b"colr", &synth::colr_enum(16)),
+        ];
+        let mut file = synth::jp2_file(&header, &[], codestream, &[]);
+        file.extend_from_slice(after);
+        file
+    };
+    let xml: &[u8] = b"\0\0\0\0xml ";
+    vec![
+        ("a codestream closed by its EOC", closed.clone()),
+        ("JP2, then an xml of length 0", in_jp2(&closed, xml)),
+        ("JP2, then a passing colr of length 0", in_jp2(&closed, PASSING_COLR)),
+        ("JP2 with a broken tile-part chain", in_jp2(&broken, xml)),
+    ]
+}
+
+/// The one hold rule, in each file shape of
+/// [`the_budget_stop_in_four_shapes`]: the read meets the tile-part fault
+/// through the stop at the budget, which a larger cap takes away, so
+/// `header` holds it under the default limit in each. Each answer is what
+/// `read_header_with` gives on the file then 2^32 + 16 zeros, which raise
+/// the default limit to about 2^35 samples and change nothing else the read
+/// reads: no box follows the `EOC` of a raw codestream or a box of length
+/// 0, the `colr` passes, and a broken chain ends the walk. The read under
+/// the largest limit, which the oracle reads in place of such a suffix,
+/// gives the same. The zeros are allocated lazily.
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn header_holds_the_budget_stop_in_every_file_shape() {
+    let options = DecodeOptions::default().with_strict(false);
+    for (name, file) in the_budget_stop_in_four_shapes() {
+        assert!(part_fault(read_header_with(&file, &options)), "{name}");
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&file);
+        let got = inconsistent::checked(decoder.header());
+        header_oracle::check(&got, &file, &options, name);
+        assert!(matches!(got, Ok(Some(_))), "{name}: {got:?}");
+        let mut long = vec![0u8; file.len() + (1 << 32) + 16];
+        long[..file.len()].copy_from_slice(&file);
+        let longer = read_header_with(&long, &options);
+        assert!(longer.is_ok(), "{name}: {:?}", longer.err());
+        let grown = held::grown(&options);
+        assert!(read_header_with(&file, &grown).is_ok(), "{name}: grown");
+        // Under a ceiling no byte raises, each gives the fault at once.
+        let ceiling = options.clone().with_sample_limit(SampleLimit::AtMost(1 << 29));
+        let mut decoder = IncrementalDecoder::new(ceiling.clone()).unwrap();
+        decoder.feed(&file);
+        let got = inconsistent::checked(decoder.header());
+        header_oracle::check(&got, &file, &ceiling, name);
+        assert!(part_fault(got), "{name}: a ceiling");
+    }
 }

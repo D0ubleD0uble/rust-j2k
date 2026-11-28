@@ -1233,11 +1233,17 @@ fn the_lowest_tile_a_tile_part_cod_takes_over_a_cap_is_refused() {
 /// 65364 bytes onto `SOD`, so it found no `COD` and counted tile 0 under
 /// the main header. Then `IncrementalDecoder::header` gave the header on
 /// the prefixes that hold tile 0 but end before tile 1 is whole, where
-/// `read_header_with` refuses `code`.
+/// `read_header_with` refuses `code`. The read meets `code` only because
+/// tile 0 is over the cap under the main header, so under the default
+/// limit, which bytes past the `EOC` raise, `header` holds the refusal on
+/// the whole file too; under a ceiling of the default's 2^29 samples, which
+/// no byte raises, it gives it.
 #[test]
 fn a_cod_after_a_code_with_no_segment_in_a_tile_part_header_is_not_skipped() {
     let siz = synth::siz_body([2 * 4200, 4096, 4192, 0, 4200, 4096, 0, 0], &[[7, 1, 1]]);
-    let options = DecodeOptions::default().with_resolution_reduction(1);
+    let options = DecodeOptions::default()
+        .with_resolution_reduction(1)
+        .with_sample_limit(SampleLimit::AtMost(1 << 29));
     for code in [0xFF30u16, 0xFF00] {
         let mut own = code.to_be_bytes().to_vec();
         own.extend(synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)));

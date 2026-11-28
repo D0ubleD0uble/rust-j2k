@@ -242,7 +242,8 @@ impl Track {
     /// Call `header` and `refine` on `decoder`, check each against the
     /// one-shot call on the bytes fed with `strict` off, and move on. A
     /// header or a wait where the one-shot call gives an error is allowed
-    /// only while the bytes fed have not closed.
+    /// only while the bytes fed have not closed, and a header also where
+    /// bytes that raise the sample limit take the header read's error away.
     fn check(&mut self, decoder: &mut IncrementalDecoder, context: &str) {
         let lenient = decoder.options().clone().with_strict(false);
         let fed = decoder.bytes().to_vec();
@@ -250,7 +251,10 @@ impl Track {
             Ok(None) => Phase::Incomplete,
             Ok(Some(_)) => {
                 if let Err(error) = read_header_with(&fed, &lenient) {
-                    assert!(!held::closes(&fed), "{context}: header for {error:?}");
+                    assert!(
+                        !held::closes(&fed) || held::lifted_by_bytes(&fed, &lenient),
+                        "{context}: header for {error:?}"
+                    );
                 }
                 Phase::Ok
             }
@@ -980,7 +984,8 @@ fn check_suffixes(bytes: &[u8], options: &DecodeOptions, name: &str) {
 /// ([`walk_stoppers`]), no box that more bytes bring is read, so a JP2
 /// file's tile-parts are held as a codestream's are: an error in a tile is
 /// final at the `EOC`, and `refine` returns it once that box is in, as
-/// `header` does a tile the header read refuses. A box of length 0 after
+/// `header` does a tile the header read refuses, but where it meets that
+/// tile only through a cap that bytes past the box raise. A box of length 0 after
 /// the codestream is read whatever follows it, while under 2^32 bytes do,
 /// so after a `colr` of length 0 too short to pass the error stays
 /// held. After an `xml ` of length 0, which is never at fault, or a `colr`
@@ -1005,11 +1010,14 @@ fn a_jp2_file_settles_once_no_box_after_the_codestream_can_be_read() {
             let mut decoder = IncrementalDecoder::new(lenient.clone()).expect("valid options");
             decoder.feed(&bytes);
             assert_eq!(error_of(&decoder.refine()), Some(tiles.clone()), "{name}");
-            assert_eq!(
-                error_of(&decoder.header()),
-                error_of(&read_header_with(&bytes, &lenient)),
-                "{name}"
-            );
+            let header = decoder.header();
+            if !(header.is_ok() && held::lifted_by_bytes(&bytes, &lenient)) {
+                assert_eq!(
+                    error_of(&header),
+                    error_of(&read_header_with(&bytes, &lenient)),
+                    "{name}"
+                );
+            }
             // Cut before the byte that settles it, the walk may still read
             // a box.
             let mut cut = IncrementalDecoder::new(lenient.clone()).expect("valid options");
@@ -1059,17 +1067,26 @@ fn a_jp2_file_settles_once_no_box_after_the_codestream_can_be_read() {
         // An `xml ` of length 0 is never at fault and no box follows it, so
         // it settles the walk (#725). `held::closes` does not count it, so
         // the oracles allow a hold there that the decoder does not make.
+        // `header` holds a refusal its count meets while the limit can
+        // grow, as after the `colr` (#749).
         let at = format!("{name} in JP2, then an xml of length 0");
         let open = [&[0, 0, 0, 0][..], b"xml ", b"<a/>"].concat();
         let bytes = in_jp2(&codestream, &[open]);
         let mut decoder = IncrementalDecoder::new(lenient.clone()).expect("valid options");
         decoder.feed(&bytes);
         assert_eq!(error_of(&decoder.refine()), Some(tiles.clone()), "{at}");
-        assert_eq!(
-            error_of(&decoder.header()),
-            error_of(&read_header_with(&bytes, &lenient)),
-            "{at}"
-        );
+        let header = decoder.header();
+        if matches!(options.sample_limit(), SampleLimit::AtMost(_))
+            || !held::lifted_by_bytes(&bytes, &lenient)
+        {
+            assert_eq!(
+                error_of(&header),
+                error_of(&read_header_with(&bytes, &lenient)),
+                "{at}"
+            );
+        } else {
+            assert!(matches!(header, Ok(Some(_))), "{at}");
+        }
         check_suffixes(&bytes, &options, &at);
     }
 }
@@ -1239,7 +1256,12 @@ fn check_lone_byte(name: &str, codestream: &[u8], options: &DecodeOptions) {
             let header = error_of(&read_header_with(&bytes, &lenient));
             let mut decoder = IncrementalDecoder::new(lenient.clone()).expect("valid options");
             decoder.feed(&bytes);
-            assert_eq!(error_of(&decoder.header()), header, "{name}: header");
+            let got = decoder.header();
+            // The header read's refusal of a tile over a cap is held where
+            // bytes that raise the limit take it away.
+            if !(got.is_ok() && held::lifted_by_bytes(&bytes, &lenient)) {
+                assert_eq!(error_of(&got), header, "{name}: header");
+            }
             assert_eq!(error_of(&decoder.refine()), Some(whole), "{name}: refine");
             check_suffixes(&bytes, options, &name);
             check_streams(&bytes, &lenient, &name);

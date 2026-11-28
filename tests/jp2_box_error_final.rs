@@ -42,6 +42,10 @@
 //! the later [`final_shapes`] and the `header_split` inputs
 //! ([`the_header_split_inputs_are_final_once_the_fault_is_in`]).
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
 #[path = "support/inconsistent.rs"]
 mod inconsistent;
 #[path = "support/pieces.rs"]
@@ -1104,7 +1108,10 @@ fn from_hex(hex: &str) -> Vec<u8> {
 ///
 /// Each prefix is fed to a new decoder. Before the fault `header` gives
 /// no error. From it on `header` gives the error `read_header_with` gives
-/// on the whole file, and `refine` the one `decode_with` gives, the same
+/// on the whole file under a ceiling on the samples; under the default
+/// limit, which more bytes raise past the tile the read meets the fault
+/// through, it holds it (#749), as the shared oracle checks. `refine`
+/// gives the one `decode_with` gives, the same
 /// as on the prefix, on the `jp2c` filled to its length and on any of
 /// [`suffixes`] appended to either. `finish` is `decode_with` on the
 /// prefix, `strict` on and off. The image is 8400 x 4608, so the calls
@@ -1185,7 +1192,27 @@ fn the_header_split_inputs_are_final_once_the_fault_is_in() {
                     assert!(header.is_ok(), "{at}: header {header:?}");
                     continue;
                 }
-                assert_eq!(error_of(&header), Some(whole.clone()), "{at}: header");
+                // The header read meets the fault through a tile over a
+                // cap: `header` holds it while more bytes can raise the
+                // cap past that tile, as the shared oracle checks, and
+                // gives it only where the read under the largest limit
+                // meets it too.
+                header_oracle::check(&header, prefix, &options, &at);
+                if header.is_err() || !held::lifted_by_bytes(prefix, &options) {
+                    assert_eq!(error_of(&header), Some(whole.clone()), "{at}: header");
+                }
+                // Under a ceiling of the default's 2^29 samples, which no
+                // byte raises, it is final.
+                let ceiling = options
+                    .clone()
+                    .with_sample_limit(rust_j2k::SampleLimit::AtMost(1 << 29));
+                let mut capped = IncrementalDecoder::new(ceiling).expect("valid options");
+                capped.feed(prefix);
+                assert_eq!(
+                    error_of(&capped.header()),
+                    Some(whole.clone()),
+                    "{at}: header under a ceiling"
+                );
                 assert_eq!(
                     error_of(&read_header_with(prefix, &lenient)),
                     Some(whole.clone()),

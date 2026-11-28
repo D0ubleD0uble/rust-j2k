@@ -1,38 +1,104 @@
-//! Whether the input an incremental decoder holds an error on can still
-//! change it. The one-shot decode parses every tile-part before it decodes
-//! a tile, so an error met after that parse gives way to a fault in a later
-//! tile-part. `refine` waits on such an error (`Waiting::Held`) and
-//! `header` gives the header, until the input closes: a codestream whose
-//! chain of `SOT`s steps by nonzero `Psot`s to an `EOC` the input holds.
+//! Whether more bytes can change an error an incremental decoder holds.
 //!
-//! In a JP2 file, boxes can follow the codestream and the decode checks
-//! them first, so the file closes only once its codestream closes and no
-//! box after it can be read, whatever bytes follow. This file finds that
-//! from the bytes, as OpenJPEG 2.5.0 reads them, and not through the
-//! decoder: OpenJPEG decodes the codestream from the start of the first
-//! `jp2c` box's payload, whatever that box's length, and then walks the
-//! boxes from just after the `EOC`. That walk ends for good at a `jp2c`
-//! box, or at an `XLBox` of 2^32 or more. Anything else it can still read
-//! more of: fewer than 8 bytes, a box the input ends inside, or a box of
-//! length 0, which runs to the end of the file.
+//! The rule the decoder follows, in every file shape: it holds an error
+//! while more bytes can bring another, and gives it once none can. Two
+//! kinds of byte can.
 //!
-//! The decoder also gives a JP2 file's error at once where the tile-part
-//! chain is broken on bytes in and the `jp2c` box's length ends the box
-//! within the input, as it then reads the same codestream whatever
-//! follows. This file does not count such a file as closed, so the
-//! oracles allow a hold there that the decoder no longer makes; the
-//! `header_split` target checks that no suffix changes the error. Nor does
-//! it count a box of length 0 after the codestream of a type the decode
-//! never checks there (an `xml `, say), after which the decoder gives the
-//! error at once too: no box can follow it, and its contents are never at
-//! fault. Nor a `colr` of length 0 there that the decode passes, as it
-//! passes with any bytes more.
+//! - **Bytes of the file.** The one-shot decode parses every tile-part
+//!   before it decodes a tile, so an error met after that parse gives way to
+//!   a fault in a later tile-part. `refine` waits on such an error
+//!   (`Waiting::Held`) and `header` gives the header, until the input
+//!   closes ([`closes`]): a codestream whose chain of `SOT`s steps by
+//!   nonzero `Psot`s to an `EOC` the input holds, and in a JP2 file no box
+//!   after it that the decode checks first can still be read.
+//! - **Any bytes at all.** The default sample limit grows with the input,
+//!   so bytes past the end of the codestream raise the caps the header read
+//!   counts tiles under. Where `header` meets an error only because a tile
+//!   is over a cap, or the count stopped at its budget, it holds that error
+//!   while the limit can still grow, and gives it only where the count
+//!   under the largest limit more bytes bring ([`grown`]) meets the same
+//!   error. This holds in a raw codestream closed by its `EOC` as much as in
+//!   a JP2 file: [`lifted_by_bytes`] finds it from the one-shot call.
+//!
+//! In a JP2 file this file finds the first kind from the bytes, as OpenJPEG
+//! 2.5.0 reads them, and not through the decoder: OpenJPEG decodes the
+//! codestream from the start of the first `jp2c` box's payload, whatever
+//! that box's length, and then walks the boxes from just after the `EOC`.
+//! That walk ends for good at a `jp2c` box, or at an `XLBox` of 2^32 or
+//! more. Anything else it can still read more of: fewer than 8 bytes, a box
+//! the input ends inside, or a box of length 0, which runs to the end of
+//! the file.
+//!
+//! The decoder also takes a JP2 file's codestream as closed in shapes this
+//! file does not: where the tile-part chain is broken on bytes in and the
+//! `jp2c` box's length ends the box within the input, as it then reads the
+//! same codestream whatever follows; after a box of length 0 of a type the
+//! decode never checks there (an `xml `, say), as no box can follow it and
+//! its contents are never at fault; and after a `colr` of length 0 there
+//! that the decode passes, as it passes with any bytes more. So the oracles
+//! allow a hold there that the decoder does not make, and the
+//! `header_split` oracle (`header_oracle.rs`) checks from the other side
+//! that an error given is one no suffix changes.
 //!
 //! This file has no dependency but `rust_j2k`. It does not say which errors
-//! are held: an oracle allows a held error only where the input has not
-//! closed, and checks it against the error the one-shot call gives.
+//! are held: an oracle allows a held error only where more bytes can change
+//! it, and checks it against the error the one-shot call gives.
 
 #![allow(dead_code)]
+
+use rust_j2k::{read_header_with, DecodeOptions, Error, SampleLimit};
+
+/// `options` with the sample limit of the longest input: the largest limit
+/// more bytes can bring, [`SampleLimit::Unlimited`], unless the limit is a
+/// ceiling the caller set ([`SampleLimit::AtMost`]), which no byte raises.
+///
+/// The default limit grows with the input: it is the larger of 2^29 and 8
+/// samples a byte (`samples::default_limit`). A `Raised` factor multiplies
+/// it, and both stop at the samples the target can address, which is what
+/// `Unlimited` allows: 2^32 more bytes raise the default to about 2^35, and
+/// it reaches that stop only past about 2^58 bytes. Bytes past the end of a
+/// codestream closed by its `EOC`, or past a box of length 0 after it that
+/// OpenJPEG skips unread once 2^32 bytes or more follow its header, change
+/// nothing the read reads: so the longest suffix, under the largest limit,
+/// stands in for them all. A larger limit refuses fewer tiles, so where the
+/// header read meets a tile-part fault only because a tile is over a cap,
+/// it does not meet it there, as on that longer input (the decode, which
+/// parses every tile-part, still refuses it). A fault that needs no cap to
+/// be met stays, and so does a tile past what the target can address.
+pub fn grown(options: &DecodeOptions) -> DecodeOptions {
+    match options.sample_limit() {
+        SampleLimit::AtMost(_) => options.clone(),
+        _ => options.clone().with_sample_limit(SampleLimit::Unlimited),
+    }
+}
+
+/// Whether `a` and `b` are the same error, but for what a refusal of a
+/// limit says of the cap: the same `Debug` text, or a refusal of a limit
+/// of the same kind for the same tile.
+pub fn same_error(a: &Error, b: &Error) -> bool {
+    match (a, b) {
+        (Error::Limit(a), Error::Limit(b)) => {
+            a.kind() == b.kind()
+                && a.refused_at().map(|at| at.tile()) == b.refused_at().map(|at| at.tile())
+        }
+        _ => format!("{a:?}") == format!("{b:?}"),
+    }
+}
+
+/// Whether bytes alone, by raising the sample limit, can take away or
+/// change the error `read_header_with` gives on `prefix` under `options`
+/// with `strict` off: the read under [`grown`] gives another answer.
+/// `false` where it gives no error, or the main header is cut short.
+pub fn lifted_by_bytes(prefix: &[u8], options: &DecodeOptions) -> bool {
+    let lenient = options.clone().with_strict(false);
+    match read_header_with(prefix, &lenient) {
+        Err(Error::Incomplete(_)) | Ok(_) => false,
+        Err(now) => !matches!(
+            read_header_with(prefix, &grown(&lenient)),
+            Err(longer) if same_error(&now, &longer)
+        ),
+    }
+}
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(

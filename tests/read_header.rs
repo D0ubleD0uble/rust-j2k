@@ -23,7 +23,7 @@ mod synth;
 
 use rust_j2k::{
     ColorSpace, DecodeOptions, Error, Header, Image, IncrementalDecoder, Jp2Metadata, Ratio,
-    Region, decode_with, read_header, read_header_with,
+    Region, SampleLimit, decode_with, read_header, read_header_with,
 };
 
 /// `result` with its error as its `Debug` text, so that two results compare
@@ -805,7 +805,8 @@ fn a_fault_in_the_own_header_of_a_tile_over_a_cap_is_the_decode_s_error() {
 }
 
 /// `IncrementalDecoder::header`, fed the same files a byte at a time, gives
-/// what `read_header_with` gives with `strict` off on the bytes fed, and the
+/// what `read_header_with` gives with `strict` off on the bytes fed, under a
+/// sample limit no byte raises, and the
 /// fault in the tile-part header wherever the strict-off decode gives it:
 /// no error before the input holds the inserted segments, and the fault
 /// once the tile-part is whole at the latest. In between, the input may
@@ -818,8 +819,13 @@ fn the_incremental_header_finds_the_fault_once_the_tile_part_is_whole() {
         let psot = u32::from_be_bytes(bytes[sot + 6..sot + 10].try_into().unwrap());
         let whole = sot + psot as usize;
         let held = sot + 12 + insert.len();
-        let lenient = DecodeOptions::default().with_strict(false);
-        let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+        // The read meets the fault only because tile 1 is over the cap, so
+        // under the default limit, which bytes past the `EOC` raise,
+        // `header` holds it. A ceiling of the default's 2^29 samples, which
+        // no byte raises, makes it final.
+        let ceiling = DecodeOptions::default().with_sample_limit(SampleLimit::AtMost(1 << 29));
+        let lenient = ceiling.clone().with_strict(false);
+        let mut decoder = IncrementalDecoder::new(ceiling).unwrap();
         for fed in 1..=bytes.len() {
             decoder.feed(&bytes[fed - 1..fed]);
             let got = format!("{:?}", decoder.header());
