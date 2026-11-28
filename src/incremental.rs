@@ -166,23 +166,25 @@ use crate::{LimitKind, Raise};
 /// it waits until the bytes fed close the tile-parts with an `EOC`. In a
 /// JP2 file boxes can follow the codestream, and the decode checks them
 /// first, so it waits, and a fault of the tile-parts with it, while a box
-/// there can still be read. None can once the walk there meets a `jp2c`,
-/// an `XLBox` of 2^32 or more, or a box of length 0 of a type the decode
-/// does not check, such as `xml ` (no box follows it, and its contents are
-/// never at fault), or where the last tile-part has `Psot = 0`
-/// or the tile-part chain is broken on the bytes fed, as OpenJPEG then
-/// reads no box after the codestream. From there the tile-parts wait as a
+/// there can still turn at fault. None can where the last tile-part has
+/// `Psot = 0` or the tile-part chain is broken on the bytes fed, as
+/// OpenJPEG then reads no box after the codestream, or once the walk there
+/// meets a `jp2c` or an `XLBox` of 2^32 or more. Nor can one once the walk
+/// ends on a box of length 0 of a type the decode does not check, such as
+/// `xml ` (no box follows it, and its contents are never at fault), inside
+/// the header of a box of length 0 whose type so far starts no type the
+/// decode checks, or on a `colr` of length 0 that the decode passes, as it
+/// passes with any bytes more. From there the tile-parts wait as a
 /// codestream's do, but where the chain is broken on the bytes fed and the
 /// `jp2c` box's length ends the box within them: the decode then reads
 /// that box's contents whatever follows, so the error is final.
 /// So does, in a JP2 file, a fault in a box the bytes fed end inside, which
 /// more bytes can complete or change: a box cut short after the codestream,
-/// a box of length 0, which runs to the end of the input, or a box cut
-/// inside its `XLBox`, judged on its type before its length. A refusal of
-/// the sRGB step waits as well, unless no box after the codestream can
-/// still be read, as a box still to come there can be at fault, which
-/// `decode_with` checks first. A fault in a box the
-/// bytes fed hold whole is final.
+/// a box of length 0, which runs to the end of the input, or a box other
+/// than a `jp2c` cut inside its `XLBox`, judged on its type before its
+/// length. A refusal of the sRGB step waits as well while a box after the
+/// codestream can still turn at fault, as `decode_with` checks those boxes
+/// first. A fault in a box the bytes fed hold whole is final.
 /// A caller
 /// who raises the packet work limit to the factor a refusal names, as
 /// [`DecodeOptions::raised_for`] does, and feeds the file to a new decoder,
@@ -361,15 +363,14 @@ impl IncrementalDecoder {
     /// [`TilePrecincts`](LimitKind::TilePrecincts)) is refused here only
     /// once the tile-parts close (below), and then only bytes after the
     /// `EOC` can lift it. In a JP2 file this gives such a refusal only once
-    /// no box after the codestream can be read and the tile-parts close
-    /// (below). Under
-    /// a ceiling of
+    /// no box after the codestream can still be checked and the tile-parts
+    /// close (below). Under a ceiling of
     /// [`SampleLimit::AtMost`](crate::SampleLimit::AtMost) it does not grow,
     /// so a refusal of the image's samples here is final, and `refine`
     /// returns it as an error too, except a refusal of the sRGB step in a
-    /// JP2 file, which waits while a box after the codestream can still be
-    /// read. A server that streams files in can refuse
-    /// a sample count as soon as its main header has come in. A tile refused
+    /// JP2 file, which waits while a box after the codestream can still
+    /// turn at fault. A server that streams files in can refuse a sample
+    /// count as soon as its main header has come in. A tile refused
     /// by a tile cap, under any sample limit, or by the reduction, is held
     /// back: this returns the header while the bytes fed do not close the
     /// tile-parts with an `EOC`, as `refine` waits on it
@@ -378,10 +379,12 @@ impl IncrementalDecoder {
     /// tile-part's fault comes first.
     ///
     /// One rule holds in every file shape on top of that: while more bytes
-    /// could raise the sample cap, this holds a fault met through a cap or
-    /// budget stop, and gives it only where the count under the largest
-    /// cap meets the same stop. The default and a `Raised` limit grow with
-    /// any bytes, those past the `EOC` included, and the count of the tiles
+    /// could raise the sample cap, this holds an error met through a cap or
+    /// budget stop (a fault of the tile-parts, a refusal of the reduction,
+    /// or a refusal of a tile), and gives it only where the count under the
+    /// largest cap meets the same stop. On a 64-bit target the default and
+    /// a `Raised` limit grow with any bytes, those past the `EOC` included;
+    /// on a 32-bit target no limit does. The count of the tiles
     /// reads a tile's own header, where it can meet a fault of the
     /// tile-parts or refuse the reduction, only for a tile over a cap or
     /// where it stops at its budget. So a raw codestream closed by its
@@ -390,27 +393,27 @@ impl IncrementalDecoder {
     /// under `AtMost` or `Unlimited`, or where the count meets it at the
     /// samples the target can address. A refusal more bytes lift is the
     /// exception above: it is given once the tile-parts close and no box
-    /// after the codestream can be read.
+    /// after the codestream can still be checked.
     ///
     /// In a JP2 file this holds back every error of the tile-parts and the
-    /// tiles while a box after the codestream can still be read, as its
-    /// fault comes first, and [`finish`](Self::finish) reports it. Once none
-    /// can ([`Waiting::Held`] says when), the tile-parts are held as a
-    /// codestream's are. They are held so too where the box after the
-    /// codestream that the bytes fed end inside is a `colr` of length 0
-    /// that the decode passes, as it passes with any bytes more, though no
-    /// refusal more bytes lift is given there. Where the tile-part chain is
+    /// tiles while a box after the codestream can still turn at fault, as
+    /// its fault comes first, and [`finish`](Self::finish) reports it. Once
+    /// none can ([`Waiting::Held`] says when), the tile-parts are held as a
+    /// codestream's are. That includes a walk after the codestream that
+    /// ends on a `colr` of length 0 the decode passes, as it passes with
+    /// any bytes more, but there a refusal more bytes lift is still held,
+    /// as the `colr` is still checked. Where the tile-part chain is
     /// broken on the bytes fed and the `jp2c` box's length ends the box
     /// within them, the codestream is the same whatever follows, so the
     /// tile-parts are held as a closed codestream's are, but for a refusal
     /// more bytes lift, which is held. It holds back the errors
     /// `refine` waits on in a JP2 file's boxes too: a fault in a box after
     /// the codestream that the bytes fed end inside, and a refusal of the
-    /// sRGB step while a box after the codestream can still be read, one
-    /// more bytes lift included, for which it gives the header with the
-    /// channels as coded. A fault in a box before the codestream that more
-    /// bytes can change, of length 0 or cut inside its `XLBox`, gives
-    /// `Ok(None)`.
+    /// sRGB step while a box after the codestream can still turn at fault,
+    /// or, for one more bytes lift, while a box there can still be checked.
+    /// For such a refusal it gives the header with the channels as coded.
+    /// A fault in a box before the codestream that more bytes can change,
+    /// of length 0 or cut inside its `XLBox`, gives `Ok(None)`.
     ///
     /// While the bytes fed end before the main header is whole, a call goes on
     /// from where the last one stopped: in a JP2 file, after the last whole box
@@ -463,12 +466,14 @@ impl IncrementalDecoder {
     /// take 170 ms. With tile 1's own header at fault as well they take
     /// 1.3 ms: the walk stops at that header and is kept there, so a call
     /// reads only the tile-part at fault.
-    /// What is kept, about 140 bytes for each tile counted under its own
-    /// header and a byte for each other tile, plus a key of the main
-    /// header (not a copy of it), is held until the options change, which
-    /// drops it. Where a call checks a stop against the count under the
-    /// largest cap, that count goes on from the same kept walk and counts,
-    /// and its answer is kept while the codestream ends at the same place
+    /// The walk of the tile-parts and the counts of the tiles' own headers,
+    /// about 140 bytes for each tile counted under its own header and a
+    /// byte for each other tile, plus a key of the main header (not a copy
+    /// of it), are kept until the options change, which drops them, as
+    /// they depend on the selection and the reduction. Where a call checks
+    /// a stop against the count under the largest cap, that count goes on
+    /// from the same kept walk and counts, and its answer is kept until the
+    /// options change, while the codestream ends at the same place
     /// (its `EOC`, or with no end found yet the end of the bytes fed), so
     /// bytes after the `EOC` do not count it again; the walk that finds
     /// that place is kept with it, a few dozen bytes, over a change of
@@ -1034,7 +1039,7 @@ pub enum Waiting {
     /// later tile-part, or in a JP2 box still to come or still arriving. In a
     /// codestream, the next refine that decodes once the `EOC` is in gives
     /// the final answer. In a JP2 file it does once that `EOC` is in and no
-    /// box after the codestream can still be read; otherwise
+    /// box after the codestream can still turn at fault; otherwise
     /// [`finish`](IncrementalDecoder::finish) does, under the decoder's
     /// options: with `strict` on it can give a stricter error than this
     /// one.
@@ -1048,7 +1053,8 @@ pub enum Waiting {
     /// as a damaged packet header or too many bit-planes. In a JP2 file it
     /// can also be a fault of the tile-parts themselves, such as a `COC` for
     /// a component the image does not have: every error from the tile-parts
-    /// on waits there while a box after the codestream can still be read.
+    /// on waits there while a box after the codestream can still turn at
+    /// fault.
     ///
     /// In a JP2 file it can also be an error of the boxes that more bytes can
     /// replace, met before any tile-part is parsed: a fault in a box the
@@ -1058,8 +1064,8 @@ pub enum Waiting {
     /// still to come, or a refusal of the sRGB step, which a fault in a box
     /// still to come after the codestream comes before. A fault of a whole
     /// child of a `jp2h` of length 0 before the codestream, and a refusal of
-    /// the sRGB step where no box after the codestream can still be read,
-    /// are final.
+    /// the sRGB step where no box after the codestream can still turn at
+    /// fault, are final.
     ///
     /// A codestream closes once the bytes fed reach the `EOC` after its
     /// last tile-part. Then the next refine that decodes returns the error
@@ -1070,19 +1076,22 @@ pub enum Waiting {
     /// grow, so it does not close: `refine` waits until
     /// [`finish`](IncrementalDecoder::finish) reports the error. A JP2 file
     /// can have boxes after its codestream, which the decode checks first,
-    /// so it does not close while one can still be read. None can once the
-    /// walk after the codestream meets a `jp2c` or an `XLBox` of 2^32 or
-    /// more, and none ever is where the last tile-part has `Psot` 0 or the
-    /// tile-part chain is broken on the bytes fed. From there a fault of its
+    /// so it does not close while one can still turn at fault. None can
+    /// once the walk after the codestream meets a `jp2c` or an `XLBox` of
+    /// 2^32 or more, nor where the last tile-part has `Psot` 0 or the
+    /// tile-part chain is broken on the bytes fed, as the decode then reads
+    /// no box there. From there a fault of its
     /// tile-parts is final, and an error in a tile waits until they close,
     /// as in a codestream. Where the chain is broken on the bytes fed, and
     /// the `jp2c` box's length ends it within them, the decode reads that
     /// box's contents whatever follows, so the file closes there. A box of
-    /// length 0 there is read while under 2^32 bytes follow it, so it does
-    /// not count, unless the decode does not check its type, such as
-    /// `xml `: no box follows it, and its contents are never at fault, so
-    /// none can be read once it is in. Nor does a `colr` of length 0 that
-    /// the decode passes, as it passes with any bytes more.
+    /// length 0 there is read while under 2^32 bytes follow it, so it keeps
+    /// the file open, unless the decode does not check its type, such as
+    /// `xml `: no box follows it, and its contents are never at fault. Nor
+    /// does one where the input ends inside its header, once its type so
+    /// far starts no type the decode checks. A `colr` of length 0 that the
+    /// decode passes does not keep it open either, as it passes with any
+    /// bytes more.
     ///
     /// More bytes can replace the error with one that comes earlier in the
     /// input, and an image can still follow, for example where a later
@@ -1091,8 +1100,8 @@ pub enum Waiting {
     /// up on such a file.
     /// [`header`](IncrementalDecoder::header) holds the error back while
     /// `refine` waits on it. It can hold an error past that too: in every
-    /// file shape, while more bytes could raise the sample cap, it holds a
-    /// fault met through a cap or budget stop, and gives it only where the
+    /// file shape, while more bytes could raise the sample cap, it holds an
+    /// error met through a cap or budget stop, and gives it only where the
     /// count under the largest cap meets the same stop.
     #[non_exhaustive]
     Held {
