@@ -234,8 +234,8 @@ bytes would lift: an `Error::Limit` of kind `Samples`, `TileCodeBlocks` or
 `TilePrecincts` whose `retry_with` is `Raised` or `Unlimited`.
 
 - A `Samples` refusal comes as soon as the main header is in, so a server
-  can refuse a huge image early. One of the sRGB output of a JP2 file
-  comes once no box after the codestream can still be read.
+  can refuse a huge image early. A `Samples` refusal of a JP2 file's sRGB
+  output comes once no box after the codestream can still be read.
 - A tile-cap refusal comes once the `EOC` closes the tile-parts, and in a
   JP2 file once no box after the codestream can still be read.
 - `refine` never returns these. It waits with `Waiting::SampleLimit`
