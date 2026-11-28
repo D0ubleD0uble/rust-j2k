@@ -14,9 +14,9 @@
 
 #![allow(dead_code)]
 
-use super::held::grown;
+use super::held::{grown, same_error};
 use super::inconsistent::checked;
-use rust_j2k::{DecodeOptions, read_header_with};
+use rust_j2k::{DecodeOptions, Error, Header, read_header_with};
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<usize> {
     let b = bytes.get(at..at.checked_add(2)?)?;
@@ -31,6 +31,12 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<usize> {
 /// A `colr` box after the codestream too short for OpenJPEG's reader: a
 /// fault the decode checks before the sRGB step and the tile-parts.
 const SHORT_COLR: [u8; 10] = [0, 0, 0, 10, b'c', b'o', b'l', b'r', 1, 0];
+
+/// The top-level types the decode checks after the codestream
+/// (`src/jp2/after.rs`). Each is at fault holding one byte.
+const CHECKED_AFTER: [&[u8; 4]; 8] = [
+    b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
+];
 
 /// Where the codestream starts in the JP2 file `bytes`: the payload of the
 /// first top-level `jp2c` box, past the signature.
@@ -76,6 +82,21 @@ enum Completion {
     /// input up to that box, which [`replaceable`] reads under the sample
     /// limit of the longest such suffix ([`grown`]).
     Skipped(Vec<u8>),
+    /// The input ends inside the type of a box after the codestream: one
+    /// completion for each type it can still turn out to be.
+    Each(Vec<Completion>),
+}
+
+impl Completion {
+    /// Each input to read, and whether under the limit of the longest
+    /// suffix ([`grown`]).
+    fn inputs(self, out: &mut Vec<(Vec<u8>, bool)>) {
+        match self {
+            Completion::Bytes(bytes) | Completion::Far(bytes) => out.push((bytes, false)),
+            Completion::Skipped(bytes) => out.push((bytes, true)),
+            Completion::Each(each) => each.into_iter().for_each(|c| c.inputs(out)),
+        }
+    }
 }
 
 /// `prefix`, a JP2 file whose codestream ends at `at`, with the box after
@@ -104,6 +125,21 @@ fn after_codestream(prefix: &[u8], mut at: usize) -> Option<Completion> {
         }
         if length == 0 && rest.len() >= 8 {
             return Some(Completion::Skipped(prefix[..at].to_vec()));
+        }
+        if rest.len() < 8 {
+            // The input ends inside the box's type: complete it as each type
+            // the decode checks that its bytes so far start, holding one
+            // byte, which none of them takes, and also with zeros, as a
+            // type it does not check.
+            let kind = &rest[4..];
+            let mut each: Vec<_> = CHECKED_AFTER
+                .iter()
+                .filter(|checked| checked.starts_with(kind))
+                .map(|checked| Completion::Bytes([prefix, &checked[kind.len()..], &[1]].concat()))
+                .collect();
+            let zeros = [prefix, &[0; 4][kind.len()..]].concat();
+            each.extend(after_codestream(&zeros, at));
+            return Some(Completion::Each(each));
         }
         if length < 8 {
             return None;
@@ -215,8 +251,13 @@ fn completed(prefix: &[u8]) -> Option<Completion> {
 /// latter under the sample limit of the longest such suffix ([`grown`]).
 pub fn replaceable(prefix: &[u8], options: &DecodeOptions) -> bool {
     let lenient = options.clone().with_strict(false);
-    let answer = |bytes: &[u8], options: &DecodeOptions| {
-        format!("{:?}", checked(read_header_with(bytes, options)))
+    let answer = |bytes: &[u8], options: &DecodeOptions| checked(read_header_with(bytes, options));
+    // Another answer: not the same error but for what a refusal of a limit
+    // says of the cap ([`same_error`]), which a larger limit, or more bytes
+    // under the default one, change without lifting it.
+    let differs = |now: &Result<Header, Error>, base: &Result<Header, Error>| match (now, base) {
+        (Err(now), Err(base)) => !same_error(now, base),
+        _ => format!("{now:?}") != format!("{base:?}"),
     };
     let base = answer(prefix, &lenient);
     let mut longer = vec![
@@ -224,12 +265,19 @@ pub fn replaceable(prefix: &[u8], options: &DecodeOptions) -> bool {
         ([prefix, &vec![0; 8192][..]].concat(), lenient.clone()),
         ([prefix, &SHORT_COLR[..]].concat(), lenient.clone()),
     ];
-    match completed(prefix) {
-        Some(Completion::Bytes(bytes) | Completion::Far(bytes)) => longer.push((bytes, lenient)),
-        Some(Completion::Skipped(bytes)) => longer.push((bytes, grown(&lenient))),
-        None => {}
+    let mut inputs = Vec::new();
+    if let Some(completion) = completed(prefix) {
+        completion.inputs(&mut inputs);
+    }
+    for (bytes, skipped) in inputs {
+        let options = if skipped {
+            grown(&lenient)
+        } else {
+            lenient.clone()
+        };
+        longer.push((bytes, options));
     }
     longer
         .iter()
-        .any(|(bytes, options)| answer(bytes, options) != base)
+        .any(|(bytes, options)| differs(&answer(bytes, options), &base))
 }

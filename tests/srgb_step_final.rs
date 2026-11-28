@@ -144,6 +144,89 @@ fn an_xml_of_length_0_gives_the_same() {
     ));
 }
 
+/// Cut inside the type of that `xml `, where its bytes so far start no type
+/// the decode checks, the refusal is given at once too, and `refine` gives
+/// it. Cut inside a type that starts `colr`, or before the type, it is
+/// held, as the box can still be a `colr` at fault.
+#[test]
+fn a_cut_type_that_starts_no_checked_type_gives_the_refusal() {
+    let file = cmyk();
+    let options = srgb(SampleLimit::Default);
+    for (kind, given) in [
+        (&b""[..], false),
+        (b"c", false),
+        (b"co", false),
+        (b"col", false),
+        (b"x", true),
+        (b"xm", true),
+        (b"xml", true),
+    ] {
+        let prefix = [&file[..], &[0, 0, 0, 0], kind].concat();
+        let at = format!("cut at {:?}", String::from_utf8_lossy(kind));
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&prefix);
+        let got = inconsistent::checked(decoder.header());
+        header_oracle::check(&got, &prefix, &options, &at);
+        let refined = refined(&prefix, &options);
+        if given {
+            assert!(
+                unsupported(&format!("{got:?}"), "enumerated color space 12"),
+                "{at}: {got:?}"
+            );
+            assert!(matches!(refined, Err(Error::Unsupported(_))), "{at}");
+        } else {
+            assert!(matches!(got, Ok(Some(_))), "{at}: {got:?}");
+            assert!(
+                matches!(refined, Ok(Refined::Waiting(Waiting::Held { .. }))),
+                "{at}: {refined:?}"
+            );
+        }
+    }
+}
+
+/// The oracle's [`held::after_settles`], which keeps it from allowing a hold
+/// as the header with the channels as coded, agrees with when `header`
+/// gives the refusal at once, on the walk after the codestream: over an
+/// `XLBox`, at a `jp2c`, and at a type cut short. An `XLBox` shorter than
+/// its header is a fault given at once, which the oracle does not settle.
+#[test]
+fn the_oracle_settles_the_walk_where_header_gives_the_refusal() {
+    let file = cmyk();
+    let options = srgb(SampleLimit::Default);
+    // An `XLBox` box of 20 bytes, `xxxx`, holding 4.
+    let xlbox: &[u8] = b"\0\0\0\x01xxxx\0\0\0\0\0\0\0\x14abcd";
+    for (suffix, settles) in [
+        (&b""[..], false),
+        (XML, true),
+        (b"\0\0\0\0", false),
+        (b"\0\0\0\0x", true),
+        (b"\0\0\0\0c", false),
+        (b"\0\0\0\x08jp2c", true),
+        (b"\0\0\0\x01xxxx\0\0\0\x01\0\0\0\0", true),
+        (b"\0\0\0\x01xxxx\0\0\0", false),
+        (&[xlbox, XML].concat(), true),
+        (&[xlbox, b"\0\0\0\0x"].concat(), true),
+        (&[xlbox, b"\0\0\0\0c"].concat(), false),
+        (&xlbox[..19], false),
+    ] {
+        let prefix = [&file[..], suffix].concat();
+        let at = format!("{:?}", String::from_utf8_lossy(suffix));
+        assert_eq!(held::after_settles(&prefix), settles, "{at}");
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&prefix);
+        let got = inconsistent::checked(decoder.header());
+        header_oracle::check(&got, &prefix, &options, &at);
+        assert_eq!(got.is_err(), settles, "{at}: {got:?}");
+    }
+    let short = [&file[..], b"\0\0\0\x01xxxx\0\0\0\0\0\0\0\x08"].concat();
+    assert!(!held::after_settles(&short));
+    let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+    decoder.feed(&short);
+    let got = inconsistent::checked(decoder.header());
+    header_oracle::check(&got, &short, &options, "an XLBox of 8");
+    assert!(matches!(got, Err(Error::FileFormat(_))), "{got:?}");
+}
+
 /// A `bpcc` of length 0 there can still turn at fault, which comes first,
 /// so the refusal is held, and `refine` waits on it.
 #[test]

@@ -178,13 +178,22 @@ fn jp2_closes(bytes: &[u8]) -> bool {
     walk_ends(&bytes[start + end..])
 }
 
-/// Whether the JP2 file `bytes` has a codestream that closes
-/// ([`codestream_end`]) and ends on a `colr` of length 0 after it, with
-/// the walk of the boxes between reading each whole: the decode checks that
-/// `colr`, and one that passes now passes whatever bytes follow, so no
-/// byte brings a fault after the codestream that comes before a refusal of
-/// the sRGB step.
-pub fn passes_on(bytes: &[u8]) -> bool {
+/// The top-level types the decode checks after the codestream
+/// (`src/jp2/after.rs`); it takes every other type whatever it holds.
+const CHECKED_AFTER: [&[u8; 4]; 8] = [
+    b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
+];
+
+/// Whether, in the JP2 file `bytes`, no byte appended can bring a fault of
+/// a box after the codestream that the decode meets before a refusal of
+/// the sRGB step, where none is met now: its codestream closes
+/// ([`codestream_end`]), and OpenJPEG's walk of the whole boxes after it
+/// stops for good, at a `jp2c` or an `XLBox` of 2^32 or more, or ends on a
+/// box of length 0 that is a `colr` (which, passing now, passes whatever
+/// follows) or of a type the decode does not check, or on the header of a
+/// box of length 0 cut inside a type that starts none it checks. Anything
+/// else, a box of length 0 cut before its type included, is `false`.
+pub fn after_settles(bytes: &[u8]) -> bool {
     if !bytes.starts_with(&JP2_SIGNATURE) {
         return false;
     }
@@ -196,17 +205,37 @@ pub fn passes_on(bytes: &[u8]) -> bool {
     };
     let mut rest = &bytes[start + end..];
     loop {
-        let (Some(lbox), Some(kind)) = (u32_at(rest, 0), rest.get(4..8)) else {
+        let Some(lbox) = u32_at(rest, 0) else {
             return false;
         };
-        let length = match lbox {
-            0 => return kind == b"colr",
-            // An `XLBox` is not walked: taking the file as not passing on
-            // only lets the oracle allow more holds, never fewer.
-            1 => return false,
-            n => n as usize,
+        let kind = &rest[4..rest.len().min(8)];
+        if lbox == 0 {
+            return match <&[u8; 4]>::try_from(kind) {
+                Ok(kind) => kind == b"colr" || !CHECKED_AFTER.contains(&kind),
+                Err(_) => !kind.is_empty() && !CHECKED_AFTER.iter().any(|c| c.starts_with(kind)),
+            };
+        }
+        if kind.len() < 4 {
+            return false;
+        }
+        if kind == b"jp2c" {
+            return true;
+        }
+        let (length, header) = if lbox == 1 {
+            let Some(high) = u32_at(rest, 8) else {
+                return false;
+            };
+            if high != 0 {
+                return true;
+            }
+            match u32_at(rest, 12) {
+                Some(low) => (low as usize, 16),
+                None => return false,
+            }
+        } else {
+            (lbox as usize, 8)
         };
-        if kind == b"jp2c" || length < 8 {
+        if length < header {
             return false;
         }
         match rest.get(length..) {

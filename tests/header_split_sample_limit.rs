@@ -326,6 +326,50 @@ fn an_xml_box_of_length_0_there_gives_the_same() {
     assert!(past_the_address_space_refused(decoder.header()));
 }
 
+/// Cut inside the type of the box of length 0 after the codestream, where
+/// its bytes so far start no type the decode checks (`x`, `xm`, `xml`), the
+/// box is one the decode does not check whatever follows, so `header` gives
+/// the refusal at once. It held it before. Cut before any byte of the type,
+/// or inside `c`, `co` or `col`, the box can still be a `colr` at fault
+/// (`lr` and one byte after `co` is one), so `header` holds it, and the
+/// oracle finds that suffix.
+#[test]
+fn a_cut_type_that_starts_no_checked_type_gives_the_refusal_at_once() {
+    let (file, options) = past_the_address_space();
+    let colr = file.len() - PASSING_COLR.len();
+    for (kind, given) in [
+        (&b""[..], false),
+        (b"c", false),
+        (b"co", false),
+        (b"col", false),
+        (b"x", true),
+        (b"xm", true),
+        (b"xml", true),
+    ] {
+        let prefix = [&file[..colr], &[0, 0, 0, 0], kind].concat();
+        let at = format!("cut at {:?}", String::from_utf8_lossy(kind));
+        assert!(
+            past_the_address_space_refused(read_header_with(&prefix, &options)),
+            "{at}"
+        );
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&prefix);
+        let got = inconsistent::checked(decoder.header());
+        header_oracle::check(&got, &prefix, &options, &at);
+        if given {
+            assert!(past_the_address_space_refused(got), "{at}");
+        } else {
+            assert!(matches!(got, Ok(Some(_))), "{at}: {got:?}");
+        }
+    }
+    // The suffix that changes the answer at `co`.
+    let co = [&file[..colr], &[0, 0, 0, 0], b"colr", &[1]].concat();
+    assert!(matches!(
+        read_header_with(&co, &options),
+        Err(Error::FileFormat(_))
+    ));
+}
+
 /// 1024 tiles of 16x16, each of 1024 components under 5 levels. A tile's
 /// size does not show it within the default cap on precincts, so each is
 /// counted under the main header, at 6144 steps a tile, and the count stops
