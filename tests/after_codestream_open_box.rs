@@ -177,12 +177,15 @@ fn open_boxes() -> Vec<(&'static str, [u8; 4], Vec<u8>)> {
     ]
 }
 
-/// The header boxes after the `ihdr`, and the whole boxes after the
-/// codestream before the open one. A whole box at fault there comes before
+/// A setting: its name, the header boxes after the `ihdr`, and the whole
+/// boxes after the codestream before the open one.
+type Setting = (&'static str, Vec<Vec<u8>>, Vec<u8>);
+
+/// The settings each file is read in. A whole box at fault there comes before
 /// the open box: a `bpcc` of the wrong length in both settings of
 /// `raw_channels`, and a second `cdef` where the raw channels keep the
 /// header's.
-fn settings() -> Vec<(&'static str, Vec<Vec<u8>>, Vec<u8>)> {
+fn settings() -> Vec<Setting> {
     let palette = vec![gray(), pclr(), cmap(), cdef()];
     vec![
         ("no palette", vec![gray()], Vec::new()),
