@@ -82,6 +82,10 @@ pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
 /// limit or a tile cap under a limit that grows with the input. `header`
 /// may give it before more bytes lift it (`docs/stability.md`), and
 /// `refine` waits on it as `Waiting::SampleLimit`.
+///
+/// A copy of the crate's `pipeline::meter::lifts_with_bytes`, which is
+/// private and decides which refusals `header` treats so: a fault the two
+/// share is not seen here.
 pub fn liftable(error: &Error) -> bool {
     matches!(
         error,
@@ -108,6 +112,10 @@ pub fn liftable(error: &Error) -> bool {
 ///   chain is broken on bytes in or ends at a `Psot` of 0
 ///   (`jp2::AfterBoxes::Final`), which this file does not model, so that
 ///   case is not checked.
+///
+/// This is the rule `Hold::gives` (`src/pipeline/hold.rs`) follows for
+/// such a refusal, found from the bytes here rather than from the
+/// decoder's facts of the file.
 pub fn liftable_given_in_time(error: &Error, prefix: &[u8], lenient: &DecodeOptions) -> bool {
     let Error::Limit(limit) = error else {
         return false;

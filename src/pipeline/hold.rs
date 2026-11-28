@@ -17,6 +17,11 @@ use super::meter;
 
 /// The facts of a file that decide which of its errors a read of a stream
 /// that may still grow holds back.
+///
+/// A fault of a JP2 file's boxes is held by a second input, not by this:
+/// [`jp2::BoxFault::open`], set where the input ends inside the box at
+/// fault. `read_header_streamed` and `read_jp2_prefix` (`header.rs`) and
+/// `decode_jp2` (`decode.rs`) hold such a fault before they come here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hold {
     pub(crate) codestream: jp2::CodestreamEnd,
@@ -88,6 +93,19 @@ impl Hold {
     /// held. The one exception is a size-limit refusal more bytes lift,
     /// which is given once the tile-parts close and no box after the
     /// codestream can be read (`docs/stability.md`): `refine` waits on it.
+    ///
+    /// The test of `largest` against `stop` ([`same_stop`]) is a guard: no
+    /// reachable input tells it from `largest().is_some()` today. In the
+    /// count of the tiles, a fault is found by a walk that does not depend
+    /// on the cap, so where `stop` is one the count under the largest cap,
+    /// wherever it stops, gives it too. A refusal that reaches here is not
+    /// one more bytes lift, so it is one no cap changes, as past the
+    /// address space or of the options, and the tiles before it pass under
+    /// a smaller cap, so under the largest too. In the sRGB step (`read_jp2_prefix`), the one
+    /// check on the cap comes after every other check, so its `largest`,
+    /// the step planned again under the address-space cap, is a guard too.
+    /// Both stay so that a check placed before them that a larger cap
+    /// passes holds the stop rather than giving it.
     pub(crate) fn gives(
         self,
         stop: &Stop,

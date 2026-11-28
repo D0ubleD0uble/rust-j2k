@@ -34,6 +34,10 @@ const SHORT_COLR: [u8; 10] = [0, 0, 0, 10, b'c', b'o', b'l', b'r', 1, 0];
 
 /// The top-level types the decode checks after the codestream
 /// (`src/jp2/after.rs`). Each is at fault holding one byte.
+///
+/// A copy of the crate's `jp2::after::CHECKED`, which is private, as is
+/// the one in `held.rs`: a change there must be made in both, and a fault
+/// the copies share with it is not seen here.
 const CHECKED_AFTER: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];

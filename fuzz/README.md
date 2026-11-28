@@ -443,14 +443,16 @@ error, and `None` where that read finds the main header incomplete (compared
 by `Debug` text). On one feed in five a second call must give the same again.
 The oracle, in `tests/support/header_oracle.rs`, checks both sides of a call
 that differs: the header where the read gives an error needs bytes that can
-change it, and an error given must be the one the read gives under the
-largest sample limit more bytes bring (`held::grown`), but for a size-limit
-refusal more bytes lift. `tests/header_split_seeds.rs` replays every
+change it. An error given must be the one the read gives under the largest
+sample limit more bytes bring (`held::grown`) and, in a JP2 file, one that
+no suffix the oracle tries changes (`replaceable`). A size-limit refusal
+more bytes lift must instead come no sooner than `docs/stability.md` says
+(`liftable_given_in_time`). `tests/header_split_seeds.rs` replays every
 committed `header_split_*.seed` through it in `cargo test`.
 
 The first 12 bytes are control bytes and the rest is the file: the reduction
-(0 to 2), `strict` (the oracle reads with it off, as `header()` documents), the
-sample limit (`Default`, `Raised`, `Unlimited` or `AtMost`), the region (the
+(mod 34, past the 32 levels a component can have), `strict` (the oracle reads
+with it off, as `header()` documents), the sample limit (`Default`, `Raised`, `Unlimited` or `AtMost`), the region (the
 whole image, a tile or a window), `ColorOutput::Srgb`, raw channels, a
 component subset and a layer cap, then six bytes that seed the sizes of the
 pieces (about 24 on average, so a tile-part is often cut in the middle) and

@@ -75,6 +75,10 @@ pub fn grown(options: &DecodeOptions) -> DecodeOptions {
 /// Whether `a` and `b` are the same error, but for what a refusal of a
 /// limit says of the cap: the same `Debug` text, or a refusal of a limit
 /// of the same kind for the same tile.
+///
+/// A copy of the crate's `pipeline::hold::same_stop`, which is private and
+/// decides when `header` gives a stop: a fault the two share is not seen
+/// by an oracle that uses this.
 pub fn same_error(a: &Error, b: &Error) -> bool {
     match (a, b) {
         (Error::Limit(a), Error::Limit(b)) => {
@@ -186,6 +190,10 @@ fn jp2_closes(bytes: &[u8]) -> bool {
 
 /// The top-level types the decode checks after the codestream
 /// (`src/jp2/after.rs`); it takes every other type whatever it holds.
+///
+/// A copy of the crate's `jp2::after::CHECKED`, which is private, as is
+/// the one in `replaceable.rs`: a change there must be made in both, and a
+/// fault the copies share with it is not seen here.
 const CHECKED_AFTER: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];
