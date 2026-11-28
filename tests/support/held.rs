@@ -126,6 +126,24 @@ pub fn closes(bytes: &[u8]) -> bool {
     jp2_closes(bytes)
 }
 
+/// Where the main header of `codestream`, which starts with `SOC`, ends: the
+/// offset of its first `SOT`. `None` where the input ends before that, or a
+/// marker no main header holds comes first. Each marker has a length and a
+/// segment, but those ISO/IEC 15444-1 gives none (A.1.3): the reserved
+/// `0xFF30` to `0xFF3F` and `EPH`, two bytes each. `SOC`, `SOD` and `EOC`
+/// have none either, and no main header holds them.
+pub fn main_header_end(codestream: &[u8]) -> Option<usize> {
+    let mut at = 2usize;
+    loop {
+        match u16_at(codestream, at)? {
+            0xFF90 => return Some(at),
+            0xFF4F | 0xFF93 | 0xFFD9 => return None,
+            0xFF30..=0xFF3F | 0xFF92 => at += 2,
+            _ => at += 2 + usize::from(u16_at(codestream, at + 2)?),
+        }
+    }
+}
+
 /// Where the codestream at the start of `bytes` closes, just past its
 /// `EOC`: its chain of `SOT`s, from the first, steps by nonzero `Psot`s to
 /// an `EOC` the input holds.
@@ -133,19 +151,7 @@ fn codestream_end(bytes: &[u8]) -> Option<usize> {
     if !bytes.starts_with(&[0xFF, 0x4F]) {
         return None;
     }
-    // The main header's markers, up to the first `SOT`. Each has a length
-    // and a segment, but those ISO/IEC 15444-1 gives none (A.1.3): the
-    // reserved `0xFF30` to `0xFF3F` and `EPH`, two bytes each. `SOC`, `SOD`
-    // and `EOC` have none either, and no main header holds them.
-    let mut at = 2usize;
-    loop {
-        match u16_at(bytes, at)? {
-            0xFF90 => break,
-            0xFF4F | 0xFF93 | 0xFFD9 => return None,
-            0xFF30..=0xFF3F | 0xFF92 => at += 2,
-            _ => at += 2 + usize::from(u16_at(bytes, at + 2)?),
-        }
-    }
+    let mut at = main_header_end(bytes)?;
     loop {
         if u16_at(bytes, at) != Some(0xFF90) {
             return None;

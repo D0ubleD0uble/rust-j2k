@@ -16,6 +16,7 @@
 //! its types. [`Samples`] carries one component's reconstructed values from the
 //! inverse DWT through the color transform to image assembly.
 
+pub(crate) mod checks;
 pub(crate) mod decode;
 pub(crate) mod header;
 pub(crate) mod hold;

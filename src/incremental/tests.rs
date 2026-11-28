@@ -21,7 +21,7 @@ fn fixture(name: &str) -> Vec<u8> {
 fn one_shot_bounds(bytes: &[u8]) -> (u64, u64) {
     let parsed = codestream::parse_header(bytes).unwrap();
     let cs = codestream::parse_tiles_with(bytes, parsed, false).unwrap();
-    let tile_bytes = crate::pipeline::decode::tile_bytes(&cs);
+    let tile_bytes = crate::codestream::tile_bytes(&cs);
     (
         tier2::decode_visits(tile_bytes),
         tier1::decode_work(tile_bytes),
@@ -527,7 +527,7 @@ fn a_walk_past_the_room_of_the_bytes_fed_waits_for_more_bytes() {
     whole_strict(&bytes);
     let parsed = codestream::parse_header(&bytes).unwrap();
     let cs = codestream::parse_tiles_with(&bytes, parsed, false).unwrap();
-    let poc_bitmap = tier2::decode_visits(crate::pipeline::decode::tile_bytes(&cs));
+    let poc_bitmap = tier2::decode_visits(crate::codestream::tile_bytes(&cs));
     let tile = &cs.tiles[0];
     let header = cs.tile_header(0).unwrap();
     let once = Meter::new(u64::MAX / 2);
@@ -861,7 +861,7 @@ fn a_kept_walk_charges_poc_repeats_as_the_one_shot_walk_does() {
             continue;
         };
         let cs = codestream::parse_tiles_with(prefix, parsed, false).unwrap();
-        let poc_bitmap = tier2::decode_visits(crate::pipeline::decode::tile_bytes(&cs));
+        let poc_bitmap = tier2::decode_visits(crate::codestream::tile_bytes(&cs));
         for (position, tile) in cs.tiles.iter().enumerate() {
             let header = cs.tile_header(position).unwrap();
             let once = Meter::new(u64::MAX / 2);
@@ -1091,7 +1091,7 @@ fn a_count_past_the_whole_bound_waits_on_bound_spent() {
 fn one_shot_tile_visits(bytes: &[u8], index: u16) -> u64 {
     let parsed = codestream::parse_header(bytes).unwrap();
     let cs = codestream::parse_tiles_with(bytes, parsed, false).unwrap();
-    let poc_bitmap = tier2::decode_visits(crate::pipeline::decode::tile_bytes(&cs));
+    let poc_bitmap = tier2::decode_visits(crate::codestream::tile_bytes(&cs));
     let position = cs
         .tiles
         .iter()
@@ -1294,7 +1294,7 @@ fn a_work_bound_file_fed_in_pieces_keeps_every_image() {
 fn one_shot_walk_visits(bytes: &[u8], reduction: u8, layers: Option<u16>) -> u64 {
     let parsed = codestream::parse_header(bytes).unwrap();
     let cs = codestream::parse_tiles_with(bytes, parsed, false).unwrap();
-    let poc_bitmap = tier2::decode_visits(crate::pipeline::decode::tile_bytes(&cs));
+    let poc_bitmap = tier2::decode_visits(crate::codestream::tile_bytes(&cs));
     (0..cs.tiles.len())
         .map(|position| {
             let header = cs.tile_header(position).unwrap();

@@ -248,6 +248,15 @@ impl Codestream<'_> {
     }
 }
 
+/// The bytes of tile data the codestream's packets are read from: every
+/// tile's packet data and packed packet headers.
+pub(crate) fn tile_bytes(cs: &Codestream<'_>) -> u64 {
+    cs.tiles
+        .iter()
+        .map(|tile| (tile.data.len() + tile.packed_headers.len()) as u64)
+        .fold(0, u64::saturating_add)
+}
+
 /// Parse a raw codestream (must start with SOC, end with EOC).
 ///
 /// Rejects anything outside the decoded feature set, such as a mixed-mode

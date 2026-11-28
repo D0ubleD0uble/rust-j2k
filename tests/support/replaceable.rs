@@ -14,7 +14,7 @@
 
 #![allow(dead_code)]
 
-use super::held::{grown, same_error};
+use super::held::{grown, main_header_end, same_error};
 use super::inconsistent::checked;
 use rust_j2k::{DecodeOptions, Error, Header, read_header_with};
 
@@ -176,22 +176,7 @@ fn completed(prefix: &[u8]) -> Option<Completion> {
     if !codestream.starts_with(&[0xFF, 0x4F]) {
         return None;
     }
-    // The main header, as `held.rs` walks it: the reserved `0xFF30` to
-    // `0xFF3F` and `EPH` have no segment.
-    let mut at = 2usize;
-    loop {
-        match u16_at(codestream, at)? {
-            0xFF90 => break,
-            0xFF30..=0xFF3F | 0xFF92 => at += 2,
-            _ => {
-                let length = u16_at(codestream, at + 2)?;
-                if length < 2 {
-                    return None;
-                }
-                at += 2 + length;
-            }
-        }
-    }
+    let mut at = main_header_end(codestream)?;
     // Whether the zeros up to `end`, the end of the tile-part the input
     // ends inside, are over [`MOST_PADDING`].
     let far = |end: usize| end.saturating_sub(codestream.len()) > MOST_PADDING;

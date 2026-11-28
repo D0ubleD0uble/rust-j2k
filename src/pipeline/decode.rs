@@ -4,16 +4,16 @@
 //! The crate root's [`decode_with`](crate::decode_with) is a thin wrapper
 //! over [`decode_metered`]. The incremental decoder calls
 //! [`decode_metered`] with its [`Ledger`], and
-//! [`check_options`] when it is built. This module also holds the option and
-//! format checks that [`super::header`] shares with the decode.
+//! [`check_options`] when it is built.
 
+use super::checks::{check_format_known, check_options, check_raw_color, check_reduction};
 use super::header::read_jp2_prefix;
 use super::hold::Hold;
 use super::meter::{Ledger, Refusal};
 use super::report::{Scope, report_part, report_tile};
 use crate::{
-    ColorOutput, DecodeOptions, DecodeReport, Error, Image, ReportEntry, Result, SampleLimit,
-    WorkLimit, codestream, dwt, image, jp2, limit_hint, mct, samples, tier1, tier2, window,
+    DecodeOptions, DecodeReport, Error, Image, ReportEntry, Result, WorkLimit, codestream, dwt,
+    image, jp2, limit_hint, mct, samples, tier1, tier2, window,
 };
 
 /// How far above its cap `fuzz::with_code_block_work_cap` lets a code-block
@@ -27,15 +27,6 @@ pub const CODE_BLOCK_CAP_FACTOR: u64 = 4;
 /// with empty packets takes about as long to reconstruct as this many
 /// sample-passes of the slowest block data.
 pub const CAP_WORK_PER_SAMPLE: u64 = 4;
-
-/// The entries of `all` that `order` names, in its order. Each index is in
-/// range and named once ([`window::select`] checked).
-pub(super) fn pick<T: Clone>(all: Vec<T>, order: &[usize]) -> Vec<T> {
-    if order.len() == all.len() && order.iter().enumerate().all(|(i, &c)| i == c) {
-        return all;
-    }
-    order.iter().filter_map(|&c| all.get(c).cloned()).collect()
-}
 
 /// [`decode_with`](crate::decode_with), with the code-block work also held
 /// to what `ledger` has left of its bound, and the packet walks with
@@ -90,115 +81,6 @@ fn held_unless<T>(closed: bool, ledger: Option<&Ledger>, decoded: Result<T>) -> 
         ledger.hold(closed);
     }
     decoded
-}
-
-/// Refuse with [`Error::Incomplete`] input that is not read as a JP2 file
-/// and already differs from `SOC`, but is too short to say it is not a JP2
-/// file. Input that carries the signature box's type in bytes 4 to 8 is read
-/// as a JP2 file whatever its first four bytes ([`jp2::looks_like_jp2`]), so
-/// input under 8 bytes whose bytes from 4 on start that type may yet be one.
-/// Were it taken for a codestream with no `SOC`, more bytes could turn that
-/// error into a fault of the signature box. Input that `SOC` still starts
-/// (empty, or `FF`) is left to the codestream parser, which waits on it too.
-pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
-    let kind = &jp2::SIGNATURE[4..8];
-    let not_soc = bytes
-        .iter()
-        .zip([0xFF, 0x4F])
-        .any(|(&byte, soc)| byte != soc);
-    let may_be_jp2 =
-        not_soc && bytes.len() < 8 && kind.starts_with(bytes.get(4..).unwrap_or_default());
-    if may_be_jp2 {
-        return Err(Error::incomplete(
-            "the input ends before its first 8 bytes, which tell a codestream from a JP2 file",
-        ));
-    }
-    Ok(())
-}
-
-/// Options that contradict each other, whatever the input.
-pub(crate) fn check_options(options: &DecodeOptions) -> Result<()> {
-    if options.color == ColorOutput::Srgb && options.raw_channels {
-        return Err(Error::invalid_options(
-            "`raw_channels` returns the channels as coded, so it cannot be combined with \
-             `ColorOutput::Srgb`",
-        ));
-    }
-    for (raised_zero, name, limit) in [
-        (
-            options.packet_work_limit == WorkLimit::Raised(0),
-            "packet_work_limit",
-            "WorkLimit",
-        ),
-        (
-            options.code_block_work_limit == WorkLimit::Raised(0),
-            "code_block_work_limit",
-            "WorkLimit",
-        ),
-        (
-            options.sample_limit == SampleLimit::Raised(0),
-            "sample_limit",
-            "SampleLimit",
-        ),
-    ] {
-        if raised_zero {
-            return Err(Error::invalid_options(format!(
-                "`DecodeOptions::{name}` is `{limit}::Raised(0)`, but the factor must be at \
-                 least 1"
-            )));
-        }
-    }
-    if options.sample_limit == SampleLimit::AtMost(0) {
-        return Err(Error::invalid_options(
-            "`DecodeOptions::sample_limit` is `SampleLimit::AtMost(0)`, but an image holds at \
-             least one sample",
-        ));
-    }
-    if options.max_quality_layers == Some(0) {
-        return Err(Error::invalid_options(
-            "`DecodeOptions::max_quality_layers` is `Some(0)`, but a decode keeps at least \
-             one layer",
-        ));
-    }
-    window::check_options(options)
-}
-
-/// A reduction must leave every component a resolution to decode, checked
-/// against each component's own decomposition count: a COC can give one
-/// component a shallower pyramid than the rest (p0_08 does exactly that).
-/// `decode_with` and `read_header_with` make this check against the main header
-/// (COD and COC) before any tile is read, with `tile` of `None`. A tile-part COD
-/// or COC with fewer levels is only found while decoding, where the same test
-/// runs per tile with that tile's index.
-pub(crate) fn check_reduction(
-    header: &codestream::MainHeader,
-    reduction: u8,
-    tile: Option<usize>,
-) -> Result<()> {
-    for (component, params) in header.components.iter().enumerate() {
-        let resolutions = u32::from(params.coding.decomposition_levels) + 1;
-        if u32::from(reduction) >= resolutions {
-            let place = tile.map_or_else(String::new, |index| format!(" in tile {index}"));
-            return Err(Error::invalid_options(format!(
-                "resolution reduction {reduction} leaves no resolution of component \
-                 {component} (it has {resolutions}){place}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// A raw codestream declares no color space. Like OpenJPEG, one or two
-/// components are read as gray (and gray plus opacity) and pass through; three
-/// or more have nothing to convert from, so sRGB output refuses them.
-pub(super) fn check_raw_color(options: &DecodeOptions, components: usize) -> Result<()> {
-    if options.color == ColorOutput::Srgb && components > 2 {
-        return Err(Error::unsupported(format!(
-            "sRGB output from a raw codestream of {components} components, which declares \
-             no color space"
-        )));
-    }
-    Ok(())
 }
 
 /// Decode a JP2 file: read it up to its tile data, decode the codestream,
@@ -278,7 +160,7 @@ fn decode_codestream(
     // code-blocks, in proportion to the tiles' data, so that many small
     // tiles cannot each spend a floor's worth. A POC sequence's bitmap stays
     // within the default bound however far the caller raises it.
-    let bytes = tile_bytes(&cs);
+    let bytes = codestream::tile_bytes(&cs);
     let poc_bitmap = tier2::decode_visits(bytes);
     let packet_bound = options.packet_work_limit.apply(poc_bitmap);
     // The walk is not cut by what earlier decodes of an incremental decoder
@@ -755,15 +637,6 @@ fn footprint_of(
         area.reduced(reduction),
         transform,
     )
-}
-
-/// The bytes of tile data the codestream's packets are read from: every
-/// tile's packet data and packed packet headers.
-pub(crate) fn tile_bytes(cs: &codestream::Codestream<'_>) -> u64 {
-    cs.tiles
-        .iter()
-        .map(|tile| (tile.data.len() + tile.packed_headers.len()) as u64)
-        .fold(0, u64::saturating_add)
 }
 
 #[cfg(test)]
