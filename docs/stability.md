@@ -203,6 +203,15 @@ Once `refine` returns an error, every later `refine` returns it again until
 a change of options. An error from `header` is final too: more bytes do not
 change it.
 
+To keep it so, `header` holds an error while more bytes could change it,
+and returns the header meanwhile. That covers bytes past the end of the
+codestream as well: under the default or a `Raised` sample limit, any bytes
+raise the cap. So in every file shape, while more bytes could raise the
+sample cap, `header` holds a fault met through a cap or budget stop. It
+gives the fault only where the count under the largest cap meets the same
+stop. Under `AtMost` or `Unlimited` no byte raises the cap, and such a
+fault is given once the input closes.
+
 There is one exception. `header` can return a size-limit refusal that more
 bytes would lift: an `Error::Limit` of kind `Samples`, `TileCodeBlocks` or
 `TilePrecincts` whose `retry_with` is `Raised` or `Unlimited`.

@@ -441,6 +441,12 @@ the call must give what `read_header_with` gives with `strict` off on the
 bytes fed so far, under the decoder's options: the same `Header` or the same
 error, and `None` where that read finds the main header incomplete (compared
 by `Debug` text). On one feed in five a second call must give the same again.
+The oracle, in `tests/support/header_oracle.rs`, checks both sides of a call
+that differs: the header where the read gives an error needs bytes that can
+change it, and an error given must be the one the read gives under the
+largest sample limit more bytes bring (`held::grown`), but for a size-limit
+refusal more bytes lift. `tests/header_split_seeds.rs` replays every
+committed `header_split_*.seed` through it in `cargo test`.
 
 The first 12 bytes are control bytes and the rest is the file: the reduction
 (0 to 2), `strict` (the oracle reads with it off, as `header()` documents), the

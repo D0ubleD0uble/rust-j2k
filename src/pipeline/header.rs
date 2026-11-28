@@ -372,7 +372,9 @@ fn settle(
 ) -> Option<(Error, bool)> {
     match counted {
         Ok(true) => None,
-        Ok(false) => faults.find(bytes, parsed, strict).map(|fault| (fault, true)),
+        Ok(false) => faults
+            .find(bytes, parsed, strict)
+            .map(|fault| (fault, true)),
         Err(error @ (Error::Limit(_) | Error::InvalidOptions(_))) => Some(
             faults
                 .find(bytes, parsed, strict)
@@ -767,7 +769,7 @@ pub(crate) struct KeptCut {
     /// starts at `.0` in the input.
     main: Option<(usize, Box<codestream::MainCut>)>,
     /// In a JP2 file whose codestream no appended byte changes
-    /// ([`jp2::Jp2File::after_settled`]), and whose main header that
+    /// (`jp2::AfterBoxes::Final`), and whose main header that
     /// codestream, the `jp2c` box's payload, cuts short, the error every
     /// read of more bytes gives: the boxes before the codestream, the box
     /// and its payload are all in and do not change.
@@ -1460,7 +1462,7 @@ pub(super) struct Jp2Prefix<'a> {
 /// - A refusal of the sRGB step. It comes after the header boxes after the
 ///   codestream, and a box yet to come there can be at fault, which comes
 ///   first. It is final where OpenJPEG reads no box there whatever follows
-///   ([`jp2::Jp2File::after_settled`]): a last tile-part with `Psot = 0`,
+///   ([`jp2::AfterBoxes::Final`]): a last tile-part with `Psot = 0`,
 ///   or a walk after the codestream stopped by a `jp2c` or an `XLBox` of
 ///   2^32 or more, or ending on a box of length 0 of a type it does not
 ///   check, such as `xml `.
@@ -1498,7 +1500,7 @@ pub(super) fn read_jp2_prefix<'a>(
             // codestream, so every read of more bytes gives this error:
             // the boxes before it are whole and pass, and nothing it parses
             // changes. Where the walk after the codestream is settled
-            // (`after_settled`), a cut main header means the codestream is
+            // (`AfterBoxes::Final`), a cut main header means the codestream is
             // a whole `jp2c` box's payload, by the arms of
             // `locate_codestream`:
             // - an end found at `EOC`, whatever the walk after it met (a
@@ -1858,7 +1860,10 @@ mod tests {
     /// fault: a `COD` of one level under a main `QCD` of one step, which
     /// the decode's parse refuses for the tile-parts. The fault walk stops
     /// in tile 1's first tile-part and is kept there, so the calls still
-    /// read each `SOT` about once in all.
+    /// read each `SOT` about once in all. The read meets that fault through
+    /// tile 0's refusal, which a larger cap lifts, so on a 64-bit target
+    /// `header` holds it, the file whole too, while the one-shot read gives
+    /// it.
     #[test]
     fn header_after_each_feed_of_a_tile_header_at_fault_walks_about_once() {
         use crate::synth;
@@ -1915,8 +1920,7 @@ mod tests {
             let fault_held = matches!((&header, &alone), (Ok(Some(_)), Err(Error::Marker(_))));
             assert!(!fault_held || cfg!(target_pointer_width = "64"));
             faults += u64::from(fault_held || matches!(header, Err(Error::Marker(_))));
-            if !fault_held
-                && !held_while_open(&header, &alone, decoder.bytes().len() < bytes.len())
+            if !fault_held && !held_while_open(&header, &alone, decoder.bytes().len() < bytes.len())
             {
                 assert_eq!(format!("{header:?}"), format!("{alone:?}"));
             }
@@ -2228,8 +2232,9 @@ mod tests {
         assert_eq!(format!("{got:?}"), format!("{want:?}"));
     }
 
-    /// Under `Hold::Lifting` the count under the largest cap is kept: a
-    /// call on one byte more, or a second call, does not count again,
+    /// The count under the largest cap, which a hold of a stop checks
+    /// ([`Hold::gives`]), is kept: a call on one byte more, or a second
+    /// call, does not count again,
     /// while a change of the reduction does. The file is 1024 tiles of
     /// 16 x 16, each of 1024 components under 5 levels, whose count stops
     /// at its budget under the default cap and meets tile 28's tile-part

@@ -431,7 +431,11 @@ fn each_header_of_a_tiled_file_over_a_cap_is_the_read_of_its_prefix() {
         .iter()
         .position(|(_, refused)| *refused)
         .expect("the reduction refusal");
-    assert!(seen[..refused].iter().any(|(s, _)| s.starts_with("Ok(Some(")));
+    assert!(
+        seen[..refused]
+            .iter()
+            .any(|(s, _)| s.starts_with("Ok(Some("))
+    );
     assert!(
         matches!(
             read_header_with(bytes, &reduced),

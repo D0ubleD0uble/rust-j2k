@@ -367,21 +367,34 @@ impl IncrementalDecoder {
     /// ([`Waiting::Held`], or [`Waiting::SampleLimit`] for a refusal more
     /// bytes lift), and the refusal once they do, unless a later
     /// tile-part's fault comes first.
+    ///
+    /// One rule holds in every file shape on top of that: while more bytes
+    /// could raise the sample cap, this holds a fault met through a cap or
+    /// budget stop, and gives it only where the count under the largest
+    /// cap meets the same stop. The default and a `Raised` limit grow with
+    /// any bytes, those past the `EOC` included, and the count of the tiles
+    /// reads a tile's own header, where it can meet a fault of the
+    /// tile-parts or refuse the reduction, only for a tile over a cap or
+    /// where it stops at its budget. So a raw codestream closed by its
+    /// `EOC` holds such an error under the default limit, as does a JP2
+    /// file whatever follows its codestream, and both give it at once
+    /// under `AtMost` or `Unlimited`, or where the count meets it at the
+    /// samples the target can address. A refusal more bytes lift is the
+    /// exception above: it is given once the tile-parts close and no box
+    /// after the codestream can be read.
+    ///
     /// In a JP2 file this holds back every error of the tile-parts and the
     /// tiles while a box after the codestream can still be read, as its
     /// fault comes first, and [`finish`](Self::finish) reports it. Once none
     /// can ([`Waiting::Held`] says when), the tile-parts are held as a
-    /// codestream's are, but where the tile-part chain is broken on the
-    /// bytes fed and the `jp2c` box's length ends the box within them:
-    /// the codestream is then the same whatever follows, so only a tile
-    /// refusal more bytes lift is held, and every other error is given at
-    /// once. Where the box after the codestream that the bytes fed end
-    /// inside is a `colr` of length 0 that the decode passes, it passes
-    /// with any bytes more, so more bytes change only the sample limit:
-    /// an error met counting the tiles, or the fault of the tile-parts it
-    /// meets, is held while the limit can still grow, under the default or
-    /// a `Raised` limit, and given at once under `AtMost` or `Unlimited`.
-    /// It holds back the errors
+    /// codestream's are. They are held so too where the box after the
+    /// codestream that the bytes fed end inside is a `colr` of length 0
+    /// that the decode passes, as it passes with any bytes more, though no
+    /// refusal more bytes lift is given there. Where the tile-part chain is
+    /// broken on the bytes fed and the `jp2c` box's length ends the box
+    /// within them, the codestream is the same whatever follows, so the
+    /// tile-parts are held as a closed codestream's are, but for a refusal
+    /// more bytes lift, which is held. It holds back the errors
     /// `refine` waits on in a JP2 file's boxes too: a fault in a box after
     /// the codestream that the bytes fed end inside, and a refusal of the
     /// sRGB step while a box after the codestream can still be read, one
@@ -437,7 +450,9 @@ impl IncrementalDecoder {
     /// What is kept, about 140 bytes for each tile counted under its own
     /// header and a byte for each other tile, plus a key of the main
     /// header (not a copy of it), is held until the options change, which
-    /// drops it. The walk for the decode's error, once it has run, is kept
+    /// drops it. Where a call checks a stop against the count under the
+    /// largest cap, that count is kept the same way, and its answer too,
+    /// so what is kept can double. The walk for the decode's error, once it has run, is kept
     /// over a change of options, as it depends on none of them, with its
     /// heap as `read_header_with` documents it (up to 14 bytes a tile of
     /// the grid, and the coding of each tile that later tile-parts restate
@@ -1047,7 +1062,10 @@ pub enum Waiting {
     /// no longer reads the one that failed. A caller that stops here gives
     /// up on such a file.
     /// [`header`](IncrementalDecoder::header) holds the error back while
-    /// `refine` waits on it.
+    /// `refine` waits on it. It can hold an error past that too: in every
+    /// file shape, while more bytes could raise the sample cap, it holds a
+    /// fault met through a cap or budget stop, and gives it only where the
+    /// count under the largest cap meets the same stop.
     #[non_exhaustive]
     Held {
         /// The error, as `decode_with` gives it.

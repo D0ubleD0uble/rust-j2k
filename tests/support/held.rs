@@ -46,7 +46,7 @@
 
 #![allow(dead_code)]
 
-use rust_j2k::{read_header_with, DecodeOptions, Error, SampleLimit};
+use rust_j2k::{DecodeOptions, Error, SampleLimit, read_header_with};
 
 /// `options` with the sample limit of the longest input: the largest limit
 /// more bytes can bring, [`SampleLimit::Unlimited`], unless the limit is a

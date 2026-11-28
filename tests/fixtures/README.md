@@ -796,7 +796,17 @@ sample limit, so it meets the tile-part fault ("tile 28 tile-part index is
 found, `header` held the fault, as a box after the codestream could still
 be read, and the target failed on it. Since #725, a box of length 0 of a
 type the decode does not check there ends the walk for good, and `header`
-gives the fault at once.
+gave the fault at once. That was wrong too: past the box, any bytes raise
+the default limit, and the read under a larger one does not meet the
+fault. Since #749 one rule holds in every file shape: while more bytes
+could raise the sample cap, `header` holds a fault met through a cap or
+budget stop, and gives it only where the count under the largest cap meets
+the same stop. So `header` holds the fault here under the default limit.
+With the fuzz target's oracle checking only one side, `header` giving the
+fault at once passed it; with the oracle of `tests/support/header_oracle.rs`,
+which also checks that an error given is the one the read under the
+largest limit gives, the replay of this seed fails at 2999 bytes
+(`tests/header_split_seeds.rs`).
 
 `incremental/header_split_colr_lbox0_after_codestream_cap_lifts_tile_part_fault.seed`
 (3184 bytes, SHA-256
@@ -835,7 +845,8 @@ seed of #730 as found with control byte 1 set to `06` and byte 4 to `ff`,
 so the sample limit is `AtMost(1 + 255 * 2^16)`, written by a one-off
 script (#730). The box of length 0 after the codestream is of a type the
 decode does not check, so since #725 `header` gives the tile-part fault at
-once, and no byte raises the limit, so no suffix lifts it. With
+once: no byte raises the limit, so no suffix lifts it, and the one rule of
+#749 gives the fault where no byte can raise the cap. With
 `after::settled` (`src/jp2/after.rs`) taking such a box as unsettled again,
 `header` holds the fault and the target fails on it at 2999 bytes; under
 the default limit the target's stand-in for a long suffix lets that hold

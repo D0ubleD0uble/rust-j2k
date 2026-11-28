@@ -507,7 +507,10 @@ fn the_budget_stop_in_four_shapes() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("a codestream closed by its EOC", closed.clone()),
         ("JP2, then an xml of length 0", in_jp2(&closed, xml)),
-        ("JP2, then a passing colr of length 0", in_jp2(&closed, PASSING_COLR)),
+        (
+            "JP2, then a passing colr of length 0",
+            in_jp2(&closed, PASSING_COLR),
+        ),
         ("JP2 with a broken tile-part chain", in_jp2(&broken, xml)),
     ]
 }
@@ -540,7 +543,9 @@ fn header_holds_the_budget_stop_in_every_file_shape() {
         let grown = held::grown(&options);
         assert!(read_header_with(&file, &grown).is_ok(), "{name}: grown");
         // Under a ceiling no byte raises, each gives the fault at once.
-        let ceiling = options.clone().with_sample_limit(SampleLimit::AtMost(1 << 29));
+        let ceiling = options
+            .clone()
+            .with_sample_limit(SampleLimit::AtMost(1 << 29));
         let mut decoder = IncrementalDecoder::new(ceiling.clone()).unwrap();
         decoder.feed(&file);
         let got = inconsistent::checked(decoder.header());

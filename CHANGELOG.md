@@ -325,6 +325,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is refused with `LimitKind::AddressSpace`, as `read_header_with` and
   `refine` refuse it. A refusal that a larger limit takes away or replaces
   is still held. `header` held both before (#740).
+- `IncrementalDecoder::header` follows one hold rule in every file shape:
+  while more bytes could raise the sample cap, it holds a fault met through
+  a cap or budget stop, and gives it only where the count under the largest
+  cap meets the same stop. A raw codestream closed by its `EOC`, and a JP2
+  file that ends in an `xml ` of length 0 or whose tile-part chain is
+  broken, gave such a fault at once under the default limit, though a
+  longer input takes it away (#749).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
   "resolution reduction 1 leaves no resolution of component 0 (it has 1)"

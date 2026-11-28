@@ -31,8 +31,8 @@ use super::inconsistent::checked;
 use super::pieces::{Change, Feed, Pieces};
 use super::replaceable::replaceable;
 use rust_j2k::{
-    read_header_with, ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind,
-    Raise, Region, SampleLimit, Window,
+    ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind, Raise, Region,
+    SampleLimit, Window, read_header_with,
 };
 
 /// A region from two input bytes, and `salt` (the bytes fed or the file's

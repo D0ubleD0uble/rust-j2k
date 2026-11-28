@@ -32,7 +32,12 @@ fn every_header_split_seed_passes_the_oracle() {
         .collect();
     seeds.sort();
     // The committed seeds, so that a lost glob does not pass on nothing.
-    assert!(seeds.len() >= 12, "{} seeds in {}", seeds.len(), dir.display());
+    assert!(
+        seeds.len() >= 12,
+        "{} seeds in {}",
+        seeds.len(),
+        dir.display()
+    );
     for seed in &seeds {
         let input = std::fs::read(seed).expect("a seed");
         let name = seed.file_name().unwrap().to_string_lossy().into_owned();
