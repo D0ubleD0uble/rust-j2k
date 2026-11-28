@@ -357,8 +357,16 @@ where it stopped, the first tile-part offset of each tile it reached, and
 the counts of each tile's own header once that tile-part is whole. A later
 call goes on from there, so the calls after each feed read each `SOT` about
 once in all. Once the main header is whole, each call also parses it
-again, so a call costs the main header (`PPM` data included) plus the
-tile-parts fed since. While the bytes fed end before the main header is
+again, and in a JP2 file reads the boxes before the codestream again and
+the contents of the boxes after it that a reader reads (`colr` and the
+other header boxes, `xml ` and `uuid`, which the metadata copies). The walk
+of the segment and tile-part lengths that finds where the codestream ends
+(`jp2::after::codestream_end_from`) and the walk of the boxes after it
+(`jp2::boxes::walk_after_codestream_kept`) go on from where the last call
+left them, in `jp2::Walks`, and the latter keeps a record only of the boxes
+a reader reads. So a call costs the main header (`PPM` data included), the
+boxes before the codestream and those read after it, plus the tile-parts
+and boxes fed since. While the bytes fed end before the main header is
 whole, a call goes on from where the last one stopped instead, in
 `pipeline::header::KeptCut`: after the last whole box before a JP2 file's
 `jp2c`, and after the main header's last whole marker segment, with what
@@ -385,11 +393,12 @@ about 140 bytes for each tile counted under its own header and a byte for each
 other tile, and a key of the main header (two integers), not a copy. A file
 whose tiles' sizes show them within the caps keeps nothing; any other keeps a
 few hundred bytes, plus the per-tile counts. Where a call checks a stop
-against the count under the largest cap (the hold rule above), it keeps that
-count the same way, and its answer, so what it keeps can double. On a JP2
-file whose codestream ends at its `EOC`, the answer is reused while the
-codestream stays the same; on a raw codestream, which bytes past the `EOC`
-extend, the count goes on from what it kept. What it keeps is for one
+against the count under the largest cap (the hold rule above), that count
+goes on from the same kept walk and counts, as nothing kept depends on the
+cap, and its answer is kept for where the codestream ends: at its `EOC`, or,
+with no end found yet, at the end of the bytes fed. The count reads nothing
+past the `EOC`, so bytes after it, in a raw codestream or a JP2 file, reuse
+the answer; a codestream that grows counts again. What it keeps is for one
 selected area and reduction, and a change of options drops it.
 
 ## Changing the options

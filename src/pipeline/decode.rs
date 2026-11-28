@@ -206,7 +206,7 @@ pub(super) fn check_raw_color(options: &DecodeOptions, components: usize) -> Res
 fn decode_jp2(bytes: &[u8], options: &DecodeOptions, ledger: Option<&Ledger>) -> Result<Image> {
     // A refine reads a stream that may still grow, and holds an error that
     // more bytes can replace.
-    let prefix = match read_jp2_prefix(bytes, options, ledger.is_some(), None) {
+    let prefix = match read_jp2_prefix(bytes, options, ledger.is_some(), None, None) {
         Ok(prefix) => prefix,
         Err(fault) => return held_unless(!fault.open, ledger, Err(fault.error)),
     };

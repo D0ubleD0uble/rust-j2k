@@ -276,8 +276,10 @@ impl<'a> Boxes<'a> {
             .pos
             .checked_add(length)
             .ok_or_else(|| Error::inconsistent("box offset overflow"))?;
+        // A `jp2c` box is sliced, not read: the walk that finds where its
+        // codestream ends counts what it steps over.
         #[cfg(test)]
-        if self.open_ended {
+        if self.open_ended && !codestream {
             super::tests::BOX_BYTES.with(|read| read.set(read.get() + length as u64));
         }
         self.cut_kind = None;
@@ -306,11 +308,27 @@ pub(crate) const READ_BY_OPENJPEG: [&[u8; 4]; 9] = [
     b"jP  ", b"ftyp", b"jp2h", b"ihdr", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];
 
-/// What [`walk_after_codestream`] found: the whole boxes it stepped over, in
-/// file order, and the length fault that ended it, if one did.
+/// The top-level types read after the codestream for the metadata
+/// (`passthrough` in [`super`]), besides those OpenJPEG reads there
+/// ([`READ_BY_OPENJPEG`]).
+const REPORTED_AFTER: [&[u8; 4]; 5] = [b"xml ", b"uuid", b"jp2i", b"uinf", b"rreq"];
+
+/// Whether [`walk_after_codestream`] holds a record of a box of type `kind`
+/// that it read whole by a length its header gives: a box of a type no
+/// reader reads after the codestream holds no memory.
+fn held_after(kind: [u8; 4]) -> bool {
+    READ_BY_OPENJPEG.contains(&&kind) || REPORTED_AFTER.contains(&&kind)
+}
+
+/// What [`walk_after_codestream`] found: the whole boxes it stepped over
+/// that a reader reads, in file order, and the length fault that ended it,
+/// if one did.
 #[derive(Debug, Clone)]
 pub(crate) struct AfterCodestream<'a> {
-    /// The boxes walked, in file order.
+    /// The boxes walked, in file order, but for those of a type no reader
+    /// reads after the codestream ([`READ_BY_OPENJPEG`] and the types the
+    /// metadata reports), which are left out. The last box walked is kept
+    /// whatever its type when it has length 0, as [`Self::open`] is of it.
     pub(crate) boxes: Vec<Jp2Box<'a>>,
     /// The fault that ended the walk: a box whose `LBox` is 2..=7 or whose
     /// `XLBox` is below 16, or a box OpenJPEG reads that runs past the end of
@@ -328,6 +346,27 @@ pub(crate) struct AfterCodestream<'a> {
     pub(crate) ended: bool,
 }
 
+/// Where a [`walk_after_codestream_kept`] stood, to go on from on a longer
+/// input that starts with the same bytes: after the last box it read whole
+/// by a length its header gives, with the records of the boxes before
+/// there that it holds. Such a box is read the same in any longer input,
+/// and so is every box before it, so a walk from the start of that input
+/// steps through the same boxes to the same place. A box of length 0 runs
+/// to the end of the input, and a box cut short or at fault may read
+/// otherwise with more bytes, so the walk is never kept past either.
+#[derive(Debug, Default)]
+pub(crate) struct AfterWalk {
+    /// Where the walk starts, an offset of the input: the walk is kept for
+    /// a walk from there alone.
+    from: usize,
+    /// Where the next box starts, from `from`.
+    pos: usize,
+    /// The boxes before `pos` that the walk holds a record of
+    /// ([`held_after`]): the type, and where the contents start and end,
+    /// from `from`.
+    boxes: Vec<([u8; 4], usize, usize)>,
+}
+
 /// Walk the bytes after the codestream the way OpenJPEG does after decoding
 /// (`opj_jp2_read_header_procedure`, run again by `opj_jp2_end_decompress`).
 ///
@@ -341,11 +380,43 @@ pub(crate) struct AfterCodestream<'a> {
 /// Nothing here reads a box's contents; [`super::after`] runs OpenJPEG's box
 /// readers over them, and the caller picks out the `xml ` and `uuid` boxes it
 /// passes through.
-pub(crate) fn walk_after_codestream(mut rest: &[u8]) -> AfterCodestream<'_> {
-    let mut boxes = Vec::new();
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn walk_after_codestream(rest: &[u8]) -> AfterCodestream<'_> {
+    walk_after_codestream_kept(rest, 0, &mut AfterWalk::default())
+}
+
+/// [`walk_after_codestream`] of `rest`, which starts at offset `from` of
+/// the input, going on from where `kept` stood if it was kept for a walk
+/// from there on an input that this one extends, and keeping where this
+/// walk stands in it. The bytes fed only grow, so a walk kept from `from`
+/// on a no longer `rest` went over the same bytes. Each box is stepped
+/// over once over the calls, but the box the walk ends on, which is read
+/// again on each.
+pub(crate) fn walk_after_codestream_kept<'a>(
+    rest: &'a [u8],
+    from: usize,
+    kept: &mut AfterWalk,
+) -> AfterCodestream<'a> {
+    if kept.from != from || kept.pos > rest.len() {
+        *kept = AfterWalk {
+            from,
+            ..AfterWalk::default()
+        };
+    }
+    // `pos <= rest.len()`, and each record ends at or before it.
+    let mut boxes: Vec<Jp2Box<'a>> = kept
+        .boxes
+        .iter()
+        .map(|&(kind, start, end)| Jp2Box {
+            kind,
+            payload: &rest[start..end],
+        })
+        .collect();
     let mut open = false;
     let mut ended = false;
     let fault = loop {
+        let at = kept.pos;
+        let rest = &rest[at..];
         let [a, b, c, d, t0, t1, t2, t3, ..] = *rest else {
             break None;
         };
@@ -404,14 +475,25 @@ pub(crate) fn walk_after_codestream(mut rest: &[u8]) -> AfterCodestream<'_> {
             }
             break None;
         };
-        boxes.push(Jp2Box { kind, payload });
+        // The box's header is all the walk reads of it.
         #[cfg(test)]
-        super::tests::AFTER_BYTES.with(|read| read.set(read.get() + u64::from(length)));
-        // A box of length 0 takes the rest of the input, so it is the last.
+        super::tests::AFTER_BYTES.with(|read| read.set(read.get() + header as u64));
+        // A box of length 0 takes the rest of the input, so it is the last,
+        // and it is held whatever its type, as `open` is of it. It grows
+        // with the input, so the walk is not kept past it.
         open = lbox == 0;
+        if open || held_after(kind) {
+            boxes.push(Jp2Box { kind, payload });
+        }
+        if open {
+            break None;
+        }
         // `length >= header >= 8`, so every step moves at least 8 bytes and
         // the walk ends.
-        rest = rest.get(length as usize..).unwrap_or_default();
+        if held_after(kind) {
+            kept.boxes.push((kind, at + header, at + length as usize));
+        }
+        kept.pos = at + length as usize;
     };
     AfterCodestream {
         boxes,

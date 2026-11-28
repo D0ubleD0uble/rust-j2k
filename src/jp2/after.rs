@@ -62,11 +62,13 @@ pub(crate) enum End {
     Broken,
 }
 
-/// Where [`codestream_end`] stopped on input that cuts its walk short
-/// ([`End::Unknown`]), to go on from on a longer input that starts with the
-/// same bytes ([`codestream_end_from`]). Each step reads only bytes before
-/// the end of the input it was taken on, so on such an input the walk goes
-/// through the same steps to the same place.
+/// Where [`codestream_end`] stopped, to go on from on a longer input that
+/// starts with the same bytes ([`codestream_end_from`]). Each step reads
+/// only bytes before the end of the input it was taken on, so on such an
+/// input the walk goes through the same steps to the same place. A walk
+/// that found an end or a fault stopped at the step that found it, which
+/// reads the same bytes again, so going on from there gives the same
+/// answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct EndWalk {
     /// The offset of the next marker to read: `SOC` at 0, then a marker of
@@ -83,19 +85,41 @@ impl EndWalk {
     pub(crate) fn still_cut(&mut self, codestream: &[u8]) -> bool {
         codestream_end_from(codestream, self) == End::Unknown
     }
+
+    /// A walk of the tile-parts alone, from the `SOT` at `at`: the main
+    /// header before it is taken as read.
+    pub(crate) fn tile_parts_from(at: usize) -> Self {
+        EndWalk {
+            at,
+            tile_parts: true,
+        }
+    }
+
+    /// Where the walk, gone on with on `codestream`, which extends the
+    /// input it stopped on, finds that the codestream ends at its `EOC`
+    /// ([`End::At`]), if it does. It is left where it stops.
+    pub(crate) fn closes_at(&mut self, codestream: &[u8]) -> Option<usize> {
+        match codestream_end_from(codestream, self) {
+            End::At(end) => Some(end),
+            _ => None,
+        }
+    }
 }
 
 /// Find where the codestream at the start of `bytes` ends by stepping over the
 /// main header's marker segments and then the tile-parts by their `Psot`. This
 /// reads only marker and segment lengths; the codestream parser checks the
 /// rest. Each step moves at least 2 bytes, so the walk is linear in the input.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn codestream_end(bytes: &[u8]) -> End {
     codestream_end_from(bytes, &mut EndWalk::default())
 }
 
-/// [`codestream_end`], going on from `walk`, where a walk of a shorter input
-/// that `bytes` extend stopped. Where it gives [`End::Unknown`], `walk` is
-/// left where this walk stopped; otherwise it is left anywhere.
+/// [`codestream_end`], going on from `walk`, where a walk of a no longer
+/// input that `bytes` extend stopped. `walk` is left at the step this walk
+/// stopped at: where it gives [`End::Unknown`], the step that needs more
+/// bytes, and otherwise the step that found the end or the fault, which
+/// finds it again on any input that extends `bytes` ([`EndWalk`]).
 pub(crate) fn codestream_end_from(bytes: &[u8], walk: &mut EndWalk) -> End {
     let marker = |at: usize| {
         bytes

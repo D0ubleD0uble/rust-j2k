@@ -665,8 +665,17 @@ own headers between calls, and goes on from where the last call stopped.
 Calls after each feed walk the tile-parts about once in all, and each call
 is charged the budgets as a read from the start is: after each 256 KiB fed
 of the 235 MB file above, 66 ms in all. Once the main header is whole,
-each call also parses it again, so the cost of a call is the main header
-plus the tile-parts fed since, up to the budgets; a main header of
+each call also parses it again, and in a JP2 file reads the boxes before
+the codestream and the contents of the boxes after it that a reader reads
+(header boxes, `xml ` and `uuid`). The walk that finds where the codestream
+ends and the walk of the boxes after it go on from where the last call left
+them, holding a record of 24 bytes for each box after the codestream that a
+reader reads. So the cost of a call is the main header, the boxes before the
+codestream and those read after it, plus the tile-parts and boxes fed since,
+up to the budgets (a JP2 file of a million empty tile-parts and then a 4 MB
+`colr` of length 0, or of a million 8-byte `free` boxes after its `EOC`,
+fed 4 KiB at a time: 8.2 s and 10 s in all when each call walked them from
+the start, 115 ms and 5 ms now); a main header of
 megabytes of `PPM` data is parsed on every call from then on. Before that,
 while the bytes fed end inside the main header or before a JP2 file's
 `jp2c`, each call goes on from the last whole marker segment or box, so the

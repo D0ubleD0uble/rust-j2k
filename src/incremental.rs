@@ -195,7 +195,14 @@ pub struct IncrementalDecoder {
     options: DecodeOptions,
     /// The same options with `strict` off, which `refine` decodes under.
     lenient: DecodeOptions,
-    /// The bytes fed so far.
+    /// The bytes fed so far. They only grow: `feed` appends and nothing
+    /// else changes them. Every cache the decoder keeps between calls
+    /// rests on that, the packet walks in [`spent`](Self::spent) and all
+    /// of [`header_kept`](Self::header_kept): what a call found in a prefix
+    /// of the bytes stays so in a longer input. A way to truncate, reset or
+    /// rewrite them must clear both. Only a debug build checks it, by a
+    /// sample of the bytes a cut main header was kept for
+    /// (`KeptCut::holds_for`).
     bytes: Vec<u8>,
     /// How many bytes had been fed at the last refine that decoded, or
     /// tried to: the next one waits for twice as many.
@@ -425,9 +432,14 @@ impl IncrementalDecoder {
     /// 13 MB at most under the 65536 segments a main header may have.
     ///
     /// Once the main header is whole, each call parses it again (its `PPM`
-    /// data included), and in a JP2 file reads the boxes before the
-    /// codestream again, so a call costs the main header plus the
-    /// tile-parts fed since. A caller who feeds a file with a large main
+    /// data included). In a JP2 file it also reads the boxes before the
+    /// codestream again, and the contents of the boxes after it that a
+    /// reader reads (`colr` and the other header boxes, `xml ` and `uuid`,
+    /// whose contents the metadata copies). The walk that finds where the
+    /// codestream ends and the walk of the boxes after it go on from where
+    /// the last call left them. So a call costs the main header, the boxes
+    /// before the codestream and the boxes read after it, plus the
+    /// tile-parts and boxes fed since. A caller who feeds a file with a large main
     /// header in small pieces can stop calling `header` once it has a
     /// header, or call it less often. For the
     /// tiles over a cap under it, the decoder keeps what the last call
@@ -451,8 +463,10 @@ impl IncrementalDecoder {
     /// header and a byte for each other tile, plus a key of the main
     /// header (not a copy of it), is held until the options change, which
     /// drops it. Where a call checks a stop against the count under the
-    /// largest cap, that count is kept the same way, and its answer too,
-    /// so what is kept can double. The walk for the decode's error, once it has run, is kept
+    /// largest cap, that count goes on from the same kept walk and counts,
+    /// and its answer is kept while the codestream ends at the same place
+    /// (its `EOC`, or with no end found yet the end of the bytes fed), so
+    /// bytes after the `EOC` do not count it again. The walk for the decode's error, once it has run, is kept
     /// over a change of options, as it depends on none of them, with its
     /// heap as `read_header_with` documents it (up to 14 bytes a tile of
     /// the grid, and the coding of each tile that later tile-parts restate

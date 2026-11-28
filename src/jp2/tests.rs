@@ -24,12 +24,13 @@ mod uuid_info;
 
 thread_local! {
     /// The bytes of the whole top-level boxes the box walks have read on
-    /// this thread.
+    /// this thread, but for the `jp2c` box, which is sliced, not read.
     pub(crate) static BOX_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The bytes the walks after a `jp2c` box's start have stepped over on
     /// this thread: the main header and tile-parts where the codestream
-    /// ends ([`super::after::codestream_end`]), and the whole boxes after
-    /// it ([`super::boxes::walk_after_codestream`]).
+    /// ends ([`super::after::codestream_end`]), and the headers of the
+    /// whole boxes after it ([`super::boxes::walk_after_codestream`]),
+    /// which is all the walk reads of them.
     pub(crate) static AFTER_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -1098,14 +1099,15 @@ fn before_the_codestream_only_the_boxes_the_metadata_reads_are_kept() {
 
 /// The boxes after the codestream are held once when the two walks after it
 /// start at the same byte, and walked again only for a `jp2c` box longer
-/// than its codestream, whose padding the second walk skips.
+/// than its codestream, whose padding the second walk skips. A whole box of
+/// a type no reader reads there, such as `zzzz`, is not held.
 #[test]
 fn the_boxes_after_the_codestream_are_held_once() {
     let trailing = [bx(b"xml ", b"<after/>"), bx(b"zzzz", b"")].concat();
     let exact = [file(&[jp2_ftyp(), good_jp2h(), jp2c()]), trailing.clone()].concat();
     let parsed = super::parse(&exact, &crate::WorkLimit::Default).expect("parses");
     assert!(parsed.after_box.is_none(), "a second copy of the boxes");
-    assert_eq!(parsed.after_box().len(), 2);
+    assert_eq!(parsed.after_box().len(), 1);
     assert_eq!(parsed.after_box()[0].payload, b"<after/>");
 
     let padded = [
@@ -1119,7 +1121,7 @@ fn the_boxes_after_the_codestream_are_held_once() {
     .concat();
     let parsed = super::parse(&padded, &crate::WorkLimit::Default).expect("parses");
     let after_box = parsed.after_box.as_deref().expect("a walk past the box");
-    assert_eq!(after_box.len(), 2);
+    assert_eq!(after_box.len(), 1);
     assert_eq!(after_box[0].payload, b"<after/>");
     // The zeros inside the box read as one box running to the end.
     assert_eq!(parsed.after_codestream.len(), 1);

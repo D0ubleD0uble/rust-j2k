@@ -272,6 +272,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   now holds none, and the decoder is 464 bytes, not 896. Each call
   parses the main header again, so it costs the main header plus the
   tile-parts fed since (#556).
+- `IncrementalDecoder::header` on a JP2 file goes on with the walk to the
+  codestream's end and the walk of the boxes after it from where its last
+  call left them, and bytes after an `EOC` no longer recount the tiles under
+  the largest cap. Fed 4 KiB at a time, a JP2 file of a million empty
+  tile-parts and a 4 MB `colr` of length 0 took 8.2 s in all and takes
+  115 ms; one of a million `free` boxes after its codestream took 10 s and
+  takes 5 ms (#747).
 - A marker fault gets the same error variant in the main header and in a
   tile-part header, and a file the standard forbids is no longer reported
   as a feature not decoded. Each of these files was refused before and
