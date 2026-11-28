@@ -183,11 +183,11 @@ variant covers several cases, and they resolve differently:
 - In a codestream, the first refine that decodes once the `EOC` is in gives
   the final answer.
 - In a JP2 file, the same holds once no box after the codestream can still
-  be read. Until then, `finish` reports the error.
+  turn at fault. Until then, `finish` reports the error.
 - A last tile-part whose `Psot` is 0 runs to the end of the input, so it
   never closes, and only `finish` reports the error.
 - A refusal of the sRGB step is final or held, depending on whether a box
-  after the codestream can still be read.
+  after the codestream can still turn at fault.
 - A fault in a box before the codestream: in a box of length 0, only
   `finish` reports it, as the box runs to the end of the input. In a box
   cut inside its `XLBox`, it resolves once the bytes that complete the
@@ -235,9 +235,9 @@ bytes would lift: an `Error::Limit` of kind `Samples`, `TileCodeBlocks` or
 
 - A `Samples` refusal comes as soon as the main header is in, so a server
   can refuse a huge image early. A `Samples` refusal of a JP2 file's sRGB
-  output comes once no box after the codestream can still be read.
+  output comes once no box after the codestream can still be checked.
 - A tile-cap refusal comes once the `EOC` closes the tile-parts, and in a
-  JP2 file once no box after the codestream can still be read.
+  JP2 file once no box after the codestream can still be checked.
 - `refine` never returns these. It waits with `Waiting::SampleLimit`
   instead, or, where a work bound refused first, with that bound's wait:
   `Waiting::WorkLimit`, `MissingTiles`, `BoundSpent` or `RepeatLimit`.

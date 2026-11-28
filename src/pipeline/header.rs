@@ -1466,7 +1466,8 @@ pub(super) struct Jp2Prefix<'a> {
 ///   once what those boxes give is the same whatever follows (a last
 ///   tile-part with `Psot = 0`, a walk after the codestream stopped by a
 ///   `jp2c` or an `XLBox` of 2^32 or more, or ending on a box of length 0
-///   of a type it does not check, such as `xml `, or on a passing `colr` of
+///   of a type it does not check, such as `xml `, or inside the header of
+///   one whose type so far starts none it checks, or on a passing `colr` of
 ///   length 0), it is final where no byte changes it: the cap cannot grow,
 ///   or the step under the largest cap meets the same refusal. A size-limit
 ///   refusal more bytes lift is final only where no box after the
@@ -1592,6 +1593,14 @@ pub(super) fn read_jp2_prefix<'a>(
                     fault: false,
                     closed: true,
                 };
+                // A guard that changes no answer today: the step's only
+                // check on the cap, its output against the sample limit,
+                // comes after every check that refuses it as `Unsupported`,
+                // and a size-limit refusal more bytes lift does not reach
+                // here (`Hold::gives`). So the step under the largest cap
+                // meets the same refusal. A check on the cap placed before
+                // one of those would need it: under a larger cap that check
+                // passes and another refusal comes, so the first must hold.
                 let largest = || {
                     let largest = samples::Cap {
                         allowed: samples::ADDRESSABLE_SAMPLES,

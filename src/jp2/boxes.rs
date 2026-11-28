@@ -326,6 +326,10 @@ pub(crate) struct AfterCodestream<'a> {
     /// or more, or at a box of length 0 with 2^32 bytes or more from its
     /// start.
     pub(crate) ended: bool,
+    /// The bytes after the last box walked where the input ends inside the
+    /// next box's header, before the end of its `LBox` and type; empty
+    /// otherwise.
+    pub(crate) cut_header: &'a [u8],
 }
 
 /// Walk the bytes after the codestream the way OpenJPEG does after decoding
@@ -345,8 +349,10 @@ pub(crate) fn walk_after_codestream(mut rest: &[u8]) -> AfterCodestream<'_> {
     let mut boxes = Vec::new();
     let mut open = false;
     let mut ended = false;
+    let mut cut_header: &[u8] = &[];
     let fault = loop {
         let [a, b, c, d, t0, t1, t2, t3, ..] = *rest else {
+            cut_header = rest;
             break None;
         };
         let lbox = u32::from_be_bytes([a, b, c, d]);
@@ -418,5 +424,6 @@ pub(crate) fn walk_after_codestream(mut rest: &[u8]) -> AfterCodestream<'_> {
         fault,
         open,
         ended,
+        cut_header,
     }
 }
