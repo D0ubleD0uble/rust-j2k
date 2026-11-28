@@ -917,6 +917,22 @@ bytes: cut inside `xml`, which starts no type the decode checks there,
 `header` held the refusal no byte changes. Both are synthetic, so they
 have no license restriction.
 
+`incremental/header_split_liftable_tile_before_address_space_colr_lbox0.seed`
+(304 bytes, SHA-256
+`4279c1d747b88c82bad5120a69c821b56beb94f8a57d95b3f05915d5c523a12d`) was
+written out by a one-off test for #759. It holds control bytes
+`13 00 00 00 00 00 00 00 00 00 00 00` (reduction 19, strict off, the
+default limit, the whole image), then the file of
+`a_liftable_tile_before_one_past_the_address_space()` in
+`tests/header_split_sample_limit.rs`: four tiles, tile 0 over the default
+cap on code-blocks, which more bytes lift, and tile 3 past the address
+space, ending in a passing `colr` of length 0. `header` holds tile 0's
+refusal there, as that `colr` can still be read on. With `header` giving
+a size-limit refusal more bytes lift before the walk after the codestream
+is final (`src/pipeline/hold.rs`, the `lifts_with_bytes` branch of
+`Hold::gives` made `true`), the oracle fails on it at 292 of 292 bytes.
+It is synthetic, so it has no license restriction.
+
 ### Retry ladder fixtures
 
 `retry_ladder/tile_precincts.j2k` (98 bytes, SHA-256

@@ -200,6 +200,27 @@ const CHECKED_AFTER: [&[u8; 4]; 8] = [
 /// box of length 0 cut inside a type that starts none it checks. Anything
 /// else, a box of length 0 cut before its type included, is `false`.
 pub fn after_settles(bytes: &[u8]) -> bool {
+    walk_after_settles(bytes, true)
+}
+
+/// [`after_settles`] but for a `colr` of length 0 last: that box can still
+/// be read on, so this is `false` there. The decode's walk after the
+/// codestream is then final (`jp2::AfterBoxes::Final`, where
+/// `after_settles` is also true of `Passing`), so where its codestream
+/// closes too, a size-limit refusal more bytes lift is given.
+pub fn after_final(bytes: &[u8]) -> bool {
+    walk_after_settles(bytes, false)
+}
+
+/// Whether the codestream of the JP2 file `bytes`, from the payload of its
+/// first top-level `jp2c` box, closes ([`codestream_end`]).
+pub fn jp2_codestream_closes(bytes: &[u8]) -> bool {
+    bytes.starts_with(&JP2_SIGNATURE)
+        && jp2c_payload(bytes).is_some_and(|start| codestream_end(&bytes[start..]).is_some())
+}
+
+/// [`after_settles`], or, where not `colr_passes`, [`after_final`].
+fn walk_after_settles(bytes: &[u8], colr_passes: bool) -> bool {
     if !bytes.starts_with(&JP2_SIGNATURE) {
         return false;
     }
@@ -217,7 +238,7 @@ pub fn after_settles(bytes: &[u8]) -> bool {
         let kind = &rest[4..rest.len().min(8)];
         if lbox == 0 {
             return match <&[u8; 4]>::try_from(kind) {
-                Ok(kind) => kind == b"colr" || !CHECKED_AFTER.contains(&kind),
+                Ok(kind) => (colr_passes && kind == b"colr") || !CHECKED_AFTER.contains(&kind),
                 Err(_) => !kind.is_empty() && !CHECKED_AFTER.iter().any(|c| c.starts_with(kind)),
             };
         }
