@@ -880,6 +880,43 @@ restriction.
 length 0 in place of the `colr`, which one byte more puts at fault, still
 holds the fault.
 
+`incremental/header_split_sycc_window_colr_lbox0_after_codestream.seed`
+(546 bytes, SHA-256
+`a0353e7a0e5496d21ea1ee4a7cc3c0f769e400db4ba4c3806e80b5f83a5088a5`) is
+the second repro of #745, written by hand: control bytes
+`00 00 03 03 00 01 00 00 00 01 02 03` (strict off, the default limit, sRGB
+output, and a window of 4 x 4 from (6, 6), as the file's length mod 7 is
+2), then `jp2_sycc_420_even.jp2` as committed, then a `colr` of length 0
+holding `METH` 1 and `EnumCS` 16. `read_header_with` refuses chroma
+replication on that window as `Error::Unsupported`. The `colr` passes
+whatever follows, so no byte changes that refusal, and `header` gives it
+at once. Holding it, as `header` did, the target fails on it at its last
+feed, now that its oracle allows such a hold as the header with the
+channels as coded only where the file does not end on a passing `colr` of
+length 0. `tests/srgb_step_final.rs` checks the file without the control
+bytes. The fixture it holds is synthetic (see its row above), so it has
+no license restriction.
+
+`incremental/header_split_address_space_colr_lbox0_cut_type.seed` (262
+bytes, SHA-256
+`0f9060edad81936a7c6bdf97cd08fdf0dfa70f66b4a4cf0493bb6212b0780979`) and
+`incremental/header_split_address_space_xml_lbox0_cut_type.seed` (255
+bytes, SHA-256
+`9fb8c110839a3f9aa67a49d6e3a9f2d4d3f5b63eec09b0c8721496fbb6aa51ab`) are
+the two inputs the review of the #745 fix found once the target drew the
+reduction mod 34, written out by a one-off test. Each holds control bytes
+`13 00 00 00 00 00 xx 00 00 00 00 00` (reduction 19, strict off, the
+default limit, the whole image; `xx` is `00` and `41`), then the file of
+`past_the_address_space()` in `tests/header_split_sample_limit.rs`, whose
+output under reduction 19 is past the address space. The first ends in
+that file's passing `colr` of length 0. The target failed on it at 240 of
+250 bytes, inside the `colr`'s type, where its oracle had no suffix that
+completes the type as a `colr` at fault. The second ends in an `xml ` of
+length 0 in place of the `colr`. The target failed on it at 240 of 243
+bytes: cut inside `xml`, which starts no type the decode checks there,
+`header` held the refusal no byte changes. Both are synthetic, so they
+have no license restriction.
+
 ### Retry ladder fixtures
 
 `retry_ladder/tile_precincts.j2k` (98 bytes, SHA-256

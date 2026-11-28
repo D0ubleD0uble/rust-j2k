@@ -95,9 +95,10 @@ pub fn liftable(error: &Error) -> bool {
 /// or, while the input has not closed ([`held::closes`]), in a codestream,
 /// any; in a JP2 file, a suffix that changes what `read_header_with` gives
 /// ([`replaceable`]), or, for a refusal of the sRGB step, as the header
-/// with the channels as coded, or for a size-limit refusal more bytes lift
-/// ([`liftable`]). A JP2 file's `None` for an error needs such a suffix
-/// too: a fault in a box of length 0 before the codestream that more bytes
+/// with the channels as coded where a box after the codestream can still
+/// bring a fault first (not [`held::after_settles`]), or for a size-limit
+/// refusal more bytes lift ([`liftable`]). A JP2 file's `None` for an
+/// error needs such a suffix too: a fault in a box of length 0 before the codestream that more bytes
 /// do not change, such as one of a whole child of a `jp2h`, is final.
 ///
 /// A given error must be the oracle's, and, unless [`liftable`], the one
@@ -131,8 +132,12 @@ pub fn check(
         Err(error) if !matches!(error, Error::Incomplete(_))
     );
     let codestream = prefix.starts_with(&[0xFF, 0x4F]);
+    // Where no box after the codestream can bring a fault first, such as
+    // after a `colr` of length 0 that passes, a refusal of the sRGB step is
+    // held only where a suffix changes it, or more bytes lift it.
     let as_coded = || {
         matches!(options.color(), ColorOutput::Srgb)
+            && !held::after_settles(prefix)
             && matches!(got, Ok(Some(_)))
             && format!("{got:?}")
                 == format!(
@@ -215,7 +220,7 @@ pub fn run(input: &[u8]) {
     }
     let (c, data) = input.split_at(12);
     let mut options = DecodeOptions::default()
-        .with_resolution_reduction(c[0] % 3)
+        .with_resolution_reduction(c[0] % 34)
         .with_strict(c[1] & 1 == 1)
         .with_region(region(c[2], c[3], data.len()));
     options = options.with_sample_limit(match c[1] >> 1 & 3 {

@@ -341,7 +341,12 @@ const CHECKED: [&[u8; 4]; 8] = [
 ///   appended. While it stays under 2^32 bytes, the walk takes it and
 ///   [`check`] passes it; from 2^32 on, the walk ends before it as above.
 ///   Either way [`check`] reads the same whole boxes before it, in the same
-///   state.
+///   state;
+/// - or the input ends inside the header of such a box: its `LBox` is 0,
+///   and the bytes of its type so far start no type [`check_box`] reads
+///   ([`AfterCodestream::cut_header`]). Whatever its type turns out to be,
+///   it is one of those boxes: it is not a `jp2c` either, as every start of
+///   that type starts `jp2h` too.
 ///
 /// Under 2^32 bytes, a box of length 0 of a type [`check_box`] reads can
 /// still change the answer: its contents grow (a `colr`, a `jp2h`), and
@@ -355,6 +360,19 @@ pub(crate) fn settled(after: &AfterCodestream<'_>) -> bool {
                 .boxes
                 .last()
                 .is_some_and(|last| !CHECKED.contains(&&last.kind)))
+        || unchecked_cut_header(after.cut_header)
+}
+
+/// Whether `cut`, a box header the input ends inside, is that of a box of
+/// length 0 whose type, whatever bytes follow, is not one [`check_box`]
+/// reads. Its `LBox` must be in: a cut one can still turn out 1 (an
+/// `XLBox`), or a length with boxes after it. With no byte of the type in,
+/// it can still be any.
+fn unchecked_cut_header(cut: &[u8]) -> bool {
+    match cut.split_first_chunk::<4>() {
+        Some((&[0, 0, 0, 0], kind)) => !CHECKED.iter().any(|checked| checked.starts_with(kind)),
+        _ => false,
+    }
 }
 
 /// Whether, on a walk after the codestream `after` that is not [`settled`],

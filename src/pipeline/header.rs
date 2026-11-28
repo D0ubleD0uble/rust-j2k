@@ -1459,13 +1459,20 @@ pub(super) struct Jp2Prefix<'a> {
 ///   change what it holds. Before the codestream there is no prefix to give,
 ///   so the fault comes back open; after it, it is held in
 ///   [`Jp2Prefix::held`].
-/// - A refusal of the sRGB step. It comes after the header boxes after the
-///   codestream, and a box yet to come there can be at fault, which comes
-///   first. It is final where OpenJPEG reads no box there whatever follows
-///   ([`jp2::AfterBoxes::Final`]): a last tile-part with `Psot = 0`,
-///   or a walk after the codestream stopped by a `jp2c` or an `XLBox` of
-///   2^32 or more, or ending on a box of length 0 of a type it does not
-///   check, such as `xml `.
+/// - A refusal of the sRGB step, as [`Hold::gives`] has it for a stop with
+///   no tile-part to come, as the step comes before them all. It comes after
+///   the header boxes after the codestream, so it is held while a box yet
+///   to come there can be at fault ([`jp2::AfterBoxes::Open`]). Past that,
+///   once what those boxes give is the same whatever follows (a last
+///   tile-part with `Psot = 0`, a walk after the codestream stopped by a
+///   `jp2c` or an `XLBox` of 2^32 or more, or ending on a box of length 0
+///   of a type it does not check, such as `xml `, or inside the header of
+///   one whose type so far starts none it checks, or on a passing `colr` of
+///   length 0), it is final where no byte changes it: the cap cannot grow,
+///   or the step under the largest cap meets the same refusal. A size-limit
+///   refusal more bytes lift is final only where no box after the
+///   codestream can be read ([`jp2::AfterBoxes::Final`]), and held after a
+///   passing `colr` of length 0.
 ///
 /// The faults before these, and those of whole boxes, are final, as more
 /// bytes change neither the boxes they are in nor the ones before them.
@@ -1565,50 +1572,51 @@ pub(super) fn read_jp2_prefix<'a>(
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }
+    let hold = Hold::of(&file);
     let srgb = match options.color {
         ColorOutput::AsCoded => None,
-        ColorOutput::Srgb => {
-            let planned = jp2::plan_srgb(
-                &metadata,
-                &plans,
-                &selection.area,
-                options.resolution_reduction,
-                cap,
-            )
-            .and_then(|plan| {
-                // Chroma replication keys on the parity of the area's origin
-                // on the reference grid (the full-resolution one, whatever
-                // the reduction), so on part of the image it would not give
-                // the crop of the whole image's conversion. An area equal to
-                // the image (a window clipped to it, or the only tile) is the
-                // whole image.
-                if plan.replicates_chroma() && selection.area.image_rect() != siz.image_rect() {
-                    return Err(Error::unsupported(
-                        "sRGB output from sub-sampled sYCC chroma on an area smaller than the \
-                         image, under `DecodeOptions::region`",
-                    ));
-                }
-                Ok(plan)
-            });
-            match planned {
-                Ok(plan) => {
-                    // A converted image is sRGB (or gray) and carries no
-                    // profile, as OpenJPEG reports it.
-                    plan.describe(&mut metadata);
-                    Some(plan)
-                }
-                // Only the first error is held: it is the one the decode
-                // gives. With no box after the codestream left to read,
-                // none can come first.
-                Err(error)
-                    if streamed && (held.is_some() || file.after != jp2::AfterBoxes::Final) =>
-                {
-                    held.get_or_insert(error);
-                    None
-                }
-                Err(error) => return Err(error.into()),
+        ColorOutput::Srgb => match plan_srgb_step(&metadata, &plans, &selection, siz, options, cap)
+        {
+            Ok(plan) => {
+                // A converted image is sRGB (or gray) and carries no
+                // profile, as OpenJPEG reports it.
+                plan.describe(&mut metadata);
+                Some(plan)
             }
-        }
+            Err(error) if streamed => {
+                // The decode plans the step before it parses any tile-part,
+                // so none can bring a fault first: the refusal is held as a
+                // stop past tile-parts that closed is. Only the first error
+                // is held: it is the one the decode gives.
+                let stop = Stop {
+                    error,
+                    fault: false,
+                    closed: true,
+                };
+                // A guard that changes no answer today: the step's only
+                // check on the cap, its output against the sample limit,
+                // comes after every check that refuses it as `Unsupported`,
+                // and a size-limit refusal more bytes lift does not reach
+                // here (`Hold::gives`). So the step under the largest cap
+                // meets the same refusal. A check on the cap placed before
+                // one of those would need it: under a larger cap that check
+                // passes and another refusal comes, so the first must hold.
+                let largest = || {
+                    let largest = samples::Cap {
+                        allowed: samples::ADDRESSABLE_SAMPLES,
+                        ..cap
+                    };
+                    plan_srgb_step(&metadata, &plans, &selection, siz, options, largest).err()
+                };
+                if held.is_some() || !hold.gives(&stop, cap, largest) {
+                    held.get_or_insert(stop.error);
+                    None
+                } else {
+                    return Err(stop.error.into());
+                }
+            }
+            Err(error) => return Err(error.into()),
+        },
     };
     Ok(Jp2Prefix {
         codestream: file.codestream,
@@ -1618,8 +1626,39 @@ pub(super) fn read_jp2_prefix<'a>(
         srgb,
         selection,
         held,
-        hold: Hold::of(&file),
+        hold,
     })
+}
+
+/// Plan the sRGB step of a JP2 file under the sample limit `cap`
+/// ([`read_jp2_prefix`]'s step 6).
+fn plan_srgb_step(
+    metadata: &Jp2Metadata,
+    plans: &jp2::ChannelPlans,
+    selection: &window::Selection,
+    siz: &codestream::markers::Siz,
+    options: &DecodeOptions,
+    cap: samples::Cap,
+) -> Result<jp2::SrgbPlan> {
+    let plan = jp2::plan_srgb(
+        metadata,
+        plans,
+        &selection.area,
+        options.resolution_reduction,
+        cap,
+    )?;
+    // Chroma replication keys on the parity of the area's origin on the
+    // reference grid (the full-resolution one, whatever the reduction), so
+    // on part of the image it would not give the crop of the whole image's
+    // conversion. An area equal to the image (a window clipped to it, or the
+    // only tile) is the whole image.
+    if plan.replicates_chroma() && selection.area.image_rect() != siz.image_rect() {
+        return Err(Error::unsupported(
+            "sRGB output from sub-sampled sYCC chroma on an area smaller than the image, under \
+             `DecodeOptions::region`",
+        ));
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]

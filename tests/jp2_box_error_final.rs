@@ -1535,8 +1535,9 @@ fn the_header_split_seeds_of_726_keep_their_piece_streams() {
 /// check there, each after an error that comes before them: an sRGB
 /// refusal, or a fault in a tile-part header. No box can follow such a box,
 /// and its contents never fault, so the error is final once its type is in
-/// (#725). Each comes with how many bytes of it settle the error: those
-/// after the box's header.
+/// (#725), and from its first byte, `x`, which starts no type the decode
+/// checks (#745). Each comes with how many bytes of it settle the error:
+/// those after that byte.
 fn unread_after_shapes() -> Vec<FinalShape> {
     let xml = open_box(b"xml ", b"<a/>");
     vec![
@@ -1544,13 +1545,13 @@ fn unread_after_shapes() -> Vec<FinalShape> {
             "an sRGB refusal, then an xml of length 0 after the codestream",
             cmyk_file(None, &xml),
             srgb(),
-            4,
+            7,
         ),
         (
             "a fault in a tile-part header, then an xml of length 0",
             tile_part_file(&coc_fault(), &xml),
             DecodeOptions::default(),
-            4,
+            7,
         ),
     ]
 }
