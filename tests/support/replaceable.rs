@@ -93,12 +93,14 @@ enum Completion {
 
 impl Completion {
     /// Each input to read, and whether under the limit of the longest
-    /// suffix ([`grown`]).
-    fn inputs(self, out: &mut Vec<(Vec<u8>, bool)>) {
+    /// suffix ([`grown`]), leaving out a [`Completion::Far`] unless `far`.
+    fn inputs(self, far: bool, out: &mut Vec<(Vec<u8>, bool)>) {
         match self {
-            Completion::Bytes(bytes) | Completion::Far(bytes) => out.push((bytes, false)),
+            Completion::Bytes(bytes) => out.push((bytes, false)),
+            Completion::Far(bytes) if far => out.push((bytes, false)),
+            Completion::Far(_) => {}
             Completion::Skipped(bytes) => out.push((bytes, true)),
-            Completion::Each(each) => each.into_iter().for_each(|c| c.inputs(out)),
+            Completion::Each(each) => each.into_iter().for_each(|c| c.inputs(far, out)),
         }
     }
 }
@@ -239,6 +241,23 @@ fn completed(prefix: &[u8]) -> Option<Completion> {
 /// [`Completion::Skipped`]), the input it holds stands in for it, the
 /// latter under the sample limit of the longest such suffix ([`grown`]).
 pub fn replaceable(prefix: &[u8], options: &DecodeOptions) -> bool {
+    changes(prefix, options, true)
+}
+
+/// [`replaceable`] without the stand-in for a tile-part or box too long to
+/// complete ([`Completion::Far`]): a suffix found here is one whose input
+/// is read as built, or, for a box of length 0, read as OpenJPEG reads it
+/// once 2^32 bytes or more follow ([`Completion::Skipped`]). An oracle that
+/// allows a hold may take `Far`'s input as evidence, but one that refuses a
+/// given error may not: dropping the bytes of a tile-part can bring a fault
+/// of its own, such as an `EOC` before any tile-part, that the suffix it
+/// stands in for never brings.
+pub fn replaced_by_a_built_suffix(prefix: &[u8], options: &DecodeOptions) -> bool {
+    changes(prefix, options, false)
+}
+
+/// [`replaceable`], with the input of [`Completion::Far`] tried where `far`.
+fn changes(prefix: &[u8], options: &DecodeOptions, far: bool) -> bool {
     let lenient = options.clone().with_strict(false);
     let answer = |bytes: &[u8], options: &DecodeOptions| checked(read_header_with(bytes, options));
     // Another answer: not the same error but for what a refusal of a limit
@@ -256,7 +275,7 @@ pub fn replaceable(prefix: &[u8], options: &DecodeOptions) -> bool {
     ];
     let mut inputs = Vec::new();
     if let Some(completion) = completed(prefix) {
-        completion.inputs(&mut inputs);
+        completion.inputs(far, &mut inputs);
     }
     for (bytes, skipped) in inputs {
         let options = if skipped {

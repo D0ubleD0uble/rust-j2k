@@ -445,9 +445,10 @@ The oracle, in `tests/support/header_oracle.rs`, checks both sides of a call
 that differs: the header where the read gives an error needs bytes that can
 change it. An error given must be the one the read gives under the largest
 sample limit more bytes bring (`held::grown`) and, in a JP2 file, one that
-no suffix the oracle tries changes (`replaceable`). A size-limit refusal
-more bytes lift must instead come no sooner than `docs/stability.md` says
-(`liftable_given_in_time`). `tests/header_split_seeds.rs` replays every
+no suffix the oracle builds changes (`replaced_by_a_built_suffix`). A
+size-limit refusal more bytes lift must instead come no sooner than
+`docs/stability.md` says (`liftable_given_in_time`).
+`tests/header_split_seeds.rs` replays every
 committed `header_split_*.seed` through it in `cargo test`.
 
 The first 12 bytes are control bytes and the rest is the file: the reduction
