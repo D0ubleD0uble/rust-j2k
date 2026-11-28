@@ -1576,3 +1576,68 @@ fn default_labels_stop_at_the_color_spaces_count() {
         );
     }
 }
+
+/// The walks [`super::parse_boxes_kept`] keeps are for one `jp2c` box at
+/// one offset of an input that only grows. Kept over an input that breaks
+/// that in a way their key shows, they start again: a `jp2c` box that
+/// starts elsewhere in a longer file, and a shorter file, each give what a
+/// parse from the start gives.
+#[test]
+fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
+    use super::{Walks, parse_boxes, parse_boxes_kept};
+    let siz = synth::siz_body([16, 8, 0, 0, 8, 8, 0, 0], &[[7, 1, 1]]);
+    let codestream = |parts: u8| {
+        let mut out = [
+            vec![0xFF, 0x4F],
+            synth::seg(0xFF51, &siz),
+            synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)),
+            synth::seg(0xFF5C, &synth::qcd_none_body(0, &[8])),
+        ]
+        .concat();
+        for tile in 0..2 {
+            for part in 0..parts {
+                out.extend(synth::tile_part(tile, part, parts, &[], &[0; 3]));
+            }
+        }
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    };
+    let file = |before: &[Vec<u8>], codestream: &[u8], after: &[u8]| {
+        let mut out = synth::jp2_file(
+            &[
+                synth::ihdr_for(codestream),
+                synth::bx(b"colr", &synth::colr_enum(17)),
+            ],
+            before,
+            codestream,
+            &[],
+        );
+        out.extend_from_slice(after);
+        out
+    };
+    let xml = synth::bx(b"xml ", b"<a/>");
+    // Kept at the `EOC` of three tile-parts a tile: the walk is past
+    // where the codestream of one tile-part a tile ends.
+    let first = file(&[], &codestream(3), &xml);
+    let pairs = [
+        // The box starts 12 bytes on, in a longer file.
+        file(
+            &[synth::bx(b"free", &[0; 4])],
+            &codestream(1),
+            &[&xml[..], &[0; 200]].concat(),
+        ),
+        // A shorter file.
+        file(&[], &codestream(1), &xml),
+    ];
+    let work = crate::WorkLimit::default();
+    for (index, then) in pairs.iter().enumerate() {
+        assert_ne!(then.len(), first.len());
+        let mut walks = Walks::default();
+        let _ = parse_boxes_kept(&first, &work, &mut walks);
+        assert_eq!(
+            format!("{:?}", parse_boxes_kept(then, &work, &mut walks)),
+            format!("{:?}", parse_boxes(then, &work)),
+            "pair {index}"
+        );
+    }
+}

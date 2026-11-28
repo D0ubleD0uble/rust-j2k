@@ -721,8 +721,9 @@ impl Over {
 /// error for the tile-parts ([`Faults`]), where a header cut short
 /// stopped ([`KeptCut`]), the walk to where the codestream ends that keys
 /// the count under the largest cap ([`KeptEnd`]), and in a JP2 file the
-/// walks past the boxes before the codestream ([`jp2::Walks`]). The bytes fed only grow, so what a call found in
-/// them stays so, and a call gives what a read from the start gives. That
+/// walks past the boxes before the codestream ([`jp2::Walks`]). The bytes
+/// fed only grow, so what a call found in them stays so, and a call gives
+/// what a read from the start gives. That
 /// holds for every field here: any future way to truncate, reset or rewrite
 /// the bytes fed must clear the whole cache. [`MainKey`] checks the main
 /// header against a hash, and [`KeptCut`] checks the prefix it was kept for
@@ -957,6 +958,8 @@ impl KeptCut {
 struct KeptLargest {
     /// Where the codestream starts in the input.
     start: usize,
+    /// Where the codestream's tile-parts close, or its length until they
+    /// do.
     extent: Extent,
     main: MainKey,
     area: codestream::markers::Rect,
@@ -985,7 +988,7 @@ impl KeptLargest {
 /// tile-parts, each whole. Bytes after the `EOC` then change neither, so
 /// such a codestream is keyed on where it ends. Any other is keyed on its
 /// length, which a codestream that grows changes at each call.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Extent {
     /// The tile-parts close at an `EOC` that ends this many bytes in.
     Closed(usize),
@@ -2401,5 +2404,56 @@ mod tests {
         // One count kept over the calls, and one for each read from the
         // start.
         assert_eq!(counts(), 1 + 6);
+    }
+
+    /// The walk [`HeaderCache::extent`] keeps is for one codestream start,
+    /// first `SOT` and an input that only grows. Kept over a codestream
+    /// that breaks that in a way its key shows, it starts again: one at
+    /// another start, one whose first `SOT` is elsewhere, and a shorter
+    /// one, each read after a codestream whose `EOC` is elsewhere, give
+    /// what a fresh cache gives.
+    #[test]
+    fn the_walk_to_the_codestream_end_starts_again_for_another_codestream() {
+        use crate::synth;
+        let siz = synth::siz_body([16, 8, 0, 0, 8, 8, 0, 0], &[[7, 1, 1]]);
+        let codestream = |comment: bool, data: usize| {
+            let mut out = [
+                vec![0xFF, 0x4F],
+                synth::seg(0xFF51, &siz),
+                synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)),
+                synth::seg(0xFF5C, &synth::qcd_none_body(0, &[8])),
+            ]
+            .concat();
+            if comment {
+                out.extend(synth::seg(0xFF64, &[0, 1, b'a', b'b']));
+            }
+            let sot = out.len();
+            for tile in 0..2 {
+                out.extend(synth::tile_part(tile, 0, 1, &[], &vec![0; data]));
+            }
+            out.extend_from_slice(&[0xFF, 0xD9]);
+            (out, sot)
+        };
+        let (short, sot) = codestream(false, 2);
+        let (long, _) = codestream(false, 9);
+        let (other, other_sot) = codestream(true, 9);
+        assert_ne!(sot, other_sot);
+        let cases = [
+            ((0, &short, sot), (4, &long, sot)),
+            ((0, &short, sot), (0, &other, other_sot)),
+            ((0, &long, sot), (0, &short, sot)),
+        ];
+        for (index, ((start, first, first_sot), (then_start, then, then_sot))) in
+            cases.into_iter().enumerate()
+        {
+            let mut cache = HeaderCache::default();
+            cache.extent(start, first, first_sot);
+            let fresh = HeaderCache::default().extent(then_start, then, then_sot);
+            assert_eq!(
+                cache.extent(then_start, then, then_sot),
+                fresh,
+                "case {index}"
+            );
+        }
     }
 }
