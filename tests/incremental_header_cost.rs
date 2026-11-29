@@ -16,6 +16,16 @@
 //! `cargo test --release --test incremental_header_cost -- --ignored
 //! --nocapture`.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -122,12 +132,9 @@ fn header_after_each_feed(
         last = Some(header);
     }
     let start = Instant::now();
-    let whole = read_header_with(bytes, &options.clone().with_strict(false));
+    let _ = read_header_with(bytes, &options.clone().with_strict(false));
     let once = start.elapsed();
-    assert_eq!(
-        format!("{:?}", last.expect("one call")),
-        format!("{:?}", whole.map(Some)),
-    );
+    header_oracle::check(&last.expect("one call"), bytes, options, "the last call");
     (calls, spent, once)
 }
 

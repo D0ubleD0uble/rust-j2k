@@ -308,7 +308,7 @@ fn check_geometry(
             .zip(main)
             .and_then(|(cache, main)| cache.take_fault(start, main)),
     };
-    let counted = count_geometry(
+    let (counted, _) = count_geometry(
         bytes,
         parsed,
         selection,
@@ -396,10 +396,15 @@ fn settle(
 /// only grows, and where its tile-parts close at an `EOC`, or, until they
 /// do, its length ([`Extent`]). So where the codestream is closed, in a raw
 /// codestream as in a JP2 file, the count runs once, whatever bytes follow
-/// the `EOC`. Where it grows, the count goes on from what the last call
-/// kept of it ([`HeaderCache::kept`]), as the count under the cap of the
-/// bytes so far does: what it keeps does not depend on the cap. It runs
-/// under the same budgets as that count.
+/// the `EOC`. A count that passed on the main header alone, with no tile
+/// read over a cap under it, read no tile-part, so it is kept for any
+/// extent and runs once while the codestream grows. It is looked up before
+/// the walk to the codestream's end, so the calls after it skip that walk.
+/// Where it reads the tile-parts of a codestream that grows, it runs at
+/// each call, going on from what the last call kept of it
+/// ([`HeaderCache::kept`]), as the count under the cap of the bytes so far
+/// does: what it keeps does not depend on the cap. It runs under the same
+/// budgets as that count.
 #[allow(clippy::too_many_arguments)]
 fn largest_stop(
     bytes: &[u8],
@@ -414,17 +419,31 @@ fn largest_stop(
     // `KeptLargest` is not keyed on `strict`: only reads with it off keep.
     debug_assert!(kept.is_none() || !strict);
     let mut kept = kept;
-    let key = kept.as_mut().map(|(cache, start, main)| KeptLargest {
+    let mut key = kept.as_ref().map(|(_, start, main)| KeptLargest {
         start: *start,
-        extent: cache.extent(*start, bytes, parsed.main_header_len()),
+        extent: None,
         main: *main,
         area: selection.area.image_rect(),
         reduction,
         stop: None,
     });
-    if let (Some((cache, ..)), Some(key)) = (&kept, &key) {
-        if let Some(largest) = cache.largest.as_deref().filter(|kept| kept.is_for(key)) {
-            return largest.stop.clone();
+    // A count that passed on the main header alone is reused before the
+    // walk to the codestream's end, which it does not depend on. Any other
+    // is reused only for the same extent.
+    if let (Some((cache, start, _)), Some(key)) = (kept.as_mut(), key.as_mut()) {
+        let reused = |cache: &HeaderCache, key: &KeptLargest| {
+            cache
+                .largest
+                .as_deref()
+                .filter(|kept| kept.is_for(key))
+                .map(|kept| kept.stop.clone())
+        };
+        if let Some(stop) = reused(cache, key) {
+            return stop;
+        }
+        key.extent = Some(cache.extent(*start, bytes, parsed.main_header_len()));
+        if let Some(stop) = reused(cache, key) {
+            return stop;
         }
     }
     #[cfg(test)]
@@ -434,14 +453,14 @@ fn largest_stop(
         ..cap
     };
     let (Some((cache, start, main)), Some(key)) = (kept, key) else {
-        let counted = count_geometry(
+        let (counted, _) = count_geometry(
             bytes, parsed, selection, reduction, largest, strict, None, faults,
         );
         return settle(counted, faults, bytes, parsed, strict).map(|(stop, _)| stop);
     };
     // What the count keeps holds for any cap, so it goes on from what the
     // count under the cap of the bytes so far kept, and keeps for it.
-    let counted = count_geometry(
+    let (counted, main_alone) = count_geometry(
         bytes,
         parsed,
         selection,
@@ -454,6 +473,7 @@ fn largest_stop(
     let stop = settle(counted, faults, bytes, parsed, strict).map(|(stop, _)| stop);
     cache.largest = Some(Box::new(KeptLargest {
         stop: stop.clone(),
+        extent: if main_alone { None } else { key.extent },
         ..key
     }));
     stop
@@ -503,6 +523,12 @@ impl Faults {
 /// stopped at a budget, leaving the tiles past it to the decode. `faults`
 /// is the walk for the decode's error for the tile-parts, which a tile
 /// counted can need.
+///
+/// With the count, whether it passed on the main header alone: no tile
+/// read is over a cap under the main header, and only past such a tile
+/// does the count read the tile-parts. Such a count then passes on any
+/// input with the same main header, selection, reduction and cap, whatever
+/// follows the main header ([`KeptLargest::extent`]).
 #[allow(clippy::too_many_arguments)]
 fn count_geometry(
     bytes: &[u8],
@@ -513,7 +539,7 @@ fn count_geometry(
     strict: bool,
     kept: Option<(&mut HeaderCache, usize, MainKey)>,
     faults: &mut Faults,
-) -> Result<bool> {
+) -> (Result<bool>, bool) {
     let header = &parsed.header;
     let siz = &header.siz;
     let components = siz.components.len() as u64;
@@ -585,6 +611,8 @@ fn count_geometry(
         fault_free: false,
         faults: std::mem::take(faults),
     };
+    // Whether a tile read is over a cap under the main header.
+    let mut over_main = false;
     let mut count = || {
         let mut steps = 0u64;
         // The lowest tile read since the last one counted whose own header
@@ -610,6 +638,7 @@ fn count_geometry(
                 pending.get_or_insert(index);
                 continue;
             };
+            over_main = true;
             // The decode counts the lower tiles under their own headers
             // first, and with `strict` on it refuses a file with a tile read
             // missing before it counts any tile, so the tiles read up to the
@@ -641,6 +670,7 @@ fn count_geometry(
         Ok(true)
     };
     let counted = count();
+    let main_alone = matches!(counted, Ok(true)) && !over_main;
     *faults = std::mem::take(&mut rescue.faults);
     if let (Some(kept), Some(main)) = (kept, main) {
         let (walk, known) = (rescue.walk, rescue.known);
@@ -662,7 +692,7 @@ fn count_geometry(
             }));
         }
     }
-    counted
+    (counted, main_alone)
 }
 
 /// Whether tile `index` is over a cap under the main header, as
@@ -739,7 +769,7 @@ impl Over {
 /// | --- | --- | --- |
 /// | [`Kept`] | codestream start, main header ([`MainKey`]), area and reduction `==`; length `<=` | The tile-part walk and the counts depend on the selection and extend over more bytes. |
 /// | [`KeptFault`] | codestream start and main header `==` | The error for the tile-parts does not depend on the selection or the reduction. The walk checks itself that the input has not shrunk. |
-/// | [`KeptLargest`] | start, main header, area, reduction and [`Extent`] `==` | The count under the largest cap reads up to the codestream's end, so it holds for a codestream that closed at the same `EOC`. One that grows has another extent at each call and does not reuse it. |
+/// | [`KeptLargest`] | start, main header, area, reduction and [`Extent`] `==`; no extent for a count that passed on the main header alone | The count under the largest cap reads up to the codestream's end, so it holds for a codestream that closed at the same `EOC`. One that grows has another extent at each call and does not reuse it, unless the count read no tile-part: then it holds for any bytes after the main header. |
 /// | [`KeptEnd`] | start and first `SOT` `==`; length `<=` | The walk that finds where the codestream ends goes on over the bytes fed since. It gives the [`Extent`] that keys [`KeptLargest`]. |
 /// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. |
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
@@ -970,16 +1000,20 @@ impl KeptCut {
 /// that count gives the same on any longer input for the same codestream,
 /// main header, selected area and reduction. A codestream that grows, as a
 /// raw one does until its `EOC`, is of another extent at each call, so it
-/// does not reuse this. A header read keeps `strict` off, and the sample
-/// limit is the decoder's, so neither is keyed. The largest cap differs
-/// between calls only in the default limit it carries, which no error
-/// under it names: every cap refusal there is `AddressSpace`.
+/// does not reuse this, unless the count passed on the main header alone
+/// and so read none of the bytes that grow. A header read keeps `strict`
+/// off, and the sample limit is the decoder's, so neither is keyed. The
+/// largest cap differs between calls only in the default limit it carries,
+/// which no error under it names: every cap refusal there is
+/// `AddressSpace`. A count that passes names none either.
 struct KeptLargest {
     /// Where the codestream starts in the input.
     start: usize,
     /// Where the codestream's tile-parts close, or its length until they
-    /// do.
-    extent: Extent,
+    /// do. `None` for a count that passed on the main header alone
+    /// ([`count_geometry`]), which holds for any bytes after the main
+    /// header.
+    extent: Option<Extent>,
     main: MainKey,
     area: codestream::markers::Rect,
     reduction: u8,
@@ -987,10 +1021,11 @@ struct KeptLargest {
 }
 
 impl KeptLargest {
-    /// Whether this was kept for what `key` is for.
+    /// Whether this was kept for what `key` is for: for any extent, or for
+    /// `key`'s.
     fn is_for(&self, key: &KeptLargest) -> bool {
         self.start == key.start
-            && self.extent == key.extent
+            && (self.extent.is_none() || self.extent == key.extent)
             && self.main == key.main
             && self.area == key.area
             && self.reduction == key.reduction
@@ -2483,30 +2518,130 @@ mod tests {
         assert_eq!(counts(), 1 + 6);
     }
 
-    /// The same codestream before its `EOC`, a byte longer at each call:
-    /// the tile-parts do not close, so the count is keyed on the length
-    /// ([`Extent::Open`]) and runs again at each call, as the bytes it
-    /// reads may differ, and each call gives what a read from the start
-    /// gives.
-    #[cfg(target_pointer_width = "64")]
-    #[test]
-    fn the_count_under_the_largest_cap_runs_again_on_a_codestream_that_grows() {
-        let mut bytes = budget_then_tile_part_fault();
-        bytes.truncate(bytes.len() - 2);
-        let options = DecodeOptions::default().with_strict(false);
+    /// Read `whole` cut at each byte, in turn on one cache under `options`,
+    /// and check each call gives what a read from the start gives. Returns
+    /// the counts under the largest cap over the cache, and, for each cut,
+    /// whether the call held a fault of the tile-parts that a read giving
+    /// every error gives ([`read_header`]), and whether it gave an error
+    /// other than an incomplete main header.
+    fn every_cut(whole: &[u8], options: &DecodeOptions) -> (u64, Vec<(bool, bool)>) {
         let counts = || LARGEST_COUNTS.with(|counts| counts.replace(0));
         let mut kept = HeaderCache::default();
-        counts();
-        for call in 0..4 {
-            let read = read_header_streamed(&bytes, &options, Some(&mut kept));
-            let fresh = read_header_streamed(&bytes, &options, None);
-            assert_eq!(format!("{read:?}"), format!("{fresh:?}"), "call {call}");
-            assert!(read.is_ok(), "call {call}: {read:?}");
-            bytes.push(0);
+        let mut kept_counts = 0;
+        let mut calls = Vec::new();
+        for cut in 0..=whole.len() {
+            let bytes = &whole[..cut];
+            counts();
+            let read = read_header_streamed(bytes, options, Some(&mut kept));
+            kept_counts += counts();
+            let fresh = read_header_streamed(bytes, options, None);
+            assert_eq!(format!("{read:?}"), format!("{fresh:?}"), "cut {cut}");
+            let every = read_header(bytes, options);
+            calls.push((
+                read.is_ok() && matches!(every, Err(Error::Codestream(_))),
+                read.is_err() && !matches!(read, Err(Error::Incomplete(_))),
+            ));
         }
-        // A count at each call over the kept cache, and one for each read
-        // from the start.
-        assert_eq!(counts(), 4 + 4);
+        (kept_counts, calls)
+    }
+
+    /// Two tiles of 1024 x 1024 under the main header's precincts of 1 x 1,
+    /// over the precinct cap under the default limit but not at the samples
+    /// the target can address. Tile 0's tile-part has no `COD`, and tile
+    /// 1's, which the decode's parse refuses, is of index 2. Then the
+    /// `EOC`.
+    fn over_the_default_cap_then_tile_part_fault() -> Vec<u8> {
+        use crate::synth;
+        let siz = synth::siz_body([2048, 1024, 0, 0, 1024, 1024, 0, 0], &[[7, 1, 1]]);
+        let mut cod = synth::cod_body(1, 0, 4, 0);
+        cod[0] = 1;
+        cod.push(0x00);
+        [
+            vec![0xFF, 0x4F],
+            synth::seg(0xFF51, &siz),
+            synth::seg(0xFF52, &cod),
+            synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8])),
+            synth::tile_part(0, 0, 1, &[], &[]),
+            synth::tile_part(1, 2, 3, &[], &[]),
+            vec![0xFF, 0xD9],
+        ]
+        .concat()
+    }
+
+    /// [`over_the_default_cap_then_tile_part_fault`] cut at each byte, read
+    /// in turn on one cache. Under the largest cap no tile is over a cap
+    /// under the main header, so the count reads no tile-part and passes on
+    /// the main header alone. It runs once over the calls, though the
+    /// tile-parts do not close until the `EOC`, and each call holds the
+    /// fault once it is whole, as a read from the start does.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_count_under_the_largest_cap_on_the_main_header_alone_runs_once() {
+        let whole = over_the_default_cap_then_tile_part_fault();
+        let options = DecodeOptions::default().with_strict(false);
+        let (counts, calls) = every_cut(&whole, &options);
+        assert_eq!(counts, 1);
+        let held = calls.iter().filter(|&&(held, _)| held).count();
+        assert!(held > 1, "{held} held");
+        assert!(calls.iter().all(|&(_, given)| !given));
+    }
+
+    /// Two tiles of 2^26 x 2^26 and one of 1 x 2^26, the first two over the
+    /// precinct cap at the samples the target can address under the main
+    /// header's precincts of 1 x 1. Tile 0's tile-part brings it within
+    /// that cap by its own `COD`, but not within the default cap. Then
+    /// tile 2's tile-part, which the decode's parse refuses, then tile 1's,
+    /// with no `COD`, then the `EOC`.
+    fn largest_cap_reads_the_tile_parts() -> Vec<u8> {
+        use crate::synth;
+        let side = 1 << 26;
+        let siz = synth::siz_body([2 * side + 1, side, 0, 0, side, side, 0, 0], &[[7, 1, 1]]);
+        let mut cod = synth::cod_body(1, 0, 4, 0);
+        cod[0] = 1;
+        cod.push(0x00);
+        let own = synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0));
+        [
+            vec![0xFF, 0x4F],
+            synth::seg(0xFF51, &siz),
+            synth::seg(0xFF52, &cod),
+            synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8])),
+            synth::tile_part(0, 0, 1, &own, &[]),
+            synth::tile_part(2, 2, 3, &[], &[]),
+            synth::tile_part(1, 0, 1, &[], &[]),
+            vec![0xFF, 0xD9],
+        ]
+        .concat()
+    }
+
+    /// [`largest_cap_reads_the_tile_parts`] through a window on tiles 0
+    /// and 1, cut at each byte and read in turn on one cache. The count
+    /// under the largest cap reads the tile-parts, so it runs again at each
+    /// call, keyed on the length until the `EOC` ([`Extent::Open`]). The
+    /// fault is held until tile 1's tile-part is whole, which the count
+    /// under the largest cap refuses too, so it is given from there. Each
+    /// call gives what a read from the start gives: a count kept past its
+    /// extent would hold the fault on.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_count_under_the_largest_cap_that_reads_the_tile_parts_runs_again() {
+        let whole = largest_cap_reads_the_tile_parts();
+        let side = 1 << 26;
+        let window = Window::new(side - 1, 0, side + 1, 1);
+        let options = DecodeOptions::default()
+            .with_strict(false)
+            .with_region(Region::Window(window))
+            .with_sample_limit(SampleLimit::Raised(1 << 25));
+        let (counts, calls) = every_cut(&whole, &options);
+        let held = calls.iter().filter(|&&(held, _)| held).count();
+        let given = calls.iter().filter(|&&(_, given)| given).count();
+        assert!(held > 1, "{held} held");
+        // A count at each call that holds or gives the fault.
+        assert_eq!(counts, (held + given) as u64);
+        // Held, then given at each cut from tile 1's tile-part on.
+        let first_given = calls.iter().position(|&(_, given)| given);
+        let first_given = first_given.expect("a cut that gives the fault");
+        assert!(calls[..first_given].iter().any(|&(held, _)| held));
+        assert!(calls[first_given..].iter().all(|&(_, given)| given));
     }
 
     /// The walk [`HeaderCache::extent`] keeps is for one codestream start,
