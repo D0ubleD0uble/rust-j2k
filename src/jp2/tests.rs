@@ -176,7 +176,7 @@ fn unsupported(bytes: &[u8], fragment: &str) {
 
 /// The payloads of a file's `xml ` boxes, in order.
 fn xml_payloads(metadata: &Jp2Metadata) -> Vec<&[u8]> {
-    metadata.xml.iter().map(|x| x.payload.as_slice()).collect()
+    metadata.xml.iter().map(|x| &x.payload[..]).collect()
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_jp2_decode_carries_the_metadata_skeleton() {
                 method: 1,
                 precedence: 0,
                 approximation: 0,
-                payload: vec![0, 0, 0, 16],
+                payload: crate::Payload::copy_of(&[0, 0, 0, 16]),
             }],
             file_type: FileType {
                 brand: *b"jp2 ",
@@ -657,7 +657,7 @@ fn every_header_colr_is_reported_in_file_order() {
         method,
         precedence,
         approximation,
-        payload: payload.to_vec(),
+        payload: crate::Payload::copy_of(payload),
     };
     assert_eq!(
         jp2.color_specifications,
@@ -1383,7 +1383,7 @@ fn xml_and_uuid_boxes_are_passed_through_in_file_order() {
         metadata
             .xml
             .iter()
-            .map(|x| x.payload.as_slice())
+            .map(|x| &x.payload[..])
             .collect::<Vec<_>>(),
         [&b"<one/>"[..], b"<two/>", b"<three/>"]
     );
@@ -1392,11 +1392,11 @@ fn xml_and_uuid_boxes_are_passed_through_in_file_order() {
         vec![
             UuidBox {
                 id,
-                payload: b"first".to_vec(),
+                payload: crate::Payload::copy_of(b"first"),
             },
             UuidBox {
                 id: other_id,
-                payload: Vec::new(),
+                payload: crate::Payload::copy_of(&[]),
             },
         ]
     );
@@ -1486,7 +1486,7 @@ fn default_labels_stop_at_the_color_spaces_count() {
     let icc = |space: &[u8; 4]| {
         let mut profile = vec![0u8; 128];
         profile[16..20].copy_from_slice(space);
-        ColorSpace::RestrictedIcc(profile)
+        ColorSpace::RestrictedIcc(crate::Payload::copy_of(&profile))
     };
     // Every enumerated value with a color count (ISO/IEC 15444-2 Table M.25),
     // so dropping one arm fails here; 16, 17 and 18 arrive as their own
@@ -1565,7 +1565,7 @@ fn default_labels_stop_at_the_color_spaces_count() {
         ColorSpace::Enumerated(10),
         ColorSpace::Enumerated(25),
         ColorSpace::Enumerated(99),
-        ColorSpace::RestrictedIcc(Vec::new()),
+        ColorSpace::RestrictedIcc(crate::Payload::copy_of(&[])),
         // `nCLR` is 2 to 15 colors, upper-case: these are not signatures.
         icc(b"0CLR"),
         icc(b"1CLR"),

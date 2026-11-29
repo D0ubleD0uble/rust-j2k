@@ -96,7 +96,7 @@ fn check(jp2: &Jp2Metadata, unknown_color_space: u8, ipr: u8) {
         (second.method, second.precedence, second.approximation),
         (1, 1, 1)
     );
-    assert_eq!(second.payload, [0, 0, 0, 21]);
+    assert_eq!(&second.payload[..], [0, 0, 0, 21]);
 }
 
 #[test]

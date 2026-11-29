@@ -426,15 +426,19 @@ impl<'a> BoxList<'a> {
 
     /// The boxes, in file order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Result<Jp2Box<'a>>> + '_ {
-        self.records
-            .iter()
-            .map(|record| self.of(record))
-            .chain(self.last.map(Ok))
+        self.whole().chain(self.last.map(Ok))
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.records.len() + usize::from(self.last.is_some())
+    }
+
+    /// The boxes but the last when it has length 0 ([`Self::open_last`]),
+    /// in file order: those read whole by their length, which a longer
+    /// input holds the same.
+    pub(crate) fn whole(&self) -> impl Iterator<Item = Result<Jp2Box<'a>>> + '_ {
+        self.records.iter().map(|record| self.of(record))
     }
 
     /// The last box walked, when it has length 0.

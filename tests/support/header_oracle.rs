@@ -64,19 +64,55 @@ pub fn region(code: u8, arg: u8, salt: usize) -> Region {
 /// What `header()` must give on `prefix` under `options`, as text (`Header`
 /// and `Error` have no `PartialEq`, and their `Debug` text holds every
 /// field): `read_header_with` with `strict` off, an incomplete main header
-/// as `None`.
+/// as `None`, and without a reported box that is not final
+/// ([`without_open_box`]).
 pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
+    let lenient = options.clone().with_strict(false);
     format!(
         "{:?}",
-        match checked(read_header_with(
-            prefix,
-            &options.clone().with_strict(false)
-        )) {
-            Ok(header) => Ok(Some(header)),
+        match checked(read_header_with(prefix, &lenient)) {
+            Ok(header) => Ok(Some(without_open_box(header, prefix, &lenient))),
             Err(Error::Incomplete(_)) => Ok(None),
             Err(error) => Err(error),
         }
     )
+}
+
+/// `header`, what `read_header_with` gives on `prefix` under `lenient`,
+/// less the reported box a byte more changes: `header()` leaves out a box
+/// whose contents are not final. A box after the codestream of length 0
+/// runs to the end of the input, so one byte appended joins its contents:
+/// the last `xml `, `uuid` or `jp2i` entry gains it, a `uinf` gains it or
+/// turns malformed, and an `rreq` turns malformed. A box read whole by its
+/// length reads the same. So an entry is left out where it is the last of
+/// its list and the read of `prefix` and a zero byte gives another entry
+/// there, or none.
+pub fn without_open_box(mut header: Header, prefix: &[u8], lenient: &DecodeOptions) -> Header {
+    let Some(jp2) = header.jp2.as_mut() else {
+        return header;
+    };
+    let longer = [prefix, &[0]].concat();
+    let Ok(Header {
+        jp2: Some(grown), ..
+    }) = read_header_with(&longer, lenient)
+    else {
+        return header;
+    };
+    fn drop_changed<T: PartialEq>(list: &mut Vec<T>, grown: &[T]) {
+        if let Some(last) = list.last() {
+            if grown.get(list.len() - 1) != Some(last) {
+                list.pop();
+            }
+        }
+    }
+    drop_changed(&mut jp2.xml, &grown.xml);
+    drop_changed(&mut jp2.uuid, &grown.uuid);
+    drop_changed(&mut jp2.ipr, &grown.ipr);
+    drop_changed(&mut jp2.uuid_info, &grown.uuid_info);
+    if jp2.reader_requirements != grown.reader_requirements {
+        jp2.reader_requirements = None;
+    }
+    header
 }
 
 /// Whether `limit` is a size-limit refusal more bytes lift: the sample

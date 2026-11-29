@@ -1,11 +1,139 @@
 //! What a JP2 file says about its samples, as public plain data on
 //! [`Image::jp2`](crate::Image::jp2).
 
+use std::sync::Arc;
+
+/// Bytes a box holds, as the file stores them: the contents of an `xml `,
+/// `jp2i` or `uuid` box, a `uinf` box's URL, and a `colr` box's bytes after
+/// its header fields, the ICC profile among them.
+///
+/// It is immutable, and it derefs to `[u8]`, so the slice methods work on
+/// it: `payload.len()`, `&payload[..]`, `payload.to_vec()` for an owned
+/// copy. A clone shares the bytes and never copies them, so a `Header` or
+/// an [`Image`](crate::Image) can be cloned at the cost of its lists, not
+/// of its boxes. Equality, hashing and the `Debug` text are those of the
+/// bytes.
+///
+/// ```
+/// use rust_j2k::read_header;
+///
+/// # fn jp2_with_xml(codestream: &[u8]) -> Result<Vec<u8>, rust_j2k::Error> {
+/// #     fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+/// #         let mut out = (8 + payload.len() as u32).to_be_bytes().to_vec();
+/// #         out.extend_from_slice(kind);
+/// #         out.extend_from_slice(payload);
+/// #         out
+/// #     }
+/// #     let header = read_header(codestream)?;
+/// #     let mut ihdr = header.height.to_be_bytes().to_vec();
+/// #     ihdr.extend_from_slice(&header.width.to_be_bytes());
+/// #     ihdr.extend_from_slice(&(header.components.len() as u16).to_be_bytes());
+/// #     ihdr.extend_from_slice(&[header.components[0].bit_depth - 1, 7, 0, 0]);
+/// #     let mut file = boxed(b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A]);
+/// #     file.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 "));
+/// #     let colr = boxed(b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+/// #     file.extend(boxed(b"jp2h", &[boxed(b"ihdr", &ihdr), colr].concat()));
+/// #     file.extend(boxed(b"xml ", b"<note>hello</note>"));
+/// #     file.extend(boxed(b"jp2c", codestream));
+/// #     Ok(file)
+/// # }
+/// # fn main() -> Result<(), rust_j2k::Error> {
+/// # let codestream = std::fs::read("tests/fixtures/derived_quant_lossy.j2k").unwrap();
+/// let bytes = jp2_with_xml(&codestream)?;
+/// let jp2 = read_header(&bytes)?.jp2.expect("a JP2 file");
+/// let payload = &jp2.xml[0].payload;
+/// assert_eq!(&payload[..], b"<note>hello</note>");
+/// assert_eq!(std::str::from_utf8(payload).ok(), Some("<note>hello</note>"));
+///
+/// // A clone holds the same bytes, not a copy of them.
+/// let shared = payload.clone();
+/// assert_eq!(shared.as_ptr(), payload.as_ptr());
+/// let owned: Vec<u8> = payload.to_vec();
+/// assert_eq!(owned, *payload);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct Payload(
+    /// `None` for no bytes, so an empty payload allocates nothing.
+    Option<Arc<[u8]>>,
+);
+
+impl Payload {
+    /// A payload holding a copy of `bytes`.
+    pub(crate) fn copy_of(bytes: &[u8]) -> Self {
+        Payload((!bytes.is_empty()).then(|| Arc::from(bytes)))
+    }
+
+    /// The bytes.
+    fn bytes(&self) -> &[u8] {
+        self.0.as_deref().unwrap_or_default()
+    }
+}
+
+impl core::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl AsRef<[u8]> for Payload {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl core::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.bytes().fmt(f)
+    }
+}
+
+impl PartialEq for Payload {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for Payload {}
+
+impl core::hash::Hash for Payload {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.bytes().hash(state);
+    }
+}
+
+impl PartialEq<[u8]> for Payload {
+    fn eq(&self, other: &[u8]) -> bool {
+        self.bytes() == other
+    }
+}
+
+impl PartialEq<&[u8]> for Payload {
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.bytes() == *other
+    }
+}
+
 /// What the JP2 wrapper said about the decoded samples.
 ///
 /// `None` on [`Image::jp2`](crate::Image::jp2) for a raw codestream. The
 /// struct is `#[non_exhaustive]`, so more of the file's metadata can be added
 /// without a breaking change.
+///
+/// The bytes of the boxes are [`Payload`]s, so a clone of the metadata
+/// shares them. [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
+/// leaves out of [`xml`](Self::xml), [`uuid`](Self::uuid), [`ipr`](Self::ipr),
+/// [`uuid_info`](Self::uuid_info) and
+/// [`reader_requirements`](Self::reader_requirements) a last box of length 0
+/// after the codestream: it runs to the end of the bytes fed, so its contents
+/// can still change. Every other read reports it whole:
+/// [`read_header_with`](crate::read_header_with), the decodes,
+/// [`IncrementalDecoder::finish`](crate::IncrementalDecoder::finish), and
+/// [`IncrementalDecoder::refine`](crate::IncrementalDecoder::refine), which
+/// gives what [`decode_with`](crate::decode_with) gives on the bytes fed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Jp2Metadata {
@@ -193,7 +321,7 @@ pub struct ColorSpecification {
     pub approximation: u8,
     /// The bytes after `APPROX`, verbatim: `EnumCS` (four bytes, big-endian)
     /// for `METH` 1, the ICC profile for `METH` 2.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// The File Type box (`ftyp`, I.5.2), as stored. A file is read when `jp2 `
@@ -361,7 +489,7 @@ impl Ratio {
 #[non_exhaustive]
 pub struct XmlBox {
     /// The box contents, verbatim.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// An intellectual property box (`jp2i`). The standard leaves the format of
@@ -372,7 +500,7 @@ pub struct XmlBox {
 #[non_exhaustive]
 pub struct IprBox {
     /// The box contents, verbatim.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// A `uuid` box: a 16-byte identifier and the data it labels.
@@ -385,7 +513,7 @@ pub struct UuidBox {
     /// The identifier, as stored.
     pub id: [u8; 16],
     /// The box contents after the identifier, verbatim.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// A UUID info box (`uinf`): the UUIDs its UUID list box (`ulst`) names and
@@ -414,7 +542,7 @@ pub struct UuidInfo {
     /// `LOC` from the `url ` box: the bytes after the version and flags,
     /// verbatim, including any terminating NUL. See
     /// [`location_str`](Self::location_str) for the URL as text.
-    pub location: Vec<u8>,
+    pub location: Payload,
 }
 
 impl UuidInfo {
@@ -494,10 +622,10 @@ pub enum ColorSpace {
     /// here: it holds whatever the box contains.
     /// Applied to the samples only under
     /// [`ColorOutput::Srgb`](crate::ColorOutput::Srgb), which then reports
-    /// the converted color space instead. The same bytes are also in that
+    /// the converted color space instead. It shares its bytes with that
     /// box's [`ColorSpecification::payload`] on
-    /// [`Jp2Metadata::color_specifications`], so the profile is held twice.
-    RestrictedIcc(Vec<u8>),
+    /// [`Jp2Metadata::color_specifications`], so the profile is held once.
+    RestrictedIcc(Payload),
     /// Another enumerated color space value from the first usable box,
     /// reported but not interpreted. A value reported here stays here within
     /// a minor version, unless it was reported here by mistake.

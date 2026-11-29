@@ -90,12 +90,12 @@ fn the_icc_profile_is_the_bytes_after_the_three_header_bytes() {
     let profile: Vec<u8> = (0..=255).collect();
     assert_eq!(
         color_of(&with(&[colr(2, &profile)])),
-        ColorSpace::RestrictedIcc(profile)
+        ColorSpace::RestrictedIcc(crate::Payload::copy_of(&profile))
     );
     // A profile too short to be one is passed through, as OpenJPEG does.
     assert_eq!(
         color_of(&with(&[colr(2, &[1, 2, 3, 4, 5])])),
-        ColorSpace::RestrictedIcc(vec![1, 2, 3, 4, 5])
+        ColorSpace::RestrictedIcc(crate::Payload::copy_of(&[1, 2, 3, 4, 5]))
     );
 }
 
@@ -107,7 +107,7 @@ fn the_first_usable_colr_wins() {
     );
     assert_eq!(
         color_of(&with(&[colr(2, &[7, 7, 7]), enum_colr(16)])),
-        ColorSpace::RestrictedIcc(vec![7, 7, 7])
+        ColorSpace::RestrictedIcc(crate::Payload::copy_of(&[7, 7, 7]))
     );
 }
 
@@ -133,7 +133,7 @@ fn the_unknown_colorspace_flag_in_ihdr_does_not_change_the_colr_value() {
     let bytes = file_with(ihdr(7, 1), &[colr(2, &[1, 2, 3, 4])], &[]);
     assert_eq!(
         color_of(&bytes),
-        ColorSpace::RestrictedIcc(vec![1, 2, 3, 4])
+        ColorSpace::RestrictedIcc(crate::Payload::copy_of(&[1, 2, 3, 4]))
     );
     let bytes = file_with(ihdr(7, 1), &[], &[]);
     assert_eq!(color_of(&bytes), ColorSpace::Unknown);
@@ -269,15 +269,15 @@ fn the_conformance_files_declare_the_expected_color_spaces() {
             .unwrap_or_else(|e| panic!("file{n}: {e}"));
         match icc_lengths.iter().find(|(file, _)| *file == n) {
             Some((_, len)) => match &parsed.color {
-                ColorSpace::RestrictedIcc(profile) => {
+                super::color::Declared::Icc(profile) => {
                     assert_eq!(profile.len(), *len, "file{n}");
                     // The profile is the first `colr` box's payload less its
                     // three header bytes.
-                    assert_eq!(profile.as_slice(), &parsed.header.colr()[0][3..], "file{n}");
+                    assert_eq!(*profile, &parsed.header.colr()[0][3..], "file{n}");
                 }
                 other => panic!("file{n}: expected RestrictedIcc, got {other:?}"),
             },
-            None => assert_eq!(&parsed.color, want, "file{n}"),
+            None => assert_eq!(&parsed.color.space(), want, "file{n}"),
         }
     }
 }

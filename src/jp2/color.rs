@@ -57,13 +57,36 @@ pub(crate) fn check_bpcc(header: &Jp2Header<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The color space a file declares, as [`read`] finds it: a
+/// [`ColorSpace`] other than [`ColorSpace::RestrictedIcc`], or the ICC
+/// profile, as the bytes of the input, which the metadata copies once
+/// (see [`super::Copier`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Declared<'a> {
+    Space(ColorSpace),
+    Icc(&'a [u8]),
+}
+
+impl Declared<'_> {
+    /// The color space, with the profile copied.
+    #[cfg(test)]
+    pub(crate) fn space(&self) -> ColorSpace {
+        match self {
+            Declared::Space(space) => space.clone(),
+            Declared::Icc(profile) => {
+                ColorSpace::RestrictedIcc(super::metadata::Payload::copy_of(profile))
+            }
+        }
+    }
+}
+
 /// The color space the file declares: the first usable `colr`, or
 /// [`ColorSpace::Unknown`] if there is none. `ihdr.UnkC` is not consulted, as
 /// in OpenJPEG: Kakadu writes `UnkC` 1 beside a `colr` it means (I.5.3.1 says
 /// to treat the image as if the methods reproduce it accurately). Every `colr`
 /// is still held to its size rules, so a malformed box is refused even when it
 /// would not have been used.
-pub(crate) fn read(header: &Jp2Header<'_>) -> Result<ColorSpace> {
+pub(crate) fn read<'a>(header: &Jp2Header<'a>) -> Result<Declared<'a>> {
     let mut first = None;
     for payload in header.colr() {
         if payload.len() < 3 {
@@ -76,12 +99,12 @@ pub(crate) fn read(header: &Jp2Header<'_>) -> Result<ColorSpace> {
             first = parse_usable(payload)?;
         }
     }
-    Ok(first.unwrap_or(ColorSpace::Unknown))
+    Ok(first.unwrap_or(Declared::Space(ColorSpace::Unknown)))
 }
 
 /// Read one `colr` of at least 3 bytes. `None` for a `METH` that is neither 1
 /// nor 2: the box is ignored and does not count as the first.
-pub(super) fn parse_usable(payload: &[u8]) -> Result<Option<ColorSpace>> {
+pub(super) fn parse_usable(payload: &[u8]) -> Result<Option<Declared<'_>>> {
     if !is_usable(payload)? {
         return Ok(None);
     }
@@ -92,14 +115,16 @@ pub(super) fn parse_usable(payload: &[u8]) -> Result<Option<ColorSpace>> {
         let &[a, b, c, d, ..] = rest else {
             return Err(short_enumerated(payload.len()));
         };
-        return Ok(Some(match u32::from_be_bytes([a, b, c, d]) {
-            16 => ColorSpace::Srgb,
-            17 => ColorSpace::Grayscale,
-            18 => ColorSpace::Sycc,
-            other => ColorSpace::Enumerated(other),
-        }));
+        return Ok(Some(Declared::Space(
+            match u32::from_be_bytes([a, b, c, d]) {
+                16 => ColorSpace::Srgb,
+                17 => ColorSpace::Grayscale,
+                18 => ColorSpace::Sycc,
+                other => ColorSpace::Enumerated(other),
+            },
+        )));
     }
-    Ok(Some(ColorSpace::RestrictedIcc(rest.to_vec())))
+    Ok(Some(Declared::Icc(rest)))
 }
 
 /// Whether [`parse_usable`] takes a `colr` of at least 3 bytes as usable,

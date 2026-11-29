@@ -109,7 +109,9 @@ fn read_header_cut(
         let walks = kept
             .as_deref_mut()
             .map(|kept| &mut **kept.jp2.get_or_insert_default());
-        let prefix = match read_jp2_prefix(bytes, options, hold, cut.as_deref_mut(), walks) {
+        // A stream that may still grow leaves out a last box of length 0,
+        // whose contents grow with it.
+        let prefix = match read_jp2_prefix(bytes, options, hold, !hold, cut.as_deref_mut(), walks) {
             Ok(prefix) => prefix,
             // A fault in a box before the codestream that more bytes can
             // change: the main header is not in, and may never be.
@@ -1625,11 +1627,15 @@ pub(super) struct Jp2Prefix<'a> {
 /// ([`KeptCut`]): the main header's parse goes on from there. `walks` is
 /// what it keeps of the walks past the boxes before the codestream
 /// ([`jp2::Walks`]), which go on from there. The boxes they hold are lent
-/// to the parse and taken back once it is read, whatever it gives.
+/// to the parse and taken back once it is read, whatever it gives. The
+/// metadata shares the payloads they keep ([`jp2::Payloads`]) and keeps
+/// those it builds. With `open_last` off, it leaves out a last box of
+/// length 0 after the codestream ([`jp2::metadata`]).
 pub(super) fn read_jp2_prefix<'a>(
     bytes: &'a [u8],
     options: &DecodeOptions,
     streamed: bool,
+    open_last: bool,
     cut: Option<&mut KeptCut>,
     walks: Option<&mut jp2::Walks>,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
@@ -1641,13 +1647,15 @@ pub(super) fn read_jp2_prefix<'a>(
     match walks {
         Some(walks) => {
             let file = jp2::parse_boxes_kept(bytes, work, walks).map_err(open)?;
-            let prefix = read_jp2_file(bytes, options, streamed, cut, &file);
+            let copier = walks.payloads.copier(bytes);
+            let prefix = read_jp2_file(bytes, options, streamed, cut, &file, copier, open_last);
             walks.give_back(file);
             prefix
         }
         None => {
             let file = jp2::parse_boxes(bytes, work).map_err(open)?;
-            read_jp2_file(bytes, options, streamed, cut, &file)
+            let copier = jp2::Copier::fresh();
+            read_jp2_file(bytes, options, streamed, cut, &file, copier, open_last)
         }
     }
 }
@@ -1659,6 +1667,8 @@ fn read_jp2_file<'a>(
     streamed: bool,
     cut: Option<&mut KeptCut>,
     file: &jp2::Jp2File<'a>,
+    copier: jp2::Copier<'_>,
+    open_last: bool,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
     jp2::check_box_layout(file)?;
     let parsed = match cut {
@@ -1737,7 +1747,7 @@ fn read_jp2_file<'a>(
             None
         }
     };
-    let mut metadata = jp2::metadata(file, &plans, siz)?;
+    let mut metadata = jp2::metadata(file, &plans, siz, copier, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }

@@ -318,17 +318,16 @@ fn header_after_each_feed_of_a_last_box_of_length_0_costs_about_one_walk() {
 }
 
 /// A last box of length 0 after the codestream that the metadata reports
-/// (`xml `, `uuid`, `jp2i`) is copied whole into each header a call
-/// returns, so the calls after each feed cost about the square of its
-/// size: a call copies the bytes fed so far, about half the file on
-/// average, so the calls take about 0.4 to 0.55 of one read of the whole
-/// file each (measured at a 1-minute load of about 19). The test fails at
-/// 0.75, both sides timed in the same run, so a second copy of the box in
-/// each call, which measured 1.1 to 1.6, fails it. A caller who feeds such
-/// a file in small pieces can call `header` less often.
+/// (`xml `, `uuid`, `jp2i`) runs to the end of the bytes fed, so its
+/// contents can still change, and `header` leaves it out: no call copies
+/// it. Fed 4 KiB at a time, 16 MiB of it took 4.4 to 5.0 s over 4097 calls
+/// when each call copied it, about 0.5 of one read of the whole file a
+/// call, and take 6 to 7 ms, about one read in all (both at a 1-minute load
+/// of about 3). The test fails at `READS` reads, so a copy in each call
+/// fails it.
 #[test]
-#[ignore = "builds files of 16 MiB and takes seconds; run in release"]
-fn header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call() {
+#[ignore = "builds files of 16 MiB; run in release"]
+fn header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read() {
     let payload = vec![b'x'; 16 << 20];
     let mut times = Vec::new();
     for kind in [b"xml ", b"uuid", b"jp2i"] {
@@ -340,16 +339,34 @@ fn header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call() {
             bytes.len(),
             String::from_utf8_lossy(kind)
         );
-        times.push((kind, calls, spent, once));
+        times.push((kind, spent, once));
     }
     #[cfg(not(debug_assertions))]
     {
         let over: Vec<_> = times
             .iter()
-            .filter(|(_, calls, spent, once)| {
-                *spent * 4 >= *once * 3 * u32::try_from(*calls).unwrap()
-            })
+            .filter(|(_, spent, once)| *spent >= READS * *once)
             .collect();
         assert!(over.is_empty(), "{over:?}");
     }
+}
+
+/// A million 8-byte `xml ` boxes after the codestream, fed 4 KiB at a
+/// time. Each box is empty, so there are no bytes to copy, but each call
+/// builds the header's list of the boxes so far: 2049 calls took 12.5 s
+/// when each call also copied each box, and take about 7 s, about 400 reads
+/// of the whole file (at a 1-minute load of about 3). A measurement: the
+/// lists cost each call, so nothing here bounds it by one read.
+#[test]
+#[ignore = "builds an 8 MiB file and takes seconds; run in release"]
+fn header_after_each_feed_of_a_million_xml_boxes() {
+    let mut bytes = jp2_then_open_box(b"free", &[]);
+    bytes.truncate(bytes.len() - 8);
+    bytes.extend(synth::bx(b"xml ", &[]).repeat(1 << 20));
+    let (calls, spent, once) = header_after_each_feed(&bytes, &DecodeOptions::default(), 4096);
+    eprintln!(
+        "{} bytes, a million 8-byte `xml ` boxes, 4096-byte feeds: {calls} calls in {spent:?}, \
+         one read {once:?}",
+        bytes.len()
+    );
 }

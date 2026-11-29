@@ -229,7 +229,7 @@ impl Jp2Boxes {
                     approximation: c.approximation,
                     payload_len: c.payload.len(),
                     payload_sha256: jp2::sha256_hex(&c.payload),
-                    enum_cs: <[u8; 4]>::try_from(c.payload.as_slice())
+                    enum_cs: <[u8; 4]>::try_from(&c.payload[..])
                         .ok()
                         .filter(|_| c.method == 1)
                         .map(u32::from_be_bytes),

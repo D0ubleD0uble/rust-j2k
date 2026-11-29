@@ -18,7 +18,7 @@ use rust_j2k::{Error, Jp2Metadata, decode, read_header};
 
 /// The payloads of a file's `xml ` boxes, in order.
 fn xml_payloads(metadata: &Jp2Metadata) -> Vec<&[u8]> {
-    metadata.xml.iter().map(|x| x.payload.as_slice()).collect()
+    metadata.xml.iter().map(|x| &x.payload[..]).collect()
 }
 
 fn dir() -> PathBuf {
@@ -141,7 +141,7 @@ fn a_psot_zero_tile_part_codestream_ends_at_the_end_of_its_box() {
     assert_eq!(xml_payloads(&metadata), [b"<a>hello</a>"]);
     assert_eq!(metadata.uuid.len(), 1);
     assert_eq!(metadata.uuid[0].id, std::array::from_fn(|i| i as u8));
-    assert_eq!(metadata.uuid[0].payload, b"payload");
+    assert_eq!(&metadata.uuid[0].payload[..], b"payload");
 }
 
 /// A `colr` box of two bytes after the box. OpenJPEG never reads it: its walk

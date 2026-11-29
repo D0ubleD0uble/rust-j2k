@@ -392,12 +392,10 @@ fn sycc_and_rgb_profiles_on_fewer_than_three_channels_pass_through() {
     let one = read("multilayer_lossless.j2k");
     let two = read("cblksty_bypass_lossless.j2k");
     for (codestream, channels) in [(&one, 1), (&two, 2)] {
+        // The profile declared, or `None` for sYCC.
         for (bytes, declared) in [
-            (wrap_sycc(codestream), ColorSpace::Sycc),
-            (
-                wrap(codestream, &file5_profile()),
-                ColorSpace::RestrictedIcc(file5_profile()),
-            ),
+            (wrap_sycc(codestream), None),
+            (wrap(codestream, &file5_profile()), Some(file5_profile())),
         ] {
             let what = format!("{channels} channels, {declared:?}");
             let what = &what[..what.len().min(60)];
@@ -406,7 +404,11 @@ fn sycc_and_rgb_profiles_on_fewer_than_three_channels_pass_through() {
             assert_eq!(image.components.len(), channels, "{what}");
             assert_eq!(image.components, coded.components, "{what}");
             let jp2 = image.jp2.as_ref().unwrap();
-            assert_eq!(jp2.color, declared, "{what}");
+            match (&jp2.color, &declared) {
+                (ColorSpace::Sycc, None) => {}
+                (ColorSpace::RestrictedIcc(got), Some(want)) => assert_eq!(**got, **want, "{what}"),
+                (got, _) => panic!("{what}: {got:?}"),
+            }
             assert_eq!(jp2, coded.jp2.as_ref().unwrap(), "{what}");
         }
     }
