@@ -87,7 +87,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it, `list[i]` or `.get(i)` for one item, `.len()` and `.is_empty()` as
   before, and `.to_vec()` or `Vec::from(list)` where you need a `Vec`. It
   compares equal to a slice, `Vec` or array of the same items, either way
-  round. It has no public constructor (#769).
+  round. It has no public constructor but `Default`, an empty list (#769).
 - `IncrementalDecoder::header` leaves out of the metadata a last box of length
   0 after the codestream of a type the metadata reports (`xml `, `uuid`,
   `jp2i`, `uinf`, `rreq`), as more bytes can still change it. `finish`,
@@ -137,23 +137,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     keeps a key of it, not a copy. In a JP2 file a call also reads the boxes
     before the codestream again, goes on with the walk to the codestream's
     end and the walk of the boxes after it from where the last call left
-    them, reads each header box after the codestream once, and copies the
-    boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the first
-    `rreq`). The decoder keeps the walks past the boxes before the
-    codestream, with 24 to 48 bytes for each box after the codestream that
-    the metadata reports, for as long as it lives, a change of options
-    included, and of the other boxes there nothing but, for a last box of
-    length 0, a fixed record of where its read stopped. A last box of length
-    0 after the codestream runs to the end of the bytes fed: a `jp2h` there
-    is read on from its last whole child, and a `colr`, `pclr`, `cmap` or
-    `cdef` that passed is not read again. Any other box there, or one of
-    those four that has not passed, is checked on at most its first 258
-    bytes. That bounds the check, not the copy: such a box of a type the
-    metadata reports is copied whole into each header returned, so fed 4 KiB
-    at a time, 16 MiB of a last `xml ` box take 11 s over 4097 calls. A
-    caller who feeds such a file in small pieces can call `header` less
-    often. Fed 4 KiB at a time, a file with such a `jp2h` of a million
-    8-byte children takes about 50 ms in all (#756, #758).
+    them, reads each header box after the codestream once, and reads each
+    box the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the first
+    `rreq`) once, into lists that later headers share (see the #769 entries
+    below). The decoder keeps the walks past the boxes before the
+    codestream for as long as it lives, a change of options included. Of
+    the boxes after it, it keeps a 24-byte record for each box the metadata
+    reports only until the lists hold it, and of the other boxes there
+    nothing but, for a last box of length 0, a fixed record of where its
+    read stopped. A last box of length 0 after the codestream runs to the
+    end of the bytes fed: a `jp2h` there is read on from its last whole
+    child, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read
+    again. Any other box there, or one of those four that has not passed,
+    is checked on at most its first 258 bytes. Fed 4 KiB at a time, a file
+    with such a `jp2h` of a million 8-byte children takes about 50 ms in
+    all (#756, #758).
   - For the tiles over a cap, the decoder keeps the walk of the
     tile-parts and the counts of the tiles' own headers, about 140 bytes for
     each tile counted under its own header and up to 9 bytes for each other
@@ -231,8 +229,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `IncrementalDecoder::header` reads each box the metadata reports once,
   and each later header shares the lists of those boxes and their
   payloads. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
-  took about 5 s over 4097 calls and takes about 7 ms, and a million 8-byte
-  `xml ` boxes took about 7 s over 2049 calls and take under 60 ms, less
+  took 4.4 to 5.0 s over 4097 calls and takes 6 to 14 ms, and a million
+  8-byte `xml ` boxes took about 7 s over 2049 calls and take 37 to 75 ms, less
   than one read of the file. A payload of up to 15 bytes is held in its
   entry and the longer ones read together share one allocation, so the
   metadata holds up to about 3.2 bytes for each byte of metadata boxes

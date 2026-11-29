@@ -453,7 +453,7 @@ impl IncrementalDecoder {
     /// `jp2i`, `uinf`, `rreq`) is left out of the header, as more bytes can
     /// still change it; [`finish`](Self::finish) and [`refine`](Self::refine)
     /// report it. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
-    /// takes 6 to 12 ms over 4097 calls, one to a few reads of the file, most
+    /// takes 6 to 14 ms over 4097 calls, one to a few reads of the file, most
     /// of it the calls' own cost of about 2 µs each, and a million 8-byte
     /// `xml ` boxes take 37 to 75 ms over 2049 calls, under one read. So a call
     /// costs the main header, the boxes before the codestream, and the child of
@@ -511,12 +511,13 @@ impl IncrementalDecoder {
     /// bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36
     /// for both) and, for a payload of over 15 bytes, its bytes, in an
     /// allocation shared with the payloads read in the same call, behind a
-    /// 16-byte header (8 on a 32-bit target). That is about 3 bytes at most for each byte of such
-    /// boxes fed, whatever the pieces: a million 8-byte `xml ` boxes after the
-    /// codestream keep 25.8 MB, 3.1 bytes for each byte of them, and a million
-    /// of 9 bytes 2.7, fed 4 KiB or one box at a time. Fed 4 KiB at a time, the
-    /// 2049 calls on the 8-byte boxes take under one read of the file in all. A
-    /// call made while another thread is in one reads from the start.
+    /// 16-byte header (8 on a 32-bit target). That is about 3 bytes at most
+    /// for each byte of such boxes fed, whatever the pieces: a million 8-byte
+    /// `xml ` boxes after the codestream keep 25.8 MB, 3.1 bytes for each byte
+    /// of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a time.
+    /// Fed 4 KiB at a time, the 2049 calls on the 8-byte boxes take under one
+    /// read of the file in all. A call made while another thread is in one
+    /// reads from the start.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is

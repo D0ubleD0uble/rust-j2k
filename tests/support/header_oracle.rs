@@ -85,8 +85,8 @@ pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
 /// malformed. A box read whole by its length reads the same. So an entry is
 /// left out where it is the last of its list and the read of `prefix` and a
 /// zero byte gives another entry there, or none. The lists have no public
-/// constructor, so the entry is left out of the text, which lists them as a
-/// slice's `Debug` does.
+/// constructor but `Default` (an empty list), so the entry is left out of the
+/// text, which lists them as a slice's `Debug` does.
 pub fn without_open_box(header: &Header, prefix: &[u8], lenient: &DecodeOptions) -> String {
     let mut text = format!("{header:?}");
     let Some(jp2) = header.jp2.as_ref() else {
