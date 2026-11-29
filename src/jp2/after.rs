@@ -244,7 +244,8 @@ impl State {
     }
 
     /// Read one box as OpenJPEG's handler for its type does; other types are
-    /// ignored.
+    /// ignored. Each type read here is in [`CHECKED`], and, where a last box
+    /// of length 0 keeps passing, in [`KEEPS_PASSING`].
     fn read(&mut self, item: &Jp2Box<'_>) -> Result<()> {
         let payload = item.payload;
         match &item.kind {
@@ -517,6 +518,9 @@ pub(crate) fn fold(
     let last = match last {
         Some(item) => read_last(folded, &item, at, &mut walk.open),
         None => {
+            // Memory hygiene only: a kept read is used only for a last box
+            // at its offset and of its type ([`read_last`]), so no answer
+            // depends on dropping it here.
             walk.open = None;
             [Ok(()), Ok(())]
         }
@@ -578,6 +582,12 @@ fn read_last(
 /// judges on their type, `jp2h`, and the `jp2h` children it reads at the
 /// top level ([`State::read`]). It takes every other type, `ihdr` included,
 /// whatever the box holds and whatever came before it.
+///
+/// A type added here, or to [`State::read`], that a last box of length 0
+/// keeps passing in should go in [`KEEPS_PASSING`] too. Left out, it is
+/// still read right, but read again on each call, past the 258 bytes the
+/// `IncrementalDecoder::header` rustdoc states;
+/// `a_box_whose_pass_is_kept_keeps_passing_with_bytes_more` fails then.
 pub(crate) const CHECKED: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];
@@ -904,8 +914,11 @@ mod tests {
     /// [`fold`] keeps the pass of a last box of length 0 on. Each payload of
     /// [`PAYLOADS`] and a whole box of each type, in the states of
     /// [`states`] and with a palette held that has no `cmap` yet, with
-    /// every one-byte suffix and longer ones. A `bpcc`, left out, does not
-    /// keep passing.
+    /// every one-byte suffix and longer ones. Every type of [`CHECKED`] is
+    /// tried, so one that keeps passing must be in [`KEEPS_PASSING`], and
+    /// one that does not, such as a `bpcc`, must not. A `jp2h` is read on
+    /// from its last whole child instead, and a `jP  ` or `ftyp` is refused
+    /// on its type alone, so no payload of those passes.
     #[test]
     fn a_box_whose_pass_is_kept_keeps_passing_with_bytes_more() {
         let [empty, full] = states();
@@ -923,7 +936,11 @@ mod tests {
         ];
         let mut extras: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
         extras.extend([vec![0; 7], vec![0xFF; 300], vec![1; 5000]]);
-        for kind in KEEPS_PASSING.iter().map(|kind| **kind).chain([*b"bpcc"]) {
+        let mut tried = Vec::new();
+        for kind in CHECKED.iter().map(|kind| **kind) {
+            if &kind == b"jp2h" {
+                continue;
+            }
             let mut kept = true;
             let mut passing = 0;
             for start in [empty.clone(), full.clone(), unmapped.clone()] {
@@ -947,9 +964,17 @@ mod tests {
                     }
                 }
             }
-            assert!(passing > 0, "{kind:?}: no payload passes");
+            if passing == 0 {
+                assert!(
+                    [b"jP  ", b"ftyp"].contains(&&kind),
+                    "{kind:?}: no payload passes"
+                );
+                continue;
+            }
             assert_eq!(kept, KEEPS_PASSING.contains(&&kind), "{kind:?}");
+            tried.push(kind);
         }
+        assert_eq!(tried, [*b"colr", *b"bpcc", *b"pclr", *b"cmap", *b"cdef"]);
     }
 
     /// [`read_last`] on a last box of length 0, cut at each length in
@@ -1069,9 +1094,9 @@ mod tests {
     /// alone: a box at another offset, of another type, or shorter than the
     /// one it was kept on is read from its start, and gives what a read
     /// with nothing kept gives. The walk after the codestream never goes
-    /// past such a box, and drops what it keeps with the rest of the walk,
-    /// so these keys guard a walk that the bytes fed only growing make
-    /// otherwise safe.
+    /// past such a box, and drops what it keeps with the rest of the walk.
+    /// As the bytes fed only grow, a walk never meets these cases, so the
+    /// keys are a guard.
     #[test]
     fn the_read_kept_of_a_last_box_is_for_that_box_alone() {
         let [empty, _] = states();

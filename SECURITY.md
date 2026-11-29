@@ -92,11 +92,23 @@ decode's peak plus the packet walks it keeps, at most twice the image's
 samples plus twice the walk of the largest tile walked so far (a change of
 region or reduction keeps that walk), plus up to twice the bytes fed (their
 `Vec` may hold twice their length in capacity) and a table of 24 bytes per
-tile index up to the highest seen, about 1.5 MiB for 65535 tiles. Once
-`header` has read a JP2 file, it also holds the walks past the boxes before
-the codestream, under 1 KiB, and 24 to 48 bytes for each box after the
-codestream that the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, the
-first `rreq`); it holds nothing of any other box (see "Work and memory" in
+tile index up to the highest seen, about 1.5 MiB for 65535 tiles. Between
+its calls, `header` also holds:
+
+- while the main header is cut short, what its segments read so far set,
+  about 13 MB at most;
+- for the tiles over a cap, about 140 bytes for each tile counted under its
+  own header and a byte for each other tile, plus a few hundred bytes;
+- once a call has walked the tile-parts for the decode's error, that walk's
+  heap: up to 14 bytes a tile of the grid, and the coding of each tile that
+  later tile-parts restate with headers that differ;
+- in a JP2 file, the walks past the boxes before the codestream, 752 bytes
+  and up to four error messages, and 24 to 48 bytes for each box after the
+  codestream that the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, the
+  first `rreq`). It holds nothing of any other box.
+
+The `IncrementalDecoder::header` rustdoc gives each of these in full (see
+also "Work and memory" in
 [`docs/incremental-decoding.md`](docs/incremental-decoding.md)).
 
 For input from a source you trust, `DecodeOptions` can raise these limits

@@ -774,12 +774,29 @@ impl Over {
 /// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. |
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
+/// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
 ///
 /// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
 /// the prefix it was kept for in a debug build, but neither makes a cache
 /// safe to reuse over other bytes. It is kept for one codestream, main
 /// header, selection and reduction; a call that reads another, as after a
 /// change of region, starts again.
+///
+/// # Memory
+///
+/// The parts hold, as the `IncrementalDecoder::header` rustdoc and
+/// `SECURITY.md` state them:
+///
+/// - [`KeptCut`]: what the main header's segments read so far set, about
+///   13 MB at most;
+/// - [`Kept`], [`KeptLargest`] and [`KeptEnd`]: about 140 bytes for each
+///   tile counted under its own header and a byte for each other tile,
+///   plus a few hundred bytes;
+/// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
+///   the coding of each tile that later tile-parts restate with headers
+///   that differ;
+/// - [`jp2::Walks`]: 752 bytes and up to four error messages, and 24 to 48
+///   bytes for each box after the codestream that the metadata reports.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.

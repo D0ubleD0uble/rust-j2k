@@ -468,8 +468,10 @@ impl IncrementalDecoder {
     /// million tile-parts, calls after each 256 KiB fed take 66 ms in all;
     /// with its tile 0 refused and read alone, calls after each 1 MiB fed
     /// take 170 ms. With tile 1's own header at fault as well they take
-    /// 1.3 ms: the walk stops at that header and is kept there, so a call
-    /// reads only the tile-part at fault.
+    /// 1.8 ms: the walk stops at that header and is kept there, so a call
+    /// reads only the tile-part at fault, and the count under the largest
+    /// cap that decides to hold the fault passes on the main header alone,
+    /// so it runs once.
     /// The walk of the tile-parts and the counts of the tiles' own headers,
     /// about 140 bytes for each tile counted under its own header and a
     /// byte for each other tile, plus a key of the main header (not a copy
@@ -477,20 +479,23 @@ impl IncrementalDecoder {
     /// they depend on the selection and the reduction. Where a call checks
     /// a stop against the count under the largest cap, that count goes on
     /// from the same kept walk and counts, and its answer is kept until the
-    /// options change, while the codestream ends at the same place
-    /// (its `EOC`, or with no end found yet the end of the bytes fed), so
-    /// bytes after the `EOC` do not count it again; the walk that finds
-    /// that place is kept with it, a few dozen bytes, over a change of
-    /// options. The walk for the decode's error, once it has run, is kept
-    /// over a change of options, as it depends on none of them, with its
-    /// heap as `read_header_with` documents it (up to 14 bytes a tile of
-    /// the grid, and the coding of each tile that later tile-parts restate
-    /// with headers that differ). For the tiles, nothing is
-    /// kept for a file whose tiles' sizes show them within the caps;
-    /// otherwise a few hundred bytes, plus the counts above. In a JP2 file
-    /// the walks past the boxes before the codestream are kept from the
-    /// first call, a change of options included, for as long as the
-    /// decoder lives: a few hundred bytes, and a record of 24 bytes for
+    /// options change, for where the codestream ends (its `EOC`, or with no
+    /// end found yet the end of the bytes fed), so bytes after the `EOC` do
+    /// not count it again. A count that passes with no tile read over a cap
+    /// under the main header reads no tile-part, so its answer is kept for
+    /// any end, and the calls after it neither count again nor walk to the
+    /// codestream's end. The walk that finds where the codestream ends is
+    /// kept with it, a few dozen bytes, over a change of options. The walk
+    /// for the decode's error, once it has run, is kept over a change of
+    /// options, as it depends on none of them, with its heap as
+    /// `read_header_with` documents it (up to 14 bytes a tile of the grid,
+    /// and the coding of each tile that later tile-parts restate with
+    /// headers that differ). For the tiles, nothing is kept for a file
+    /// whose tiles' sizes show them within the caps; otherwise a few
+    /// hundred bytes, plus the counts above. In a JP2 file the walks past
+    /// the boxes before the codestream are kept from the first call, a
+    /// change of options included, for as long as the decoder lives: 752
+    /// bytes and up to four error messages, and a record of 24 bytes for
     /// each box after the codestream that the metadata reports, held in a
     /// list that grows by doubling, so up to 48 bytes such a box. On a file
     /// of a million 8-byte `xml ` boxes after its codestream that is 25 MB,
