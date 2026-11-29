@@ -98,7 +98,8 @@ its calls, `header` also holds:
 - while the main header is cut short, what its segments read so far set,
   about 13 MB at most;
 - for the tiles over a cap, about 140 bytes for each tile counted under its
-  own header and a byte for each other tile, plus a few hundred bytes;
+  own header and up to 9 bytes for each other tile, plus a few hundred
+  bytes;
 - once a call has walked the tile-parts for the decode's error, that walk's
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;

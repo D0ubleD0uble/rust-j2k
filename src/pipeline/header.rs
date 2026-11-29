@@ -790,7 +790,7 @@ impl Over {
 /// - [`KeptCut`]: what the main header's segments read so far set, about
 ///   13 MB at most;
 /// - [`Kept`], [`KeptLargest`] and [`KeptEnd`]: about 140 bytes for each
-///   tile counted under its own header and a byte for each other tile,
+///   tile counted under its own header and up to 9 bytes for each other tile,
 ///   plus a few hundred bytes;
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers

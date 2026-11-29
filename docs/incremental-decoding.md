@@ -364,41 +364,40 @@ walk starts again.
 
 `header` keeps what its last call found for the tiles over a cap under the
 main header, in `pipeline::header::HeaderCache`: the walk of the tile-parts,
-where it stopped, the first tile-part offset of each tile it reached, and
-the counts of each tile's own header once that tile-part is whole. A later
-call goes on from there, so the calls after each feed read each `SOT` about
-once in all. Once the main header is whole, each call also parses it
-again, and in a JP2 file reads the boxes before the codestream again. The
-walk of the segment and tile-part lengths that finds where the codestream
-ends (`jp2::after::codestream_end_from`) and the walk of the boxes after it
-(`jp2::boxes::walk_after_codestream_kept`) go on from where the last call
-left them, in `jp2::Walks`. The walk after the codestream reads each whole
-header box there (`colr`, `jp2h` and the others OpenJPEG checks) once, as it
-reaches it, into what OpenJPEG's check of them gives so far, one for each
-setting of `raw_channels` (`jp2::after::fold`), and keeps no record of it.
-It keeps a record, of 24 bytes, of each box the metadata reports (`xml `,
-`jp2i`, `uinf`, a `uuid` of 16 bytes or more, the first `rreq`), which each
-call copies into the header's metadata, and nothing of any other box. Where
-the `jp2c` box is longer than its codestream, the metadata reads the boxes
-after the box, so only that walk keeps those records, and the walk after the
-codestream keeps none. The list of header boxes the walk hands to
-`jp2::after::fold` is taken by it with its room, so nothing is held of them
-after the call. A last box of length 0 runs to the end of the bytes fed, so
-each call reads it, from where the last call stopped (`jp2::after::OpenRead`,
-kept with the walk): a `jp2h` there is read on from its last whole child,
-with the state its whole children left, and a `colr`, `pclr`, `cmap` or
-`cdef` that passed is not read again, as each reads a head of the box that
-its first bytes fix and passes whatever follows. A `bpcc`, which must hold
-one byte for each component, and every other type are checked on their
-first 258 bytes at most. That bounds the check, not the copy: such a box of a
-type the metadata reports is copied whole into each header returned, so the
-calls after each feed cost about the square of its size. Fed 4 KiB at a time,
-16 MiB of a last `xml ` box take 11 s over 4097 calls (`uuid` 3.2 s,
-`jp2i` 2.5 s). A caller who feeds such a file in small pieces can call
-`header` less often. So a call costs the main header (`PPM` data
-included), the boxes before the codestream, the copy of the boxes after it
-that the metadata reports, and the child of a last `jp2h` of length 0 that
-the input ends inside, plus the tile-parts, boxes and children fed since.
+where it stopped, the first tile-part offset of each tile it reached, and the
+counts of each tile's own header once that tile-part is whole. A later call
+goes on from there, so the calls after each feed read each `SOT` about once in
+all. Once the main header is whole, each call also parses it again, and in a
+JP2 file reads the boxes before the codestream again. The walk of the segment
+and tile-part lengths that finds where the codestream ends
+(`jp2::after::codestream_end_from`) and the walk of the boxes after it
+(`jp2::boxes::walk_after_codestream_kept`) go on from where the last call left
+them, in `jp2::Walks`. The walk after the codestream reads each whole header
+box there (`colr`, `jp2h` and the others OpenJPEG checks) once, as it reaches
+it, into what OpenJPEG's check of them gives so far, one for each setting of
+`raw_channels` (`jp2::after::fold`), and keeps no record of it. It keeps a
+record, of 24 bytes, of each box the metadata reports (`xml `, `jp2i`, `uinf`,
+a `uuid` of 16 bytes or more, the first `rreq`), which each call copies into
+the header's metadata, and nothing of any other box. Where the `jp2c` box is
+longer than its codestream, the metadata reads the boxes after the box, so
+only that walk keeps those records, and the walk after the codestream keeps
+none. The list of header boxes the walk hands to `jp2::after::fold` is taken
+by it with its room, so nothing is held of them after the call. A last box of
+length 0 runs to the end of the bytes fed, so each call reads it, from where
+the last call stopped (`jp2::after::OpenRead`, kept with the walk): a `jp2h`
+there is read on from its last whole child, with the state its whole children
+left, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again, as
+each reads a head of the box that its first bytes fix and passes whatever
+follows. A `bpcc`, which must hold one byte for each component, and every
+other type are checked on their first 258 bytes at most. That bounds the
+check, not the copy: such a box of a type the metadata reports is copied whole
+into each header returned, so the calls after each feed cost about the square
+of its size. Fed 4 KiB at a time, 16 MiB of a last `xml ` box take 11 s over
+4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s). A caller who feeds such a file in
+small pieces can call `header` less often. So a call costs the main header
+(`PPM` data included), the boxes before the codestream, the copy of the boxes
+after it that the metadata reports, and the child of a last `jp2h` of length 0
+that the input ends inside, plus the tile-parts, boxes and children fed since.
 While the bytes fed end before the main header is whole, a call goes on from
 where the last one stopped instead, in `pipeline::header::KeptCut`: after the
 last whole box before a JP2 file's `jp2c`, and after the main header's last
@@ -421,28 +420,30 @@ that of a last tile-part whose `Psot` is 0, which is never whole. The tiles it
 learned of are charged the read's budget again, as a read from the start
 charges them, so each call gives what `read_header_with` gives with `strict`
 off on the same bytes. It keeps about 140 bytes for each tile counted under
-its own header and a byte for each other tile, and a key of the main header
-(two integers), not a copy. A file whose tiles' sizes show them within the
-caps keeps nothing of the tiles; any other keeps a few hundred bytes, plus the
-per-tile counts. Where a call checks a stop against the count under the
-largest cap (the hold rule above), that count goes on from the same kept walk
-and counts, as nothing kept depends on the cap, and its answer is kept for
-where the codestream ends: at its `EOC`, or, with no end found yet, at the end
-of the bytes fed. The count reads nothing past the `EOC`, so bytes after it,
-in a raw codestream or a JP2 file, reuse the answer; a codestream that grows
-counts again. A count that passes with no tile read over a cap under the main
-header reads no tile-part, so its answer holds whatever follows the main
-header: it is kept for any end, and the calls after it neither count again nor
-walk to the codestream's end. The walk that finds where it ends is kept with
-it (`HeaderCache::end`), a few dozen bytes, over a change of options. What it
-keeps of the tiles is for one selected area and reduction, and a change of
-options drops it. The JP2 walks are kept from the first call on a JP2 file, a
-change of options included, for as long as the decoder lives: 752 bytes
-(`size_of::<jp2::Walks>()`) and up to four error messages, plus the records
-above, held in lists that grow by doubling, so up to 48 bytes for each box the
-metadata reports. A million 8-byte `xml ` boxes after the codestream keep 25
-MB, three bytes for each byte of them, and each header returned holds a copy
-of each of those boxes as well.
+its own header and up to 9 bytes for each other tile: a byte for each tile of
+the grid, and 8 for each tile up to the last one the selection reads, where
+the walk notes where its first tile-part starts (about 576 KiB at 65535
+tiles), and a key of the main header (two integers), not a copy. A file whose
+tiles' sizes show them within the caps keeps nothing of the tiles; any other
+keeps a few hundred bytes, plus the per-tile counts. Where a call checks a
+stop against the count under the largest cap (the hold rule above), that count
+goes on from the same kept walk and counts, as nothing kept depends on the
+cap, and its answer is kept for where the codestream ends: at its `EOC`, or,
+with no end found yet, at the end of the bytes fed. The count reads nothing
+past the `EOC`, so bytes after it, in a raw codestream or a JP2 file, reuse
+the answer; a codestream that grows counts again. A count that passes with no
+tile read over a cap under the main header reads no tile-part, so its answer
+holds whatever follows the main header: it is kept for any end, and the calls
+after it neither count again nor walk to the codestream's end. The walk that
+finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
+over a change of options. What it keeps of the tiles is for one selected area
+and reduction, and a change of options drops it. The JP2 walks are kept from
+the first call on a JP2 file, a change of options included, for as long as the
+decoder lives: 752 bytes (`size_of::<jp2::Walks>()`) and up to four error
+messages, plus the records above, held in lists that grow by doubling, so up
+to 48 bytes for each box the metadata reports. A million 8-byte `xml ` boxes
+after the codestream keep 25 MB, three bytes for each byte of them, and each
+header returned holds a copy of each of those boxes as well.
 
 ## Changing the options
 

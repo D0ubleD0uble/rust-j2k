@@ -111,29 +111,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     bytes for each component, and 24 to 48 bytes for each `PPM` segment,
     about 13 MB at most.
   - Once the main header is whole, each call parses it again. The decoder
-    keeps a key of it, not a copy. In a JP2 file a call also reads the
-    boxes before the codestream again, goes on with the walk to the
-    codestream's end and the walk of the boxes after it from where the
-    last call left them, reads each header box after the codestream once,
-    and copies the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
-    `uinf` and the first `rreq`). The decoder keeps the walks past the
-    boxes before the codestream, with 24 to 48 bytes for each box after
-    the codestream that the metadata reports, for as long as it lives, a
-    change of options included, and nothing of the other boxes there. A
-    last box of length 0 after the codestream runs to the end of the
-    bytes fed: a `jp2h` there is read on from its last whole child, and a
-    `colr`, `pclr`, `cmap` or `cdef` that passed is not read again. Any
-    other box there, or one of those four that has not passed, is checked
-    on at most its first 258 bytes. That bounds the check, not the copy:
-    such a box of a type the metadata reports is copied whole into each
-    header returned, so fed 4 KiB at a time, 16 MiB of a last `xml ` box
-    take 11 s over 4097 calls. A caller who feeds such a file in small
-    pieces can call `header` less often. Fed 4 KiB at a time, a file with such
-    a `jp2h` of a million 8-byte children takes about 50 ms in all (#756,
-    #758).
+    keeps a key of it, not a copy. In a JP2 file a call also reads the boxes
+    before the codestream again, goes on with the walk to the codestream's
+    end and the walk of the boxes after it from where the last call left
+    them, reads each header box after the codestream once, and copies the
+    boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the first
+    `rreq`). The decoder keeps the walks past the boxes before the
+    codestream, with 24 to 48 bytes for each box after the codestream that
+    the metadata reports, for as long as it lives, a change of options
+    included, and of the other boxes there nothing but, for a last box of
+    length 0, a fixed record of where its read stopped. A last box of length
+    0 after the codestream runs to the end of the bytes fed: a `jp2h` there
+    is read on from its last whole child, and a `colr`, `pclr`, `cmap` or
+    `cdef` that passed is not read again. Any other box there, or one of
+    those four that has not passed, is checked on at most its first 258
+    bytes. That bounds the check, not the copy: such a box of a type the
+    metadata reports is copied whole into each header returned, so fed 4 KiB
+    at a time, 16 MiB of a last `xml ` box take 11 s over 4097 calls. A
+    caller who feeds such a file in small pieces can call `header` less
+    often. Fed 4 KiB at a time, a file with such a `jp2h` of a million
+    8-byte children takes about 50 ms in all (#756, #758).
   - For the tiles over a cap, the decoder keeps the walk of the
-    tile-parts and the counts of the tiles' own headers, about 140 bytes
-    for each tile counted under its own header and a byte for each other
+    tile-parts and the counts of the tiles' own headers, about 140 bytes for
+    each tile counted under its own header and up to 9 bytes for each other
     tile, until the options change. It also keeps the walk for the
     decode's error for the tile-parts, over a change of options too. So
     the calls after each feed walk the tile-parts about once in all: a

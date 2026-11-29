@@ -320,9 +320,11 @@ fn header_after_each_feed_of_a_last_box_of_length_0_costs_about_one_walk() {
 /// A last box of length 0 after the codestream that the metadata reports
 /// (`xml `, `uuid`, `jp2i`) is copied whole into each header a call
 /// returns, so the calls after each feed cost about the square of its
-/// size. This pins that bound, each call no dearer than one read of the
-/// whole file, so it does not grow unseen. A caller who feeds such a file
-/// in small pieces can call `header` less often.
+/// size: a call copies the bytes fed so far, about half the file on
+/// average, so the calls take about 0.4 to 0.5 of one read of the whole
+/// file each. The test fails at 0.75, both sides timed in the same run, so
+/// a second copy of the box in each call (about 0.9) fails it. A caller
+/// who feeds such a file in small pieces can call `header` less often.
 #[test]
 #[ignore = "builds files of 16 MiB and takes seconds; run in release"]
 fn header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call() {
@@ -343,7 +345,9 @@ fn header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call() {
     {
         let over: Vec<_> = times
             .iter()
-            .filter(|(_, calls, spent, once)| *spent >= u32::try_from(*calls).unwrap() * *once)
+            .filter(|(_, calls, spent, once)| {
+                *spent * 4 >= *once * 3 * u32::try_from(*calls).unwrap()
+            })
             .collect();
         assert!(over.is_empty(), "{over:?}");
     }
