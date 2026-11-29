@@ -2496,6 +2496,45 @@ mod tests {
         codestream
     }
 
+    /// A count that stops at its budget did not pass on the main header
+    /// alone, though no tile it read is over a cap under the main header:
+    /// the tiles past the budget are left to the decode's parse, which
+    /// reads the tile-parts. Under the default cap each tile of
+    /// [`budget_then_tile_part_fault`] is over the bound its size shows,
+    /// and within the caps once counted, so the count charges the budget
+    /// for each and stops there, over no tile. Under the largest cap its
+    /// size shows each within, and the count passes on the main header.
+    #[test]
+    fn a_count_that_stops_at_its_budget_is_not_on_the_main_header_alone() {
+        let bytes = budget_then_tile_part_fault();
+        let parsed = codestream::parse_header(&bytes).expect("the main header parses");
+        let options = DecodeOptions::default().with_strict(false);
+        let selection = window::select(&parsed.header.siz, &options).expect("the selection");
+        let cap = samples::cap(&options.sample_limit, bytes.len());
+        let count = |cap| {
+            let (counted, main_alone) = count_geometry(
+                &bytes,
+                &parsed,
+                &selection,
+                0,
+                cap,
+                false,
+                None,
+                &mut Faults::default(),
+            );
+            (format!("{counted:?}"), main_alone)
+        };
+        assert_eq!(count(cap), ("Ok(false)".to_string(), false));
+        #[cfg(target_pointer_width = "64")]
+        {
+            let largest = samples::Cap {
+                allowed: samples::ADDRESSABLE_SAMPLES,
+                ..cap
+            };
+            assert_eq!(count(largest), ("Ok(true)".to_string(), true));
+        }
+    }
+
     /// The same as a raw codestream, with a byte more after its `EOC` at
     /// each call: the count under the largest cap is keyed on where the
     /// tile-parts close, not on the length of the input ([`Extent`]), so it
