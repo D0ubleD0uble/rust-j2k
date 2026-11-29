@@ -1021,11 +1021,11 @@ struct KeptLargest {
 }
 
 impl KeptLargest {
-    /// Whether this was kept for what `key` is for: for any extent, or for
-    /// `key`'s.
+    /// Whether this was kept for what `key` is for. A `key` with no extent
+    /// asks for a count kept for any.
     fn is_for(&self, key: &KeptLargest) -> bool {
         self.start == key.start
-            && (self.extent.is_none() || self.extent == key.extent)
+            && self.extent == key.extent
             && self.main == key.main
             && self.area == key.area
             && self.reduction == key.reduction
