@@ -8,7 +8,10 @@
 //! keeps what the incremental decoder reads again as its input grows. `meter`
 //! holds the work bounds that the decodes of one incremental decoder share.
 //! `checks` holds the option and format checks that `decode` and `header` both
-//! run, so neither depends on the other.
+//! run, and `hold` the rule both follow for when a read of a stream that may
+//! still grow holds an error. The dependency runs one way: `decode` reads a
+//! JP2 file's boxes through `header`'s `read_jp2_prefix`, and `header` does
+//! not depend on `decode`.
 //!
 //! The types here flow *between* stages, so they live apart from any one stage
 //! that happens to produce them. The coefficient pyramid ([`Band`],

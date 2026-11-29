@@ -917,6 +917,41 @@ bytes: cut inside `xml`, which starts no type the decode checks there,
 `header` held the refusal no byte changes. Both are synthetic, so they
 have no license restriction.
 
+`incremental/header_split_liftable_tile_before_address_space_colr_lbox0.seed`
+(304 bytes, SHA-256
+`4279c1d747b88c82bad5120a69c821b56beb94f8a57d95b3f05915d5c523a12d`) was
+written out by a one-off test for #759. It holds control bytes
+`13 00 00 00 00 00 00 00 00 00 00 00` (reduction 19, strict off, the
+default limit, the whole image), then the file of
+`a_liftable_tile_before_one_past_the_address_space()` in
+`tests/header_split_sample_limit.rs`: four tiles, tile 0 over the default
+cap on code-blocks, which more bytes lift, and tile 3 past the address
+space, ending in a passing `colr` of length 0. `header` holds tile 0's
+refusal there, as that `colr` can still be read on. With `header` giving
+a size-limit refusal more bytes lift before the walk after the codestream
+is final (`src/pipeline/hold.rs`, the `lifts_with_bytes` branch of
+`Hold::gives` made `true`), the oracle fails on it at 292 of 292 bytes.
+It is synthetic, so it has no license restriction.
+
+`incremental/header_split_far_tile_part_refused_reduction.seed` (822
+bytes, SHA-256
+`eba75d741cb501c79670194b56ba9a4d0279a97b84f98b9fd7dc9402b8c057ae`) is
+the input a 60 s `header_split` run found for #759, committed as the
+fuzzer wrote it. It holds control bytes
+`00 00 00 00 00 00 01 02 00 00 00 00`, then `jp2_sycc_420_tiled.jp2`
+with one byte changed: byte 204 of the file, the high byte of the first
+tile-part's `Psot`, is `04`, not `00`, so that tile-part runs 67108929
+bytes, far past the 733-byte `jp2c` box. At 638
+bytes a reduction of 2 is in force, and `header` gives the
+`InvalidOptions` refusal, which no suffix changes. The oracle's check of a
+given error against suffixes failed there while it also tried the input
+`replaceable` stands in with for a first tile-part too long to complete:
+with that tile-part dropped, the read meets the `EOC` before any
+tile-part instead. The check of a given error now leaves that stand-in
+(`Completion::FarFirstPart`) out (`replaces_a_given_error`). It derives from
+`jp2_sycc_420_tiled.jp2`, so it has that fixture's provenance and
+license.
+
 ### Retry ladder fixtures
 
 `retry_ladder/tile_precincts.j2k` (98 bytes, SHA-256

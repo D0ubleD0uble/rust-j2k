@@ -443,20 +443,23 @@ error, and `None` where that read finds the main header incomplete (compared
 by `Debug` text). On one feed in five a second call must give the same again.
 The oracle, in `tests/support/header_oracle.rs`, checks both sides of a call
 that differs: the header where the read gives an error needs bytes that can
-change it, and an error given must be the one the read gives under the
-largest sample limit more bytes bring (`held::grown`), but for a size-limit
-refusal more bytes lift. `tests/header_split_seeds.rs` replays every
-committed `header_split_*.seed` through it in `cargo test`.
+change it. An error given must be the one the read gives under the largest
+sample limit more bytes bring (`held::grown`) and, in a JP2 file, one that
+no suffix the oracle trusts for that changes (`replaces_a_given_error`). A
+size-limit refusal more bytes lift must instead come no sooner than
+`docs/stability.md` says (`liftable_given_in_time`).
+`tests/header_split_seeds.rs` replays every committed `header_split_*.seed`
+through it in `cargo test`.
 
 The first 12 bytes are control bytes and the rest is the file: the reduction
-(0 to 2), `strict` (the oracle reads with it off, as `header()` documents), the
-sample limit (`Default`, `Raised`, `Unlimited` or `AtMost`), the region (the
-whole image, a tile or a window), `ColorOutput::Srgb`, raw channels, a
-component subset and a layer cap, then six bytes that seed the sizes of the
-pieces (about 24 on average, so a tile-part is often cut in the middle) and
-the changes of the region, the reduction and the layer cap between them. A
-change the decoder refuses leaves the options as they were, and the oracle
-reads them back from the decoder.
+(mod 34, past the 32 levels a component can have), `strict` (the oracle reads
+with it off, as `header()` documents), the sample limit (`Default`, `Raised`,
+`Unlimited` or `AtMost`), the region (the whole image, a tile or a window),
+`ColorOutput::Srgb`, raw channels, a component subset and a layer cap, then
+six bytes that seed the sizes of the pieces (about 24 on average, so a
+tile-part is often cut in the middle) and the changes of the region, the
+reduction and the layer cap between them. A change the decoder refuses leaves
+the options as they were, and the oracle reads them back from the decoder.
 
 Random bytes seldom reach a tile over a cap under the main header, which is
 what the cache is for, so seed it with `scripts/gen-header-split-seeds.py`:
@@ -681,6 +684,7 @@ cargo +nightly fuzz run tile_body -- -dict=fuzz/j2k.dict -max_total_time=1800 -r
 | 2026-11-27 | `header_split`, `jp2_boxes` and `incremental_decode` with a `colr` of length 0 after the codestream that the decode passes taken as passing whatever follows (#735) | `header_split`: the README's seeding (140 inputs, the two #735 seeds among them), `j2k.dict`; `jp2_boxes`: `gen-jp2-fuzz-seeds.py` (162 seeds), `jp2.dict`; `incremental_decode`: the README's seeding (136 inputs), `j2k.dict`; `-seed=7` | `header_split` 61 s, 11 168 runs; `jp2_boxes` 61 s, 53 828 runs; `incremental_decode` 73 s, 2 546 runs; `nice -n 19`, one job at a time; the 1-minute load was 2 to 5 | no failure, and every `header_split_*.seed` replays clean. On replay, `main`'s target fails on both new seeds at 2999 bytes. With `Cap::grows` taking an `AtMost` cap as growing, the `AtMost` seed fails on replay; with it taking a cap at the address space as growing, the `Unlimited` seed fails. With the default limit taken as fixed, no seed fails (`header` then gives what `read_header_with` gives), and `tests/header_split_sample_limit.rs` fails |
 | 2026-11-27 | `header_split` and `incremental_decode` with `header` giving a stop of the tile count at once where the count under a cap at the address space still meets it (#740) | `header_split`: the README's seeding (140 inputs); `incremental_decode`: the README's seeding (136 inputs); `j2k.dict`; `-seed=7` | every seed replayed clean first; then `header_split` 61 s, 8 820 runs; `incremental_decode` 69 s, 808 runs; `nice -n 19`, one job at a time; the 1-minute load was 6 to 7 | no failure. The target's reduction is at most 2, so it cannot reach the issue's repro (a reduction of 19); `tests/header_split_sample_limit.rs` covers it and the stop at the budget |
 | 2026-11-28 | `header_split` with the two-sided oracle of `tests/support/header_oracle.rs`, and `incremental_decode`, with one hold rule for `header` in every file shape (#749) | `header_split`: the README's seeding (140 inputs); `incremental_decode`: the README's seeding (136 inputs); `j2k.dict`; `-seed=7` | every seed replayed clean first; then `header_split` 61 s, 10 661 runs (174 exec/s); `incremental_decode` 64 s, 1 851 runs; `nice -n 19`, one job at a time; the 1-minute load was 2 to 3.5 | no failure. On `main`'s decoder the oracle fails on `header_split_lbox0_after_codestream_tile_part_fault.seed` at 2999 bytes, which the old one-sided oracle passed |
+| 2026-11-28 | `header_split` with its oracle checking a given error against suffixes, and a size-limit refusal more bytes lift against the input's close (#759) | the README's seeding (144 inputs); `j2k.dict`; `-seed=7` | every seed replayed clean first; then `header_split` about 30 s to a failure, and, after the fix, 61 s, 7 062 runs; `nice -n 19`, one job at a time; the 1-minute load was 7 to 20 | one oracle false alarm, at 638 of 810 bytes: the suffix check tried `replaceable`'s stand-in for a tile-part too long to complete, whose dropped tile-part brings a fault of its own. The check now leaves that stand-in out; the input is committed as `header_split_far_tile_part_refused_reduction.seed`. After the fix, no failure. After review, with only the stand-in that drops the first tile-part left out (`Completion::FarFirstPart`): the 1 067 inputs kept replayed clean, then 61 s, 8 121 runs, no failure |
 
 A crash is written to `fuzz/artifacts/decode/`. Reproduce and minimize it with:
 

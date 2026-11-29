@@ -11,10 +11,17 @@
 //!   enough to raise the sample limit, read here as the prefix under the
 //!   largest limit such bytes bring ([`grown`]).
 //! - **A given error is one no byte changes.** Where `header` gives an
-//!   error, it is what `read_header_with` gives on the prefix, and, but for
-//!   a size-limit refusal more bytes lift (`docs/stability.md`), what it
-//!   gives on the prefix under [`grown`] too: a longer input that raises
-//!   the limit does not take it away.
+//!   error, it is what `read_header_with` gives on the prefix. Unless it is
+//!   a size-limit refusal more bytes lift ([`liftable`]), it is also what
+//!   that read gives on the prefix under [`grown`], so a longer input that
+//!   raises the limit does not take it away, and, in a JP2 file, no suffix
+//!   [`replaceable`] trusts for that changes it
+//!   ([`replaces_a_given_error`]). A size-limit refusal more bytes lift may
+//!   be given before bytes lift it (`docs/stability.md`), but only where
+//!   `header` gives it ([`liftable_given_in_time`]): one of the image's
+//!   samples once the main header is in, and one of a tile, or of the sRGB
+//!   step, only once the input closes or the walk after the codestream is
+//!   final.
 //!
 //! The second side is what makes every hold the decoder gets wrong through
 //! the sample limit fail here, in whatever file shape: a raw codestream,
@@ -29,7 +36,7 @@
 use super::held::{self, grown, lifted_by_bytes, same_error};
 use super::inconsistent::checked;
 use super::pieces::{Change, Feed, Pieces};
-use super::replaceable::replaceable;
+use super::replaceable::{replaceable, replaces_a_given_error};
 use rust_j2k::{
     ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind, Raise, Region,
     SampleLimit, Window, read_header_with,
@@ -76,6 +83,10 @@ pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
 /// limit or a tile cap under a limit that grows with the input. `header`
 /// may give it before more bytes lift it (`docs/stability.md`), and
 /// `refine` waits on it as `Waiting::SampleLimit`.
+///
+/// A copy of the crate's `pipeline::meter::lifts_with_bytes`, which is
+/// private and decides which refusals `header` treats so: a fault the two
+/// share is not seen here.
 pub fn liftable(error: &Error) -> bool {
     matches!(
         error,
@@ -85,6 +96,44 @@ pub fn liftable(error: &Error) -> bool {
                 LimitKind::Samples | LimitKind::TileCodeBlocks | LimitKind::TilePrecincts
             ) && matches!(limit.retry_with(), Some(Raise::Raised(_) | Raise::Unlimited))
     )
+}
+
+/// Whether `header` may give `error`, a size-limit refusal more bytes lift
+/// ([`liftable`]), on `prefix` under `lenient`, by `docs/stability.md`:
+///
+/// - a `Samples` refusal of the image, of no tile and also given with the
+///   color as coded, as soon as the main header is in;
+/// - a refusal of a tile once the tile-parts close at the `EOC` and no box
+///   after the codestream can still be read ([`held::closes`]), or the
+///   walk there is final ([`held::after_final`]): not after a `colr` of
+///   length 0, which can still be read on;
+/// - a refusal of the sRGB step the same way, where the JP2 codestream
+///   closes at its `EOC` ([`held::jp2_codestream_closes`]). Where it does
+///   not, the decoder also takes the walk as final where the tile-part
+///   chain is broken on bytes in or ends at a `Psot` of 0
+///   (`jp2::AfterBoxes::Final`), which this file does not model, so that
+///   case is not checked.
+///
+/// This is the rule `Hold::gives` (`src/pipeline/hold.rs`) follows for
+/// such a refusal, found from the bytes here rather than from the
+/// decoder's facts of the file.
+pub fn liftable_given_in_time(error: &Error, prefix: &[u8], lenient: &DecodeOptions) -> bool {
+    let Error::Limit(limit) = error else {
+        return false;
+    };
+    let settled = || held::closes(prefix) || held::after_final(prefix);
+    if limit.refused_at().is_some() {
+        return settled();
+    }
+    let of_the_image = limit.kind() == LimitKind::Samples
+        && matches!(
+            checked(read_header_with(
+                prefix,
+                &lenient.clone().with_color(ColorOutput::AsCoded)
+            )),
+            Err(as_coded) if same_error(error, &as_coded)
+        );
+    of_the_image || !held::jp2_codestream_closes(prefix) || settled()
 }
 
 /// Check `got`, what `header()` gave on `prefix` under `options`, against
@@ -101,9 +150,11 @@ pub fn liftable(error: &Error) -> bool {
 /// error needs such a suffix too: a fault in a box of length 0 before the codestream that more bytes
 /// do not change, such as one of a whole child of a `jp2h`, is final.
 ///
-/// A given error must be the oracle's, and, unless [`liftable`], the one
-/// `read_header_with` gives on `prefix` under [`grown`]. Returns what the
-/// oracle gives.
+/// A given error must be the oracle's. Unless [`liftable`], it must also be
+/// the one `read_header_with` gives on `prefix` under [`grown`], and, in a
+/// JP2 file, one no suffix changes (not [`replaces_a_given_error`]). Where
+/// [`liftable`], it must be given in time ([`liftable_given_in_time`]).
+/// Returns what the oracle gives.
 #[track_caller]
 pub fn check(
     got: &Result<Option<Header>, Error>,
@@ -114,13 +165,23 @@ pub fn check(
     let want = oracle(prefix, options);
     let lenient = options.clone().with_strict(false);
     if let Err(error) = got {
-        if !liftable(error) {
+        if liftable(error) {
+            assert!(
+                liftable_given_in_time(error, prefix, &lenient),
+                "{at}: header gave {error:?}, a size-limit refusal more bytes lift, \
+                 before the input closes"
+            );
+        } else {
             let longer = checked(read_header_with(prefix, &grown(&lenient)));
             assert!(
                 matches!(&longer, Err(longer) if same_error(error, longer)),
                 "{at}: header gave {error:?}, which a longer input that raises the sample \
                  limit takes away: under the largest such limit read_header_with gives \
                  {longer:?}"
+            );
+            assert!(
+                prefix.starts_with(&[0xFF, 0x4F]) || !replaces_a_given_error(prefix, options),
+                "{at}: header gave {error:?}, which a suffix of the JP2 file changes"
             );
         }
     }
