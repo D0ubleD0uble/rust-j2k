@@ -367,17 +367,20 @@ The JP2 box walk keeps a 24-byte record (a type and a slice of the input) for
 each top-level box before the codestream that the metadata reports (`xml `,
 `uuid`, `jp2i`, `uinf` and the first `rreq`), for each `jp2h` child it reads
 (`colr`, `bpcc`, `pclr`, `cmap`, `cdef`, `res `), and for each box after the
-codestream, which OpenJPEG's walk there reads. Other boxes before the
-codestream are skipped without a record. The records are let go before any
-tile is read.
+codestream that the metadata reports (the same types as before it, `uuid`
+only from 16 bytes of payload) or that OpenJPEG's walk there reads (`jP  `,
+`ftyp`, `jp2h`, `colr`, `bpcc`, `pclr`, `cmap` and `cdef`). Other boxes, before
+or after the codestream, are stepped over without a record: 16 MiB of 8-byte
+unknown boxes after the `jp2c` peaks at the baseline. The records are let go
+before any tile is read.
 
 The image's metadata keeps an entry for each `xml `, `uuid`, `jp2i`, `uinf`
 and `colr` box, through the decode and after it, with a copy of its payload
 (a `Payload`): 24 bytes for an `xml ` or `jp2i` box, 32 for a `colr`, 40 for a
 `uuid` and 56 for a `uinf`, in lists of blocks of 64 entries. A payload of up
 to 15 bytes is held in the entry. The longer ones up to 4 KiB that a read
-copies go in one allocation, behind one 16-byte header, and a longer one has
-its own. So a box costs its entry and the bytes of its payload past 15, and
+copies go in one allocation, behind one 16-byte header (8 on a 32-bit
+target), and a longer one has its own. So a box costs its entry and the bytes of its payload past 15, and
 the smallest box costs the most for its size: an 8-byte `xml ` box (no
 payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one 2.7,
 an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid` 1.6.
@@ -390,10 +393,11 @@ color space that share it. These sizes are those of a 64-bit target. On a
 While the boxes are read, the walk's record of 24 bytes a box, in a list
 that grows by doubling, comes on top, and the lists are built as the
 records are read, so the boxes peak at up to about 8 bytes for each byte of
-them, measured. A `jp2c` box longer than its codestream that holds a whole
-box after its `EOC` makes the walk from the codestream's end step through
-that box and on past the `jp2c` box, and the walk from the box's end record
-the same boxes again: 24 more bytes for each.
+them, measured. A `jp2c` box longer than its codestream makes two walks,
+one from the codestream's end and one from the `jp2c` box's end, so the
+boxes past the `jp2c` box are stepped over twice. Their records are not
+doubled: the first walk keeps only the boxes OpenJPEG reads and the second
+only those the metadata reports, and a box of either kind is kept once.
 
 Measured on `tests/fixtures/jp2_sycc_422_even.jp2` (390 bytes) with 16 MiB of
 boxes added, all of one shape. Each file was decoded once by a release program
@@ -403,7 +407,9 @@ less its resident set before, so it leaves out the input, which the peak
 includes. The zeros row is the baseline. "Before #769" is the same program
 built on the parent commit, when each payload was a `Vec<u8>` (24 bytes) and
 the color space held its own copy of an ICC profile; the 1-minute load was
-about 2, and 1 to 9 for the "now" columns. All figures are in MiB.
+about 2, and 1 to 9 for the "now" columns. The rows of boxes after the
+`jp2c` were measured again on the current tree, at a load of 5 to 6. All
+figures are in MiB.
 
 | Padding (box size) | Peak before #678 | Peak before #769 | Peak now | Held before #769 | Held now |
 | ------------------ | ---------------- | ---------------- | -------- | ---------------- | -------- |
@@ -411,7 +417,10 @@ about 2, and 1 to 9 for the "now" columns. All figures are in MiB.
 | `xml ` after `jp2c` (8 bytes, empty) | 162.6 | 114.6 | 116.3 | 48.8 | 50.5 |
 | `xml ` after `jp2c` (9 bytes) | 203.4 | 160.6 | 105.4 | 100.1 | 45.0 |
 | `xml ` after `jp2c` (24 bytes) | | 71.7 | 62.1 | 38.0 | 28.1 |
-| `xml ` after a `jp2c` holding an 8-byte box after `EOC` (9 bytes) | 203.3 | 160.7 | 146.5 | 100.2 | 86.0 |
+| `xml ` after a `jp2c` holding an 8-byte box after `EOC` (9 bytes) | 203.3 | 160.7 | 105.5 | 100.2 | 45.0 |
+| `xml ` inside a `jp2c` that runs past `EOC` (9 bytes) | | | 18.7 | | 0.7 |
+| `colr` after `jp2c` (15 bytes) | | | 44.1 | | 0.8 |
+| `colr` after a `jp2c` holding an 8-byte box after `EOC` (15 bytes) | | | 44.0 | | 0.8 |
 | `xml ` before `jp2c` (8 bytes, empty) | 114.6 | 114.6 | 116.0 | 48.8 | 50.5 |
 | `xml ` before `jp2c` (9 bytes) | 160.7 | 160.6 | 105.5 | 100.1 | 45.0 |
 | `jp2i` before `jp2c` (9 bytes) | 160.7 | 160.5 | 105.6 | 100.1 | 45.0 |
@@ -420,7 +429,8 @@ about 2, and 1 to 9 for the "now" columns. All figures are in MiB.
 | unknown inside `jp2h` (8 bytes) | 66.6 | 18.5 | 18.5 | 0.5 | 0.7 |
 | `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | 123.3 | 47.2 | 47.4 |
 | `colr` inside `jp2h` (12 bytes) | 157.2 | 157.0 | 114.6 | 85.9 | 43.5 |
-| unknown after `jp2c` (8 bytes) | 114.4 | 18.6 | 18.6 | 0.6 | 0.7 |
+| unknown after `jp2c` (8 bytes) | 114.4 | 18.6 | 18.7 | 0.6 | 0.7 |
+| unknown after a `jp2c` holding an 8-byte box after `EOC` (8 bytes) | | | 18.7 | | 0.7 |
 
 Over the baseline, the 8-byte `xml ` boxes peak at 6.1 bytes for each byte of
 them and hold 3.2 after the decode, the 9-byte ones 5.4 and 2.8, and the
@@ -431,11 +441,14 @@ bytes either way, and the lists add the header of each block of 64 entries and
 the table of blocks, about 0.75 bytes an entry. A box with a payload of a few
 bytes holds less, as it takes no heap block of its own. A decode whose peak is
 its samples reaches that peak after the walk, so the walk's term does not add
-to it, but the metadata's does. Before #678, the boxes after the codestream
-were held twice, and every skipped box had a record. On the parent commit too,
-the padded `jp2c` row peaks as the unpadded one, and the unknown boxes after
-the `jp2c` at the baseline, so neither the double walk nor a record for each
-box after the codestream shows in this measurement.
+to it, but the metadata's does. The padded `jp2c` rows peak as their
+unpadded rows, and the unknown boxes after the `jp2c` at the baseline, so
+neither a second set of records nor a record for each box after the
+codestream shows in these measurements. The `colr` rows peak at 1.6 bytes for
+each byte over the baseline, from the first walk's 24-byte record of each
+box, and hold nothing, as the metadata reports no `colr` after the
+codestream. The second walk costs only time: 16 MiB of 8-byte unknown boxes
+took 0.01 s decoded after the `jp2c` and 0.02 s with the `jp2c` box padded.
 
 ### Segment records
 
@@ -694,8 +707,8 @@ whole, and each later header shares them and the lists of the boxes
 (`jp2::Lists`, kept with the walk, which lets go of the records the lists
 hold: an entry of 24 to 56 bytes a box, 20 to 36 on a 32-bit target, and a
 payload of over 15 bytes in an allocation shared with those read in the same
-call, behind a 16-byte header; about 3 bytes at most for each byte of the
-boxes fed). A last box of length 0 runs to the end of the bytes fed, so each
+call, behind a 16-byte header (8 on a 32-bit target); about 3 bytes at most
+for each byte of the boxes fed). A last box of length 0 runs to the end of the bytes fed, so each
 call reads it, but only as far as it has not been read: a `jp2h` there is read
 on from its last whole child, so each child is read once in all, and a `colr`,
 `pclr`, `cmap` or `cdef` that passed is not read again, as more bytes do not

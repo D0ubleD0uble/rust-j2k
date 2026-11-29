@@ -807,8 +807,8 @@ impl Over {
 /// - `jp2::Lists` (in `jp2::AfterWalk`): the reported boxes, each an entry
 ///   of 24 bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and
 ///   36 for both) and, for a payload of over 15 bytes, its bytes in a chunk
-///   shared with the payloads read in the same call, behind a 16-byte header.
-///   So about 3 bytes at most for each byte of those boxes fed, whatever the
+///   shared with the payloads read in the same call, behind a 16-byte header
+///   (8 on a 32-bit target). So about 3 bytes at most for each byte of those boxes fed, whatever the
 ///   pieces: a million 8-byte `xml ` boxes keep 25.8 MB, 3.1 bytes for each
 ///   byte of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a
 ///   time.
