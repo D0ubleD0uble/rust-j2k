@@ -57,6 +57,10 @@ type Table<T> = Arc<[OnceLock<Arc<[T]>>]>;
 /// assert_eq!(jp2.xml, owned);
 /// assert_eq!(owned[..], jp2.xml);
 /// assert_eq!(&owned[..], jp2.xml);
+/// let lengths = jp2.xml.iter().map(|xml| xml.payload.len()).collect::<Vec<_>>();
+/// assert_eq!([4, 4], lengths[..]);
+/// assert!(jp2.xml != [jp2.xml[1].clone()]);
+/// assert!([jp2.xml[0].clone(), jp2.xml[1].clone()] == jp2.xml);
 /// assert_eq!(Vec::from(jp2.xml.clone()), owned);
 /// let payloads: Vec<_> = jp2.xml.into_iter().map(|xml| xml.payload).collect();
 /// assert_eq!(payloads[0], *b"<a/>");
@@ -312,6 +316,12 @@ impl<T: PartialEq> PartialEq<MetadataList<T>> for &[T] {
 impl<T: PartialEq> PartialEq<MetadataList<T>> for Vec<T> {
     fn eq(&self, other: &MetadataList<T>) -> bool {
         *other == **self
+    }
+}
+
+impl<T: PartialEq, const N: usize> PartialEq<MetadataList<T>> for [T; N] {
+    fn eq(&self, other: &MetadataList<T>) -> bool {
+        *other == self[..]
     }
 }
 

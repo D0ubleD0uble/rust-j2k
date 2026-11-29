@@ -87,7 +87,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it, `list[i]` or `.get(i)` for one item, `.len()` and `.is_empty()` as
   before, and `.to_vec()` or `Vec::from(list)` where you need a `Vec`. It
   compares equal to a slice, `Vec` or array of the same items, either way
-  round for the slice and `Vec`. It has no public constructor (#769).
+  round. It has no public constructor (#769).
 - `IncrementalDecoder::header` leaves out of the metadata a last box of length
   0 after the codestream of a type the metadata reports (`xml `, `uuid`,
   `jp2i`, `uinf`, `rreq`), as more bytes can still change it. `finish`,

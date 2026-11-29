@@ -68,6 +68,7 @@ use super::list::MetadataList;
 /// assert!(b"<note>hello</note>"[..] == *payload);
 /// assert!(&b"<note>hello</note>"[..] == *payload);
 /// assert!(*b"<note>hello</note>" == *payload);
+/// assert!(b"<note>hello</note>" == shared);
 /// assert_eq!(Vec::from(payload.clone()), owned);
 /// let set: std::collections::HashSet<_> = jp2.xml.iter().map(|xml| xml.payload.clone()).collect();
 /// assert!(set.contains(&b"<note>hello</note>"[..]));
@@ -237,6 +238,12 @@ impl PartialEq<Payload> for &[u8] {
 impl PartialEq<Payload> for Vec<u8> {
     fn eq(&self, other: &Payload) -> bool {
         self.as_slice() == other.bytes()
+    }
+}
+
+impl<const N: usize> PartialEq<Payload> for &[u8; N] {
+    fn eq(&self, other: &Payload) -> bool {
+        self[..] == *other.bytes()
     }
 }
 
