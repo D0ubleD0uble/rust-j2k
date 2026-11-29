@@ -683,7 +683,8 @@ those four that has not passed, is checked on its first 258 bytes at most.
 That bounds the check, not the copy: such a box of a type the metadata
 reports is copied whole into each header returned, so the calls after each
 feed cost about the square of its size. Fed 4 KiB at a time, 16 MiB of a
-last `xml ` box take 11 s over the 4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s;
+last `xml ` box take 11 s over 4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s, at a
+1-minute load of about 15;
 `header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call`
 in `tests/incremental_header_cost.rs`, which bounds each call by one read of
 the whole file). A caller who feeds such a file in small pieces can call

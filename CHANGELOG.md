@@ -127,7 +127,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     on at most its first 258 bytes. That bounds the check, not the copy:
     such a box of a type the metadata reports is copied whole into each
     header returned, so fed 4 KiB at a time, 16 MiB of a last `xml ` box
-    take 11 s over the 4097 calls. A caller who feeds such a file in small
+    take 11 s over 4097 calls. A caller who feeds such a file in small
     pieces can call `header` less often. Fed 4 KiB at a time, a file with such
     a `jp2h` of a million 8-byte children takes about 50 ms in all (#756,
     #758).

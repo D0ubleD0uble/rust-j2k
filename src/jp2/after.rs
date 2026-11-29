@@ -585,8 +585,8 @@ fn read_last(
 ///
 /// A type added here, or to [`State::read`], that a last box of length 0
 /// keeps passing in should go in [`KEEPS_PASSING`] too. Left out, it is
-/// still read right, but read again on each call, past the 258 bytes the
-/// `IncrementalDecoder::header` rustdoc states;
+/// still read right, but read again on each call, which can take a call
+/// past the 258 bytes the `IncrementalDecoder::header` rustdoc states;
 /// `a_box_whose_pass_is_kept_keeps_passing_with_bytes_more` fails then.
 pub(crate) const CHECKED: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",

@@ -450,16 +450,16 @@ impl IncrementalDecoder {
     /// bytes. That bounds the check, not the copy: such a box of a type the
     /// metadata reports is copied whole into each header returned, so the
     /// calls after each feed cost about the square of its size. Fed 4 KiB
-    /// at a time, 16 MiB of a last `xml ` box take 11 s over the 4097 calls
+    /// at a time, 16 MiB of a last `xml ` box take 11 s over 4097 calls
     /// (`uuid` 3.2 s, `jp2i` 2.5 s). So a call costs the main header, the
     /// boxes before the codestream, the copy of the boxes after it that the
     /// metadata reports, and the child of such a `jp2h` the input ends
     /// inside, plus the tile-parts, boxes and children fed since. A caller
     /// who feeds a file with a large main header, or many or large such
     /// boxes, in small pieces can stop calling `header` once it has a
-    /// header, or call it less often. For the tiles over a cap under it, the decoder keeps what the last call
-    /// found: the walk of the tile-parts and the counts of the tiles' own
-    /// headers. A call goes on from there, so the calls after each feed walk
+    /// header, or call it less often. For the tiles over a cap under it,
+    /// the decoder keeps what the last call found: the walk of the
+    /// tile-parts and the counts of the tiles' own headers. A call goes on from there, so the calls after each feed walk
     /// the tile-parts about once in all, and each call costs up to the
     /// read's budget besides. The header of a tile-part not yet fed in full, or
     /// of a last tile-part whose `Psot` is 0, is read again on each call. A
