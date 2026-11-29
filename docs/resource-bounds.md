@@ -401,13 +401,14 @@ less its resident set before, so it leaves out the input, which the peak
 includes. The zeros row is the baseline. "Before #769" is the same program
 built on the parent commit, when each payload was a `Vec<u8>` (24 bytes) and
 the color space held its own copy of an ICC profile; the 1-minute load was
-about 2, and about 6 to 9 for the "now" columns. All figures are in MiB.
+about 2, and 1 to 9 for the "now" columns. All figures are in MiB.
 
 | Padding (box size) | Peak before #678 | Peak before #769 | Peak now | Held before #769 | Held now |
 | ------------------ | ---------------- | ---------------- | -------- | ---------------- | -------- |
 | zeros after the `jp2c` box | 18.5 | 18.6 | 18.6 | 0.6 | 0.7 |
 | `xml ` after `jp2c` (8 bytes, empty) | 162.6 | 114.6 | 116.3 | 48.8 | 50.5 |
 | `xml ` after `jp2c` (9 bytes) | 203.4 | 160.6 | 105.4 | 100.1 | 45.0 |
+| `xml ` after `jp2c` (24 bytes) | | 71.7 | 62.1 | 38.0 | 28.1 |
 | `xml ` after a `jp2c` holding an 8-byte box after `EOC` (9 bytes) | 203.3 | 160.7 | 146.5 | 100.2 | 86.0 |
 | `xml ` before `jp2c` (8 bytes, empty) | 114.6 | 114.6 | 116.0 | 48.8 | 50.5 |
 | `xml ` before `jp2c` (9 bytes) | 160.7 | 160.6 | 105.5 | 100.1 | 45.0 |
@@ -421,17 +422,18 @@ about 2, and about 6 to 9 for the "now" columns. All figures are in MiB.
 
 Over the baseline, the 8-byte `xml ` boxes peak at 6.1 bytes for each byte of
 them and hold 3.2 after the decode, the 9-byte ones 5.4 and 2.8, and the
-11-byte `colr` boxes 6.5 and 3.0, as the arithmetic above gives with the
-lists' blocks. An empty box holds a little more than before #769: its entry is
-24 bytes either way, and the lists add the header of each block of 64 entries
-and the table of blocks, about 0.75 bytes an entry. A box with a payload of a
-few bytes holds less, as it takes no heap block of its own. A decode whose
-peak is its samples reaches that peak after the walk, so the walk's term does
-not add to it, but the metadata's does. Before #678, the boxes after the
-codestream were held twice, and every skipped box had a record. On the parent
-commit too, the padded `jp2c` row peaks as the unpadded one, and the unknown
-boxes after the `jp2c` at the baseline, so neither the double walk nor a
-record for each box after the codestream shows in this measurement.
+11-byte `colr` boxes 6.5 and 3.0, and the 24-byte `xml ` boxes, whose payloads
+share allocations, 2.7 and 1.8, as the arithmetic above gives with the lists'
+blocks. An empty box holds a little more than before #769: its entry is 24
+bytes either way, and the lists add the header of each block of 64 entries and
+the table of blocks, about 0.75 bytes an entry. A box with a payload of a few
+bytes holds less, as it takes no heap block of its own. A decode whose peak is
+its samples reaches that peak after the walk, so the walk's term does not add
+to it, but the metadata's does. Before #678, the boxes after the codestream
+were held twice, and every skipped box had a record. On the parent commit too,
+the padded `jp2c` row peaks as the unpadded one, and the unknown boxes after
+the `jp2c` at the baseline, so neither the double walk nor a record for each
+box after the codestream shows in this measurement.
 
 ### Segment records
 

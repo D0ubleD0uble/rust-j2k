@@ -60,6 +60,14 @@ use super::list::MetadataList;
 /// assert_eq!(owned, &payload[..]);
 /// assert_eq!(*payload, owned);
 /// assert_eq!(*payload, *b"<note>hello</note>");
+/// // Either way round, against a slice, a `Vec` or an array.
+/// assert!(payload == b"<note>hello</note>");
+/// assert!(shared == b"<note>hello</note>");
+/// assert!(vec![b'x'] != shared);
+/// assert!(owned == *payload);
+/// assert!(b"<note>hello</note>"[..] == *payload);
+/// assert!(&b"<note>hello</note>"[..] == *payload);
+/// assert!(*b"<note>hello</note>" == *payload);
 /// assert_eq!(Vec::from(payload.clone()), owned);
 /// let set: std::collections::HashSet<_> = jp2.xml.iter().map(|xml| xml.payload.clone()).collect();
 /// assert!(set.contains(&b"<note>hello</note>"[..]));
@@ -202,9 +210,39 @@ impl<const N: usize> PartialEq<[u8; N]> for Payload {
     }
 }
 
+impl<const N: usize> PartialEq<&[u8; N]> for Payload {
+    fn eq(&self, other: &&[u8; N]) -> bool {
+        self.bytes() == *other
+    }
+}
+
 impl PartialEq<Vec<u8>> for Payload {
     fn eq(&self, other: &Vec<u8>) -> bool {
         self.bytes() == other.as_slice()
+    }
+}
+
+impl PartialEq<Payload> for [u8] {
+    fn eq(&self, other: &Payload) -> bool {
+        self == other.bytes()
+    }
+}
+
+impl PartialEq<Payload> for &[u8] {
+    fn eq(&self, other: &Payload) -> bool {
+        *self == other.bytes()
+    }
+}
+
+impl PartialEq<Payload> for Vec<u8> {
+    fn eq(&self, other: &Payload) -> bool {
+        self.as_slice() == other.bytes()
+    }
+}
+
+impl<const N: usize> PartialEq<Payload> for [u8; N] {
+    fn eq(&self, other: &Payload) -> bool {
+        self[..] == *other.bytes()
     }
 }
 

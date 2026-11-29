@@ -113,6 +113,9 @@ impl<'a> Copier<'a> {
                 chunk
             })
             .collect();
+        // The slices' list is as long as the payloads are many: let go of
+        // it before the second pass builds the metadata.
+        drop(slices);
         read(&mut Copier::Emit {
             chunks,
             at: 0,
