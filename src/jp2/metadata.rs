@@ -49,7 +49,7 @@ use std::sync::Arc;
 /// let shared = payload.clone();
 /// assert_eq!(shared.as_ptr(), payload.as_ptr());
 /// let owned: Vec<u8> = payload.to_vec();
-/// assert_eq!(owned, *payload);
+/// assert_eq!(owned, &payload[..]);
 /// # Ok(())
 /// # }
 /// ```
