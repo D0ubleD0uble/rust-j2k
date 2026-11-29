@@ -103,16 +103,19 @@ its calls, `header` also holds:
 - once a call has walked the tile-parts for the decode's error, that walk's
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
-- in a JP2 file, the walks past the boxes before the codestream, 776 bytes
-  and up to four error messages, and 24 to 48 bytes for each box after the
-  codestream that the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, the
-  first `rreq`). Of any other box it holds nothing but, for a last box of
-  length 0, a fixed record of where its read stopped, 152 of those 776
-  bytes;
-- in a JP2 file, the payloads the last header reported, copied once: each
-  nonempty payload's bytes and a 16-byte header, and a record of 32 to 64
-  bytes. A file padded with 9-byte `xml ` boxes of one byte each keeps about
-  10 bytes for each byte of them.
+- in a JP2 file, the walks past the boxes before the codestream, 1424 bytes
+  and up to four error messages. Of a box after the codestream it holds
+  nothing but, for a last box of length 0, a fixed record of where its read
+  stopped, 152 of those 1424 bytes, and, for a box the metadata reports, a
+  24-byte record until the box is in the lists below;
+- in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
+  `uinf`, the first `rreq`), each read once and shared by every later
+  header: an entry of 24 to 56 bytes and, for a payload of over 15 bytes,
+  its bytes, in an allocation shared with the payloads read in the same
+  call, behind a 16-byte header. That is at most about 3 bytes for each
+  byte of such boxes fed, whatever the pieces: 3.1 measured for 8-byte
+  `xml ` boxes, 2.7 for 9-byte ones, and 2.4 for 24-byte ones fed one box
+  a call.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
 also "Work and memory" in
@@ -149,12 +152,12 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    [`docs/resource-bounds.md`](docs/resource-bounds.md)). The JP2 box walk
    keeps a 24-byte record for each box it reads or reports and for each box
    after the codestream, and the image's metadata keeps an entry and a copy
-   of the payload for each `xml `, `uuid`, `jp2i`, `uinf` and `colr` box. A
-   payload of a few bytes still takes a whole heap block, so a file padded
-   with 9-byte `xml ` boxes holds up to about 11 bytes for each byte of them
-   while the boxes are read (about 8 unless a `jp2c` box longer than its
-   codestream makes the boxes after it walked twice), and up to about 5.5
-   through the decode and after it, measured. A box before the codestream
+   of the payload for each `xml `, `uuid`, `jp2i`, `uinf` and `colr` box: a
+   payload of up to 15 bytes in the entry, and the longer ones read together
+   in one allocation. So a file padded with small metadata boxes holds up to
+   about 8 bytes for each byte of them while the boxes are read (more if a
+   `jp2c` box longer than its codestream makes the boxes after it walked
+   twice), and up to about 3 through the decode and after it, measured. A box before the codestream
    that is neither read nor reported holds nothing (see "JP2 box records" in
    [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 2. **Set a fixed sample ceiling.** Set `DecodeOptions::sample_limit` to

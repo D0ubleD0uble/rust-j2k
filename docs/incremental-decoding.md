@@ -392,17 +392,20 @@ follows. A `bpcc`, which must hold one byte for each component, and every
 other type are checked on their first 258 bytes at most. That bounds the
 check. Such a box of a type the metadata reports is left out of the header,
 as more bytes can still change it; `finish` and `refine` report it. The
-payloads the metadata reports (`Payload`) are copied once, by the first call
-that reads their box whole, into a list kept with the walks
-(`jp2::Payloads`), and each later header shares them. Fed 4 KiB at a time, a
-last `xml ` box of length 0 of 16 MiB takes 7 ms over 4097 calls, about one
-read of the file (4.4 to 5.0 s before, when each call copied it). So a call
-costs the main header (`PPM` data included), the boxes before the codestream,
-a list entry for each box after it that the metadata reports, and the child
-of a last `jp2h` of length 0 that the input ends inside, plus the tile-parts,
-boxes and children fed since. Fed 4 KiB at a time, a million 8-byte `xml `
-boxes take about 7 s over 2049 calls, about 400 reads of the file. A caller
-who feeds such a file in small pieces can call `header` less often.
+boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, the first
+`rreq`) and the `colr` payloads are read once, by the first call that finds
+them whole, into lists kept with the walk after the codestream
+(`jp2::Lists`), and each later header shares those lists (`MetadataList`)
+and their payloads (`Payload`). A list is a table of blocks of 64 entries,
+each block set once, so a header that shares it keeps what it had while a
+later call adds blocks after it. Fed 4 KiB at a time, a last `xml ` box of
+length 0 of 16 MiB takes 7 to 9 ms over 4097 calls, about one read of the
+file (4.4 to 5.0 s before, when each call copied it), and a million 8-byte
+`xml ` boxes take 37 to 75 ms over 2049 calls, under one read of the file
+(about 7 s before, when each call built the lists of every box so far). So a
+call costs the main header (`PPM` data included), the boxes before the
+codestream, and the child of a last `jp2h` of length 0 that the input ends
+inside, plus the tile-parts, boxes and children fed since.
 While the bytes fed end before the main header is whole, a call goes on from
 where the last one stopped instead, in `pipeline::header::KeptCut`: after the
 last whole box before a JP2 file's `jp2c`, and after the main header's last
@@ -444,15 +447,19 @@ finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
 over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
-decoder lives: 776 bytes (`size_of::<jp2::Walks>()`) and up to four error
-messages, plus the records above, held in lists that grow by doubling, so up
-to 48 bytes for each box the metadata reports. A million 8-byte `xml ` boxes
-after the codestream keep 25 MB, three bytes for each byte of them. The
-payloads copied once are kept with them: each nonempty payload's bytes and a
-16-byte header, and a record of 32 bytes in a list that grows by doubling, so
-up to 64. A million 9-byte `xml ` boxes of one byte each keep 117 MB in all,
-twelve bytes for each byte of them. Each header returned shares those
-payloads, and holds a 16-byte entry for each box.
+decoder lives: 1424 bytes (`size_of::<jp2::Walks>()`) and up to four error
+messages, plus the reported boxes in `jp2::Lists`. The walk lets go of the
+record of a box once the lists hold it. Each box is an entry of 24 bytes (40
+for a `uuid`, 56 for a `uinf`), a payload of up to 15 bytes inside it, and a
+longer payload's bytes in an allocation shared with the payloads read in the
+same call, behind a 16-byte header. So the lists keep at most about 3 bytes
+for each byte of the boxes fed, whatever the pieces: a million 8-byte `xml `
+boxes after the codestream keep 25.8 MB, 3.1 bytes for each byte of them,
+and a million of 9 bytes 2.7, fed 4 KiB or one box at a time; a million
+24-byte `xml ` boxes keep 1.7 fed 4 KiB at a time and 2.4 fed one box at a
+time (counted by a test allocator over the bytes fed, release build, at a
+1-minute load of about 9). Each header returned shares the lists, and holds
+80 bytes of its own for them.
 
 ## Changing the options
 

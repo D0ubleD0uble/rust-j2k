@@ -193,8 +193,9 @@ impl PartialEq<&[u8]> for Payload {
 /// struct is `#[non_exhaustive]`, so more of the file's metadata can be added
 /// without a breaking change.
 ///
-/// The bytes of the boxes are [`Payload`]s, so a clone of the metadata
-/// shares them. [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
+/// The bytes of the boxes are [`Payload`]s and the lists of boxes are
+/// [`MetadataList`]s, so a clone of the metadata shares them.
+/// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
 /// leaves out of [`xml`](Self::xml), [`uuid`](Self::uuid), [`ipr`](Self::ipr),
 /// [`uuid_info`](Self::uuid_info) and
 /// [`reader_requirements`](Self::reader_requirements) a last box of length 0

@@ -76,6 +76,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   methods work as before. Write `&payload[..]` where you compared or passed
   a `Vec<u8>`, and `payload.to_vec()` where you need one you own. Cloning a
   `Payload` shares its bytes. It has no public constructor (#769).
+- `Jp2Metadata::xml`, `uuid`, `ipr` and `uuid_info` are a `MetadataList`,
+  not a `Vec`. A clone shares its items, so `IncrementalDecoder::header`
+  reads only the boxes fed since the last call. It is not a slice: use
+  `.iter()` or `for item in &list` to go over it, `list[i]` or `.get(i)`
+  for one item, `.len()` and `.is_empty()` as before, and `.to_vec()`
+  where you need a `Vec`. It compares equal to a slice, `Vec` or array of
+  the same items. It has no public constructor (#769).
 - `IncrementalDecoder::header` leaves out of the metadata a last box of
   length 0 after the codestream of a type the metadata reports (`xml `,
   `uuid`, `jp2i`, `uinf`, `rreq`), as more bytes can still change it.
@@ -216,11 +223,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The library now forbids `unsafe` code at compile time (#685).
-- `IncrementalDecoder::header` copies each box payload the metadata reports
-  once, and each later header shares it. Fed 4 KiB at a time, a last `xml `
-  box of length 0 of 16 MiB took about 5 s over 4097 calls and takes about
-  7 ms. The decode holds an ICC profile once, and each box entry in the
-  metadata takes 8 fewer bytes (#769).
+- `IncrementalDecoder::header` reads each box the metadata reports once,
+  and each later header shares the lists of those boxes and their
+  payloads. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
+  took about 5 s over 4097 calls and takes about 7 ms, and a million 8-byte
+  `xml ` boxes took about 7 s over 2049 calls and take under 60 ms, less
+  than one read of the file. The small payloads read together share one
+  allocation, and the decode holds an ICC profile once (#769).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.

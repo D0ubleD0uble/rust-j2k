@@ -438,10 +438,11 @@ impl IncrementalDecoder {
     ///
     /// Once the main header is whole, each call parses it again (its `PPM` data
     /// included). In a JP2 file it also reads the boxes before the codestream
-    /// again. The payloads the metadata reports ([`Payload`](crate::Payload):
-    /// `xml `, `uuid`, `jp2i`, the `uinf` URL, `colr`) are copied once, by
-    /// the first call that reads their box whole, and each later header
-    /// shares them. The walk that finds where the codestream ends and the
+    /// again. The boxes the metadata reports after them (`xml `, `uuid`,
+    /// `jp2i`, `uinf`, the first `rreq`), and the `colr` payloads, are read
+    /// once, by the first call that finds them whole, and each later header
+    /// shares their lists ([`MetadataList`](crate::MetadataList)) and their
+    /// payloads ([`Payload`](crate::Payload)). The walk that finds where the codestream ends and the
     /// walk of the boxes after it go on from where the last call left them,
     /// and the header boxes after the codestream (`colr`, `jp2h` and the like)
     /// are read once, as the walk reaches them. A last box of length 0 there
@@ -452,14 +453,13 @@ impl IncrementalDecoder {
     /// `rreq`) is left out of the header, as more bytes can still change it;
     /// [`finish`](Self::finish) and [`refine`](Self::refine) report it. Fed
     /// 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB takes 7 ms
-    /// over 4097 calls, about one read of the file. So a call costs the main
-    /// header, the boxes before the codestream, a list entry for each box
-    /// after it that the metadata reports, and the child of such a `jp2h` the
-    /// input ends inside, plus the tile-parts, boxes and children fed since.
-    /// Fed 4 KiB at a time, a million 8-byte `xml ` boxes take about 7 s over
-    /// 2049 calls, about 400 reads of the file. A caller who feeds a file with
-    /// a large main header, or many such boxes, in small pieces can stop
-    /// calling `header` once it has a header, or call it less often. For the tiles over a cap under it, the decoder keeps what
+    /// over 4097 calls, about one read of the file, and a million 8-byte
+    /// `xml ` boxes take under 60 ms over 2049 calls, under one read. So a
+    /// call costs the main header, the boxes before the codestream, and the
+    /// child of such a `jp2h` the input ends inside, plus the tile-parts,
+    /// boxes and children fed since. A caller who feeds a file with a large
+    /// main header in small pieces can stop calling `header` once it has a
+    /// header, or call it less often. For the tiles over a cap under it, the decoder keeps what
     /// the last call found: the walk of the tile-parts and the counts of the
     /// tiles' own headers. A call goes on from there, so the calls after each
     /// feed walk the tile-parts about once in all, and each call costs up to
@@ -500,15 +500,20 @@ impl IncrementalDecoder {
     /// tiles' sizes show them within the caps; otherwise a few hundred bytes,
     /// plus the counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
-    /// for as long as the decoder lives: 776 bytes and up to four error
-    /// messages, and a record of 24 bytes for each box after the codestream
-    /// that the metadata reports, held in a list that grows by doubling, so up
-    /// to 48 bytes such a box. On a file of a million 8-byte `xml ` boxes after
-    /// its codestream that is 25 MB, three bytes for each byte of them. The
-    /// payloads copied once are kept with them: each nonempty payload's bytes
-    /// and a 16-byte header, and a record of 32 bytes in a list that grows by
-    /// doubling, so up to 64 bytes. A million 9-byte `xml ` boxes, each with
-    /// one byte, keep 117 MB in all, twelve bytes for each byte of them.
+    /// for as long as the decoder lives: 1424 bytes and up to four error
+    /// messages, and the boxes the metadata reports. Each such box is read
+    /// once, by the first call that finds it whole, and kept in the lists
+    /// that every later header shares ([`MetadataList`](crate::MetadataList)),
+    /// so a call reads only the boxes fed since the last, and one with
+    /// nothing new allocates a few hundred bytes. A box is kept as an entry
+    /// of 24 bytes (40 for a `uuid`, 56 for a `uinf`) and, for a payload of
+    /// over 15 bytes, its bytes, in an allocation shared with the payloads
+    /// read in the same call, behind a 16-byte header. That is about 3 bytes
+    /// at most for each byte of such boxes fed, whatever the pieces: a
+    /// million 8-byte `xml ` boxes after the codestream keep 25.8 MB, 3.1
+    /// bytes for each byte of them, and a million of 9 bytes 2.7, fed 4 KiB
+    /// or one box at a time. Fed 4 KiB at a time, the 2049 calls on the
+    /// 8-byte boxes take under one read of the file in all.
     /// A call made while another thread is in one reads from the start.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A

@@ -30,7 +30,8 @@ A change to any of these that breaks a caller needs a new minor version.
   [`Resolution`], [`Res`], [`Ratio`], [`ChannelDefinition`],
   [`ChannelDefinitionEntry`], [`ChannelType`], [`Association`],
   [`Palette`], [`PaletteColumn`], [`ChannelMapping`], [`MappingKind`],
-  [`XmlBox`], [`IprBox`], [`UuidBox`], [`UuidInfo`] and [`Payload`].
+  [`XmlBox`], [`IprBox`], [`UuidBox`], [`UuidInfo`], [`Payload`],
+  [`MetadataList`] and [`MetadataListIter`].
 - The incremental decoder: [`IncrementalDecoder`] (`new`, `feed`, `refine`,
   `header`, `finish`, `set_resolution_reduction`, `set_max_quality_layers`,
   `set_region`, `options`, `bytes`, `bytes_fed`, `bytes_decoded` and
@@ -392,5 +393,7 @@ below the 2^29 floor of the default sample limit. So:
 [`XmlBox`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.XmlBox.html
 [`IprBox`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.IprBox.html
 [`Payload`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.Payload.html
+[`MetadataList`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.MetadataList.html
+[`MetadataListIter`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.MetadataListIter.html
 [`UuidBox`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.UuidBox.html
 [`UuidInfo`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.UuidInfo.html
