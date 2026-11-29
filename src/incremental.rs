@@ -511,7 +511,7 @@ impl IncrementalDecoder {
     /// bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36
     /// for both) and, for a payload of over 15 bytes, its bytes, in an
     /// allocation shared with the payloads read in the same call, behind a
-    /// 16-byte header. That is about 3 bytes at most for each byte of such
+    /// 16-byte header (8 on a 32-bit target). That is about 3 bytes at most for each byte of such
     /// boxes fed, whatever the pieces: a million 8-byte `xml ` boxes after the
     /// codestream keep 25.8 MB, 3.1 bytes for each byte of them, and a million
     /// of 9 bytes 2.7, fed 4 KiB or one box at a time. Fed 4 KiB at a time, the

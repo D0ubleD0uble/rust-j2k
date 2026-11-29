@@ -112,9 +112,9 @@ its calls, `header` also holds:
   `uinf`, the first `rreq`), each read once and shared by every later
   header: an entry of 24 to 56 bytes (20 to 36 on a 32-bit target) and, for a
   payload of over 15 bytes, its bytes, in an allocation shared with the
-  payloads read in the same call, behind a 16-byte header. That is at most
-  about 3 bytes for each byte of such boxes fed, whatever the pieces: 3.1
-  measured for 8-byte `xml ` boxes, 2.7 for 9-byte ones, and 2.4 for 24-byte
+  payloads read in the same call, behind a 16-byte header (8 on a 32-bit
+  target). That is at most about 3 bytes for each byte of such boxes fed,
+  whatever the pieces: 3.1 measured for 8-byte `xml ` boxes, 2.7 for 9-byte ones, and 2.4 for 24-byte
   ones fed one box a call.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
@@ -151,13 +151,14 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    times the input plus 128 KiB (see "The sample limit" in
    [`docs/resource-bounds.md`](docs/resource-bounds.md)). The JP2 box walk
    keeps a 24-byte record for each box it reads or reports and for each box
-   after the codestream, and the image's metadata keeps an entry and a copy of
+   after the codestream that OpenJPEG reads or the metadata reports, and the image's metadata keeps an entry and a copy of
    the payload for each `xml `, `uuid`, `jp2i`, `uinf` and `colr` box: a
    payload of up to 15 bytes in the entry, and the longer ones read together in
    one allocation. So a file padded with small metadata boxes holds up to about
-   8 bytes for each byte of them while the boxes are read (more if a `jp2c` box
-   longer than its codestream makes the boxes after it walked twice), and up to
-   about 3.2 through the decode and after it, measured. A box before the
+   8 bytes for each byte of them while the boxes are read, and up to about 3.2
+   through the decode and after it, measured (a `jp2c` box longer than its
+   codestream makes the boxes after it walked twice, which adds time but no
+   records). A box before the
    codestream that is neither read nor reported holds nothing (see "JP2 box
    records" in [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 2. **Set a fixed sample ceiling.** Set `DecodeOptions::sample_limit` to
