@@ -137,7 +137,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     for the decode's error reads a tile's first tile-part header again at
     most twice. The header of a tile-part not yet fed in full, or of a last
     tile-part whose `Psot` is 0, is read again on each call. Bytes after
-    an `EOC` do not recount the tiles under the largest cap. On a window
+    an `EOC` do not recount the tiles under the largest cap, nor do any
+    bytes once that count has passed with no tile over a cap under the
+    main header. On a window
     of 1530 tiles of a 235 MB file of 16.7 million tile-parts, calls after
     each 256 KiB fed take 66 ms in all; with tile 0 refused and read alone,
     calls after each 1 MiB fed take 170 ms (#502, #556, #560, #590, #682,

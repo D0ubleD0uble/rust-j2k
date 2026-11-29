@@ -16,6 +16,16 @@
 //! `cargo test --release --test incremental_header_cost -- --ignored
 //! --nocapture`.
 
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -102,8 +112,10 @@ const READS: u32 = 8;
 
 /// Feed `bytes` to a decoder under `options` in pieces of `piece` bytes,
 /// calling `header` after each, and return the calls, the time they took,
-/// and the time of one `read_header_with` of the whole file, whose result
-/// the last call must give.
+/// and the time of one `read_header_with` of the whole file. The last
+/// call's answer must pass the `header_split` oracle on the whole file
+/// ([`header_oracle::check`]): what `read_header_with` gives, or a hold
+/// where more bytes can change that.
 fn header_after_each_feed(
     bytes: &[u8],
     options: &DecodeOptions,
@@ -122,12 +134,9 @@ fn header_after_each_feed(
         last = Some(header);
     }
     let start = Instant::now();
-    let whole = read_header_with(bytes, &options.clone().with_strict(false));
+    let _ = read_header_with(bytes, &options.clone().with_strict(false));
     let once = start.elapsed();
-    assert_eq!(
-        format!("{:?}", last.expect("one call")),
-        format!("{:?}", whole.map(Some)),
-    );
+    header_oracle::check(&last.expect("one call"), bytes, options, "the last call");
     (calls, spent, once)
 }
 
@@ -182,9 +191,11 @@ fn header_after_each_feed_of_a_refused_tile_costs_about_one_walk() {
 
 /// The same with tile 1's own header at fault, which the decode's parse
 /// refuses: the walk stops in tile 1's first tile-part and is kept there.
-/// The calls at 1 MiB took 18.0 s with a walk from the start for that
-/// tile's header on each, and take about 1.3 ms, as the walk stops at
-/// the faulty header.
+/// The calls hold the fault, as more bytes raise the cap, and the count
+/// under the largest cap that decides so passes on the main header alone,
+/// so it runs once. The calls at 1 MiB took 18.0 s with a walk from the
+/// start for that tile's header on each, and 58 ms with that count and
+/// the walk to the codestream's end at each, and take about 1.8 ms.
 #[test]
 #[ignore = "builds a 235 MB file; run in release"]
 fn header_after_each_feed_of_a_tile_header_at_fault_costs_about_one_walk() {
