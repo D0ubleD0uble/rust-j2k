@@ -80,6 +80,16 @@ fn refusal(bytes: &[u8], options: &DecodeOptions) -> (Duration, usize, Error) {
     (spent, peak, header.expect_err("the read refuses the file"))
 }
 
+/// The refusal on the 235 MB file walks the tile-parts once, keeping no
+/// tile record: it guards against the refusal path running the decode's
+/// own parse of the tile-parts to find the fault, as it did before #559
+/// (1.7 s and 290 MiB). Each case is bounded by a quarter of the decode of
+/// the same file under the same options, timed in the same run, which
+/// parses every tile-part; the walk takes about 0.13 to 0.18 of it, so a
+/// second walk of the tile-parts or the decode's parse trips the bound, as
+/// does a peak of 1 MiB. The other files are bounded as each says. The
+/// times and the peak are checked in a release build only
+/// (`cfg(not(debug_assertions))`); a debug build prints them.
 #[test]
 #[ignore = "builds a 235 MB file; run in release"]
 fn a_refusal_on_the_235_mb_file_walks_the_tile_parts_once() {
@@ -100,11 +110,15 @@ fn a_refusal_on_the_235_mb_file_walks_the_tile_parts_once() {
         let bytes = many_tile_parts(missing, end);
         let options = last.clone().with_strict(strict);
         let (spent, peak, error) = refusal(&bytes, &options);
+        let start = Instant::now();
+        let decoded = rust_j2k::decode_with(&bytes, &options).map(|_| ());
+        let decode = start.elapsed();
         eprintln!(
-            "{name}: {spent:?}, {} KiB at the peak: {error:?}",
+            "{name}: {spent:?}, {} KiB at the peak, the decode {decode:?}: {error:?}; the decode \
+             gives {decoded:?}",
             peak >> 10
         );
-        if spent >= Duration::from_millis(300) || peak >= 1 << 20 {
+        if spent * 4 > decode || peak >= 1 << 20 {
             over.push(name);
         }
     }
