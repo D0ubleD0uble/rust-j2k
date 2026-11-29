@@ -398,8 +398,10 @@ them whole, into lists kept with the walk after the codestream
 (`jp2::Lists`), and each later header shares those lists (`MetadataList`)
 and their payloads (`Payload`). A list is a table of blocks of 64 entries,
 each block set once, so a header that shares it keeps what it had while a
-later call adds blocks after it. Fed 4 KiB at a time, a last `xml ` box of
-length 0 of 16 MiB takes 7 to 9 ms over 4097 calls, about one read of the
+later call adds blocks after it. An old header also keeps alive the blocks that
+later calls set in its shared table, at most about twice its own blocks. Fed 4
+KiB at a time, a last `xml ` box of length 0 of 16 MiB takes 6 to 14 ms over
+4097 calls, about one read of the
 file (4.4 to 5.0 s before, when each call copied it), and a million 8-byte
 `xml ` boxes take 37 to 75 ms over 2049 calls, under one read of the file
 (about 7 s before, when each call built the lists of every box so far). So a

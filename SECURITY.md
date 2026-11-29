@@ -114,8 +114,8 @@ its calls, `header` also holds:
   payload of over 15 bytes, its bytes, in an allocation shared with the
   payloads read in the same call, behind a 16-byte header (8 on a 32-bit
   target). That is at most about 3 bytes for each byte of such boxes fed,
-  whatever the pieces: 3.1 measured for 8-byte `xml ` boxes, 2.7 for 9-byte ones, and 2.4 for 24-byte
-  ones fed one box a call.
+  whatever the pieces: 3.1 measured for 8-byte `xml ` boxes, 2.7 for 9-byte
+  ones, and 2.4 for 24-byte ones fed one box a call.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
 also "Work and memory" in
@@ -151,7 +151,8 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    times the input plus 128 KiB (see "The sample limit" in
    [`docs/resource-bounds.md`](docs/resource-bounds.md)). The JP2 box walk
    keeps a 24-byte record for each box it reads or reports and for each box
-   after the codestream that OpenJPEG reads or the metadata reports, and the image's metadata keeps an entry and a copy of
+   after the codestream that OpenJPEG reads or the metadata reports, and the
+   image's metadata keeps an entry and a copy of
    the payload for each `xml `, `uuid`, `jp2i`, `uinf` and `colr` box: a
    payload of up to 15 bytes in the entry, and the longer ones read together in
    one allocation. So a file padded with small metadata boxes holds up to about
