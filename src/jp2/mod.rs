@@ -34,7 +34,7 @@
 //! level after `jp2h` is applied as if it were inside, and a `jp2c` that runs
 //! past the end of the file is clamped to it. The walk stops at the first
 //! `jp2c`. OpenJPEG does not use that box's length: the codestream ends where
-//! its tile-parts end ([`after::codestream_end`]), and the boxes from there on
+//! its tile-parts end ([`after::codestream_end_from`]), and the boxes from there on
 //! are walked and read as OpenJPEG reads them once it has decoded the
 //! codestream ([`boxes::walk_after_codestream_kept`], [`after::check`]). When the
 //! last tile-part has `Psot = 0`, its length does not say where it ends, and
@@ -125,8 +125,8 @@ pub(crate) struct Jp2File<'a> {
     pub(crate) color: ColorSpace,
     /// The codestream: from the start of the first `jp2c` box's contents to
     /// the end of its last tile-part, or the box's contents when that end
-    /// cannot be found from the tile-part lengths (see [`after::codestream_end`]
-    /// and [`locate_codestream`]).
+    /// cannot be found from the tile-part lengths (see
+    /// [`after::codestream_end_from`] and [`locate_codestream`]).
     pub(crate) codestream: &'a [u8],
     /// The other top-level boxes before the codestream that [`passthrough`]
     /// reads, in file order: the `xml `, `uuid`, `jp2i` and `uinf` boxes and
@@ -349,7 +349,7 @@ pub(crate) fn parse_boxes_kept<'a>(
     // The metadata reads the boxes after the `jp2c` box where they are
     // not those after the codestream, so only that walk holds them.
     let after = walk_after_codestream_kept(rest, from(rest), !box_longer, true, &mut walks.after);
-    let after_checked = after::fold(&header, rest, &mut walks.after);
+    let after_checked = after::fold(&header, rest, after.boxes.open_last(), &mut walks.after)?;
     let settled = match reads {
         AfterRead::Yes => after::settled(&after),
         AfterRead::Never | AfterRead::Broken => true,
@@ -1007,7 +1007,7 @@ impl ChannelPlans {
 /// colors `1..=N` and the rest as unspecified; the palette and channel plans
 /// relabel them. `siz` is the codestream's.
 pub(crate) fn metadata(file: &Jp2File<'_>, plans: &ChannelPlans, siz: &Siz) -> Result<Jp2Metadata> {
-    let passed = passthrough(file);
+    let passed = passthrough(file)?;
     let ihdr = &file.header.ihdr;
     let mut metadata = Jp2Metadata {
         color: file.color.clone(),
@@ -1051,10 +1051,17 @@ struct Passthrough {
 /// skipped, and so is a malformed `uinf` (see [`uuid_info`]); a malformed
 /// first `rreq` gives `None` (see [`rreq`]). Every copy is of bytes in the
 /// input, so together they are bounded by its length.
-fn passthrough(file: &Jp2File<'_>) -> Passthrough {
+fn passthrough(file: &Jp2File<'_>) -> Result<Passthrough> {
     let mut out = Passthrough::default();
     let mut rreq_seen = false;
-    for item in file.other.iter().copied().chain(file.after_box().iter()) {
+    for item in file
+        .other
+        .iter()
+        .copied()
+        .map(Ok)
+        .chain(file.after_box().iter())
+    {
+        let item = item?;
         match &item.kind {
             b"xml " => out.xml.push(XmlBox {
                 payload: item.payload.to_vec(),
@@ -1078,7 +1085,7 @@ fn passthrough(file: &Jp2File<'_>) -> Passthrough {
             _ => {}
         }
     }
-    out
+    Ok(out)
 }
 
 /// Every `colr` the header holds, in read order, split into its three header

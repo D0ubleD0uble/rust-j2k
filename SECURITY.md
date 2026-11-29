@@ -92,8 +92,12 @@ decode's peak plus the packet walks it keeps, at most twice the image's
 samples plus twice the walk of the largest tile walked so far (a change of
 region or reduction keeps that walk), plus up to twice the bytes fed (their
 `Vec` may hold twice their length in capacity) and a table of 24 bytes per
-tile index up to the highest seen, about 1.5 MiB for 65535 tiles (see "Work
-and memory" in [`docs/incremental-decoding.md`](docs/incremental-decoding.md)).
+tile index up to the highest seen, about 1.5 MiB for 65535 tiles. Once
+`header` has read a JP2 file, it also holds the walks past the boxes before
+the codestream, under 1 KiB, and 24 to 48 bytes for each box after the
+codestream that the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, the
+first `rreq`); it holds nothing of any other box (see "Work and memory" in
+[`docs/incremental-decoding.md`](docs/incremental-decoding.md)).
 
 For input from a source you trust, `DecodeOptions` can raise these limits
 (`Raised`, on a `SampleLimit` or `WorkLimit`) or remove them (`Unlimited`). A

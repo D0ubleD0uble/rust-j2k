@@ -381,10 +381,19 @@ It keeps a record, of 24 bytes, of each box the metadata reports (`xml `,
 call copies into the header's metadata, and nothing of any other box. Where
 the `jp2c` box is longer than its codestream, the metadata reads the boxes
 after the box, so only that walk keeps those records, and the walk after the
-codestream keeps none. So a call costs the main header (`PPM` data
+codestream keeps none. The list of header boxes the walk hands to
+`jp2::after::fold` is taken by it, room and all, so nothing is held of them
+after the call. A last box of length 0 runs to the end of the bytes fed, so
+each call reads it, from where the last call stopped (`jp2::after::OpenRead`,
+kept with the walk): a `jp2h` there is read on from its last whole child,
+with the state its whole children left, and a `colr`, `pclr`, `cmap` or
+`cdef` that passed is not read again, as each reads a head of the box that
+its first bytes fix and passes whatever follows. A `bpcc`, which must hold
+one byte for each component, and every other type are judged on their
+first 258 bytes at most. So a call costs the main header (`PPM` data
 included), the boxes before the codestream, the copy of the boxes after it
-that the metadata reports, and a last box of length 0, which runs to the end
-of the bytes fed, plus the tile-parts and boxes fed since. While the bytes
+that the metadata reports, and the child of a last `jp2h` of length 0 that
+the input ends inside, plus the tile-parts, boxes and children fed since. While the bytes
 fed end before the main header is whole, a call goes on from where the last one stopped instead, in
 `pipeline::header::KeptCut`: after the last whole box before a JP2 file's
 `jp2c`, and after the main header's last whole marker segment, with what
@@ -394,7 +403,7 @@ the start on each call: a box of length 0 before the codestream, which runs to
 the end of the bytes fed. Where a `jp2c` box ends inside its own main header,
 and is whole in the bytes fed, the codestream is the box's payload until the
 walk of the segment and tile-part lengths after the box
-(`jp2::after::codestream_end`) reaches an end or a fault, which a large `Psot`
+(`jp2::after::codestream_end_from`) reaches an end or a fault, which a large `Psot`
 can put gigabytes away. The first read that finds the main header cut short
 there keeps its error with where that walk stopped (`KeptCut::unended`), and
 each later call goes on with the walk over the bytes fed since and gives that

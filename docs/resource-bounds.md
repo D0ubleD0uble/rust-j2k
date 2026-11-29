@@ -674,15 +674,26 @@ them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
 a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
 bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for
 as long as the decoder lives, and each call copies those boxes into the
-header it returns. So the cost of a call is the main header, the boxes
-before the codestream, the copy of those reported boxes, and a last box of
-length 0, which runs to the end of the bytes fed, plus the tile-parts and
-boxes fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
+header it returns. A last box of length 0 runs to the end of the bytes fed,
+so each call reads it, but only as far as it has not been read: a `jp2h`
+there is read on from its last whole child, so each child is read once in
+all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again,
+as more bytes do not change its pass. Any other type there, and one of
+those four that has not passed, is judged on its first 258 bytes at most.
+So the cost of a call is the main header, the boxes before the codestream,
+the copy of those reported boxes, and the child of such a `jp2h` that the
+input ends inside, plus the tile-parts, boxes and children fed since, up to
+the budgets. Fed 4 KiB at a time, a JP2 file of a
 million empty tile-parts and then a 4 MB `colr` of length 0 takes about
 120 ms in all. One of a million 8-byte `free` or `uuid` boxes after its
 `EOC` takes 6 to 8 ms, and one of a million 15-byte `colr` boxes about
-17 ms. One of a million 8-byte `xml ` boxes there takes 4 to 5 s, as each
-call copies the boxes so far. It keeps 25 MB between calls, and a call
+17 ms. One with a `jp2h` of length 0 there, of an `ihdr` and a million
+8-byte `free` children, takes about 50 ms, about what one read of the
+whole file takes, and with 15-byte `colr` children about 60 ms; one with a
+`pclr` of length 0 of 1024 entries of 255 columns, then 8 MiB more, takes
+about 5 ms. None of these keeps anything between calls past the walks. One
+of a million 8-byte `xml ` boxes there takes 4 to 5 s, as each call copies
+the boxes so far. It keeps 25 MB between calls, and a call
 allocates up to about 50 MB while it runs, about six bytes for each byte
 of those boxes, for the copies and the header that holds them; a main
 header of
