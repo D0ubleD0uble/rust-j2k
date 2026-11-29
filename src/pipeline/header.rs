@@ -796,7 +796,10 @@ impl Over {
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
 /// - [`jp2::Walks`]: 752 bytes and up to four error messages, and 24 to 48
-///   bytes for each box after the codestream that the metadata reports.
+///   bytes for each box after the codestream that the metadata reports. Of
+///   any other box it holds nothing but, for a last box of length 0, a
+///   fixed record of where its read stopped (`jp2::after::OpenRead`), 152
+///   of those 752 bytes.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.

@@ -316,3 +316,35 @@ fn header_after_each_feed_of_a_last_box_of_length_0_costs_about_one_walk() {
         assert!(over.is_empty(), "{over:?}");
     }
 }
+
+/// A last box of length 0 after the codestream that the metadata reports
+/// (`xml `, `uuid`, `jp2i`) is copied whole into each header a call
+/// returns, so the calls after each feed cost about the square of its
+/// size. This pins that bound, each call no dearer than one read of the
+/// whole file, so it does not grow unseen. A caller who feeds such a file
+/// in small pieces can call `header` less often.
+#[test]
+#[ignore = "builds files of 16 MiB and takes seconds; run in release"]
+fn header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call() {
+    let payload = vec![b'x'; 16 << 20];
+    let mut times = Vec::new();
+    for kind in [b"xml ", b"uuid", b"jp2i"] {
+        let bytes = jp2_then_open_box(kind, &payload);
+        let (calls, spent, once) = header_after_each_feed(&bytes, &DecodeOptions::default(), 4096);
+        eprintln!(
+            "{} bytes, `{}` of length 0, 4096-byte feeds: {calls} calls in {spent:?}, one \
+             read {once:?}",
+            bytes.len(),
+            String::from_utf8_lossy(kind)
+        );
+        times.push((kind, calls, spent, once));
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let over: Vec<_> = times
+            .iter()
+            .filter(|(_, calls, spent, once)| *spent >= u32::try_from(*calls).unwrap() * *once)
+            .collect();
+        assert!(over.is_empty(), "{over:?}");
+    }
+}

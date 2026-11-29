@@ -679,11 +679,18 @@ so each call reads it, but only as far as it has not been read: a `jp2h`
 there is read on from its last whole child, so each child is read once in
 all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again,
 as more bytes do not change its pass. Any other type there, and one of
-those four that has not passed, is judged on its first 258 bytes at most.
-So the cost of a call is the main header, the boxes before the codestream,
-the copy of those reported boxes, and the child of such a `jp2h` that the
-input ends inside, plus the tile-parts, boxes and children fed since, up to
-the budgets. Fed 4 KiB at a time, a JP2 file of a
+those four that has not passed, is checked on its first 258 bytes at most.
+That bounds the check, not the copy: such a box of a type the metadata
+reports is copied whole into each header returned, so the calls after each
+feed cost about the square of its size. Fed 4 KiB at a time, 16 MiB of a
+last `xml ` box take 11 s over the 4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s;
+`header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call`
+in `tests/incremental_header_cost.rs`, which bounds each call by one read of
+the whole file). A caller who feeds such a file in small pieces can call
+`header` less often. So the cost of a call is the main header, the boxes
+before the codestream, the copy of those reported boxes, and the child of
+such a `jp2h` that the input ends inside, plus the tile-parts, boxes and
+children fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
 million empty tile-parts and then a 4 MB `colr` of length 0 takes about
 120 ms in all. One of a million 8-byte `free` or `uuid` boxes after its
 `EOC` takes 6 to 8 ms, and one of a million 15-byte `colr` boxes about

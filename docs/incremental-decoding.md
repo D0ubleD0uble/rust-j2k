@@ -389,8 +389,13 @@ kept with the walk): a `jp2h` there is read on from its last whole child,
 with the state its whole children left, and a `colr`, `pclr`, `cmap` or
 `cdef` that passed is not read again, as each reads a head of the box that
 its first bytes fix and passes whatever follows. A `bpcc`, which must hold
-one byte for each component, and every other type are judged on their
-first 258 bytes at most. So a call costs the main header (`PPM` data
+one byte for each component, and every other type are checked on their
+first 258 bytes at most. That bounds the check, not the copy: such a box of a
+type the metadata reports is copied whole into each header returned, so the
+calls after each feed cost about the square of its size. Fed 4 KiB at a time,
+16 MiB of a last `xml ` box take 11 s over the 4097 calls (`uuid` 3.2 s,
+`jp2i` 2.5 s). A caller who feeds such a file in small pieces can call
+`header` less often. So a call costs the main header (`PPM` data
 included), the boxes before the codestream, the copy of the boxes after it
 that the metadata reports, and the child of a last `jp2h` of length 0 that
 the input ends inside, plus the tile-parts, boxes and children fed since.

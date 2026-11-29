@@ -446,14 +446,18 @@ impl IncrementalDecoder {
     /// like) are read once, as the walk reaches them. A last box of length 0
     /// there runs to the end of the bytes fed: a `jp2h` is read on from its
     /// last whole child, a `colr`, `pclr`, `cmap` or `cdef` that passed is
-    /// not read again, and any other is judged on at most its first 258
-    /// bytes. So a call costs the main header, the boxes before the
-    /// codestream, the copy of the boxes after it that the metadata
-    /// reports, and the child of such a `jp2h` the input ends inside, plus
-    /// the tile-parts, boxes and children fed since. A caller who feeds a file
-    /// with a large main header, or many such boxes, in small pieces can
-    /// stop calling `header` once it has a header, or call it less often. For the
-    /// tiles over a cap under it, the decoder keeps what the last call
+    /// not read again, and any other is checked on at most its first 258
+    /// bytes. That bounds the check, not the copy: such a box of a type the
+    /// metadata reports is copied whole into each header returned, so the
+    /// calls after each feed cost about the square of its size. Fed 4 KiB
+    /// at a time, 16 MiB of a last `xml ` box take 11 s over the 4097 calls
+    /// (`uuid` 3.2 s, `jp2i` 2.5 s). So a call costs the main header, the
+    /// boxes before the codestream, the copy of the boxes after it that the
+    /// metadata reports, and the child of such a `jp2h` the input ends
+    /// inside, plus the tile-parts, boxes and children fed since. A caller
+    /// who feeds a file with a large main header, or many or large such
+    /// boxes, in small pieces can stop calling `header` once it has a
+    /// header, or call it less often. For the tiles over a cap under it, the decoder keeps what the last call
     /// found: the walk of the tile-parts and the counts of the tiles' own
     /// headers. A call goes on from there, so the calls after each feed walk
     /// the tile-parts about once in all, and each call costs up to the

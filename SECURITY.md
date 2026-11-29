@@ -105,7 +105,9 @@ its calls, `header` also holds:
 - in a JP2 file, the walks past the boxes before the codestream, 752 bytes
   and up to four error messages, and 24 to 48 bytes for each box after the
   codestream that the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, the
-  first `rreq`). It holds nothing of any other box.
+  first `rreq`). Of any other box it holds nothing but, for a last box of
+  length 0, a fixed record of where its read stopped, 152 of those 752
+  bytes.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
 also "Work and memory" in

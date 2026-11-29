@@ -123,8 +123,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     last box of length 0 after the codestream runs to the end of the
     bytes fed: a `jp2h` there is read on from its last whole child, and a
     `colr`, `pclr`, `cmap` or `cdef` that passed is not read again. Any
-    other box there, or one of those four that has not passed, is judged
-    on at most its first 258 bytes. Fed 4 KiB at a time, a file with such
+    other box there, or one of those four that has not passed, is checked
+    on at most its first 258 bytes. That bounds the check, not the copy:
+    such a box of a type the metadata reports is copied whole into each
+    header returned, so fed 4 KiB at a time, 16 MiB of a last `xml ` box
+    take 11 s over the 4097 calls. A caller who feeds such a file in small
+    pieces can call `header` less often. Fed 4 KiB at a time, a file with such
     a `jp2h` of a million 8-byte children takes about 50 ms in all (#756,
     #758).
   - For the tiles over a cap, the decoder keeps the walk of the
