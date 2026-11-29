@@ -6,9 +6,9 @@
 //! when every tile-part has a length (`Psot`), the end of the file when the
 //! last one runs to the end (`Psot = 0`). On that walk it runs its header box
 //! readers again (`opj_jp2_end_decompress`), so a malformed header box after
-//! the codestream fails the decode. [`codestream_end`] finds the same place
-//! from the tile-part lengths, and [`check`] runs the same readers, in the
-//! same state:
+//! the codestream fails the decode. [`codestream_end_from`] finds the same
+//! place from the tile-part lengths, and [`check`] runs the same readers, in
+//! the same state:
 //!
 //! - `ihdr` is ignored, whatever its length.
 //! - `jP  ` and `ftyp` are errors: each must come first or second.
@@ -62,7 +62,7 @@ pub(crate) enum End {
     Broken,
 }
 
-/// Where [`codestream_end`] stopped, to go on from on a longer input that
+/// Where [`codestream_end_from`] stopped, to go on from on a longer input that
 /// starts with the same bytes ([`codestream_end_from`]). Each step reads
 /// only bytes before the end of the input it was taken on, so on such an
 /// input the walk goes through the same steps to the same place. A walk
@@ -106,17 +106,18 @@ impl EndWalk {
     }
 }
 
-/// Find where the codestream at the start of `bytes` ends by stepping over the
-/// main header's marker segments and then the tile-parts by their `Psot`. This
-/// reads only marker and segment lengths; the codestream parser checks the
-/// rest. Each step moves at least 2 bytes, so the walk is linear in the input.
-#[cfg_attr(not(test), allow(dead_code))]
+/// [`codestream_end_from`] from the start of `bytes`.
+#[cfg(test)]
 pub(crate) fn codestream_end(bytes: &[u8]) -> End {
     codestream_end_from(bytes, &mut EndWalk::default())
 }
 
-/// [`codestream_end`], going on from `walk`, where a walk of a no longer
-/// input that `bytes` extend stopped. `walk` is left at the step this walk
+/// Find where the codestream at the start of `bytes` ends by stepping over
+/// the main header's marker segments and then the tile-parts by their
+/// `Psot`, going on from `walk`, where a walk of a no longer input that
+/// `bytes` extend stopped. This reads only marker and segment lengths; the
+/// codestream parser checks the rest. Each step moves at least 2 bytes, so
+/// the walk is linear in the input. `walk` is left at the step this walk
 /// stopped at: where it gives [`End::Unknown`], the step that needs more
 /// bytes, and otherwise the step that found the end or the fault, which
 /// finds it again on any input that extends `bytes` ([`EndWalk`]).
@@ -187,7 +188,7 @@ pub(crate) fn codestream_end_from(bytes: &[u8], walk: &mut EndWalk) -> End {
     }
 }
 
-/// A step of [`codestream_end`] from `at` to `to`, which tests count, as
+/// A step of [`codestream_end_from`] from `at` to `to`, which tests count, as
 /// far as `bytes` go.
 fn stepped(at: usize, to: usize, bytes: &[u8]) -> usize {
     #[cfg(test)]
@@ -320,7 +321,8 @@ fn context(error: Error) -> Error {
 /// it, if its walk reaches them ([`Jp2File::after_read`]). `raw_channels` is
 /// whether the palette and channel definitions were skipped, which decides
 /// what OpenJPEG still holds. The walk's length fault, if any, comes after
-/// every box it walked.
+/// every box it walked. The parse read the boxes as it walked them
+/// ([`fold`]).
 ///
 /// A fault is open ([`BoxFault::open`]) where the input ends inside the box
 /// at fault: the walk's fault of a box that runs past the end, or a fault in
@@ -330,22 +332,21 @@ pub(crate) fn check(file: &Jp2File<'_>, raw_channels: bool) -> core::result::Res
     if !file.after_read {
         return Ok(());
     }
-    // The whole boxes it reads came first, and were read once
-    // ([`fold`]); a fault among them is final, as they are whole.
-    let mut state = match &file.after_checked.0[usize::from(raw_channels)] {
-        Ok(state) => state.clone(),
-        Err(error) => {
+    match &file.after_checked.0[usize::from(raw_channels)] {
+        // The whole boxes came first, and a fault among them is final.
+        Err(Fault::Whole(error)) => {
             return Err(BoxFault {
                 error: error.clone(),
                 open: false,
             });
         }
-    };
-    // The other boxes listed are those the metadata copies, which
-    // `check_box` takes whatever they hold: none is of a type it reads.
-    if let Some(item) = file.after_codestream.open_last() {
-        let open = file.after_open && file.after_fault.is_none();
-        check_box(&mut state, &item).map_err(|error| BoxFault { error, open })?;
+        Err(Fault::Last(error)) => {
+            return Err(BoxFault {
+                error: error.clone(),
+                open: file.after_open && file.after_fault.is_none(),
+            });
+        }
+        Ok(()) => {}
     }
     match &file.after_fault {
         Some(error) => Err(BoxFault {
@@ -356,35 +357,156 @@ pub(crate) fn check(file: &Jp2File<'_>, raw_channels: bool) -> core::result::Res
     }
 }
 
-/// What [`check_box`] gives on the whole boxes after the codestream that
-/// it reads, in file order, from the state after the decode: the state it
-/// leaves, or the first fault. One for each value of `raw_channels`, off
-/// then on. A decoder's `raw_channels` is fixed when it is made, so one
-/// slot is never read; both are kept so that a change of that option
-/// needs no new walk.
+/// What [`check_box`] gives on the boxes after the codestream, but for the
+/// walk's length fault: the first fault, among the whole boxes or in the
+/// last box when it has length 0. One for each value of `raw_channels`,
+/// off then on. A decoder's `raw_channels` is fixed when it is made, so one
+/// slot is never read; both are kept so that a change of that option needs
+/// no new walk.
 #[derive(Debug, Clone)]
-pub(crate) struct Checked([Result<State>; 2]);
+pub(crate) struct Checked([core::result::Result<(), Fault>; 2]);
+
+/// A fault [`fold`] found.
+#[derive(Debug, Clone)]
+enum Fault {
+    /// Of a whole box, which no byte appended changes.
+    Whole(Error),
+    /// Of the last box, of length 0, which runs to the end of the input.
+    Last(Error),
+}
+
+/// What [`check_box`] gives on the whole boxes after the codestream that
+/// [`fold`] has read, in file order, from the state after the decode: the
+/// state it leaves, or the first fault. One for each value of
+/// `raw_channels`, as in [`Checked`].
+#[derive(Debug, Clone)]
+pub(crate) struct Folded([Result<State>; 2]);
+
+/// The types of a last box of length 0 whose pass [`fold`] keeps: a box of
+/// one of them that [`check_box`] passes, it passes with any bytes
+/// appended, in the same state. Each reader reads a head of the box whose
+/// length its first bytes or the state fix, and ignores the bytes after
+/// it: the method, then 4 bytes for an enumerated color space or 1 of a
+/// profile; `NE`, `NPC`, the `Bi` bytes and the entries; `4 * NPC` bytes;
+/// `N` and `6 * N` bytes. A `bpcc` is not among them, as it must hold
+/// `ihdr.NC` bytes exactly. A `jp2h` is read on from its last whole child
+/// instead, and every other type is passed or refused on its type alone.
+const KEEPS_PASSING: [&[u8; 4]; 4] = [b"colr", b"pclr", b"cmap", b"cdef"];
+
+/// What [`fold`] keeps of its read of the last box after the codestream, of
+/// length 0, so that the next call reads only what was fed since: of a
+/// `jp2h`, where its walk of the children stopped, and of a type in
+/// [`KEEPS_PASSING`], whether it passed. The box runs to the end of the
+/// input, so a longer input holds the same box with more bytes, and the
+/// walk after the codestream never goes past it. The walk keeps this for
+/// the box at one offset ([`AfterWalk::open`]), and drops it with the rest
+/// of the walk.
+#[derive(Debug)]
+pub(crate) struct OpenRead {
+    /// Where the box starts, from where the walk starts, and its type.
+    at: usize,
+    kind: [u8; 4],
+    /// The length of the box's contents when it was last read. A shorter
+    /// box starts the read again.
+    len: usize,
+    /// For a `jp2h`, the walk of its children so far.
+    children: Children,
+    /// For each value of `raw_channels`: the state before the box, from
+    /// [`Folded`], and for a `jp2h`, after its whole children before
+    /// `children.pos`; or the first fault, a whole box's or a whole
+    /// child's.
+    states: [Result<State>; 2],
+    /// For each value of `raw_channels`, whether a box of a type in
+    /// [`KEEPS_PASSING`] passed.
+    passed: [bool; 2],
+}
+
+/// A walk of the children of a `jp2h` after the codestream, kept past the
+/// last whole one ([`Children::read`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Children {
+    /// Where the next child starts in the box's contents.
+    pos: usize,
+    /// Whether an `ihdr` is among the children before `pos`.
+    has_ihdr: bool,
+}
+
+impl Children {
+    /// Read the children of the `jp2h` contents `payload` from `pos` into
+    /// each state of `states` that has no fault yet, as OpenJPEG's reader
+    /// does, and step past each whole one. A whole child reads the same in
+    /// any longer `payload`, so the walk is kept past it. Returns the fault
+    /// of the child the walk stops at, if it stops at one: a child shorter
+    /// than its header, of length 0, or cut short. The next call reads that
+    /// one again. Where every state has a fault, nothing is read.
+    fn read(&mut self, payload: &[u8], states: &mut [Result<State>]) -> Option<Error> {
+        if !states.iter().any(Result::is_ok) {
+            return None;
+        }
+        let rest = payload.get(self.pos..).unwrap_or_default();
+        let mut children = Boxes::children(rest, "a `jp2h` box after the codestream");
+        let mut stop = None;
+        for child in children.by_ref() {
+            match child {
+                Ok(child) if &child.kind == b"ihdr" => self.has_ihdr = true,
+                Ok(child) => {
+                    for slot in states.iter_mut() {
+                        if let Ok(state) = slot {
+                            if let Err(error) = state.read(&child) {
+                                *slot = Err(error);
+                            }
+                        }
+                    }
+                }
+                Err(error) => stop = Some(error),
+            }
+        }
+        self.pos += children.pos();
+        stop
+    }
+
+    /// What the read of the `jp2h` gives for `state`, where
+    /// [`Children::read`] stopped with `stop`: the first fault of a whole
+    /// child, that of the child it stopped at, or no `ihdr` among them.
+    fn result(&self, state: &Result<State>, stop: Option<&Error>) -> Result<()> {
+        match (state, stop) {
+            (Err(error), _) | (Ok(_), Some(error)) => Err(error.clone()),
+            (Ok(_), None) if !self.has_ihdr => Err(fault("a `jp2h` box has no `ihdr` box")),
+            (Ok(_), None) => Ok(()),
+        }
+    }
+}
 
 /// Read the whole boxes after the codestream that [`check`] reads, which
 /// the walk `walk` has stepped over since the last call
 /// ([`AfterWalk::unchecked`]), into what it keeps of them
-/// ([`AfterWalk::checked`]), and give that. `rest` is the walk's input and
-/// `header` the file's header boxes. The walk is kept for one `jp2c` box
-/// at one offset (see [`super::Walks`]), so the header boxes before it are
-/// the same on every call. Each box is read once over the calls, and holds
-/// no memory after.
-pub(crate) fn fold(header: &Jp2Header<'_>, rest: &[u8], walk: &mut AfterWalk) -> Checked {
-    let checked = walk.checked.get_or_insert_with(|| {
-        Checked([false, true].map(|raw| Ok(State::after_decode(header, raw))))
+/// ([`AfterWalk::checked`]), then `last`, the last box walked when it has
+/// length 0, and give what [`check`] gives on them. `rest` is the walk's
+/// input and `header` the file's header boxes. The walk is kept for one
+/// `jp2c` box at one offset (see [`super::Walks`]), so the header boxes
+/// before it are the same on every call. Each whole box is read once over
+/// the calls, and holds no memory after. The last box is read on from
+/// where the last call stopped ([`OpenRead`]).
+///
+/// The walk records only boxes within its input: a record past it is
+/// [`Error::Inconsistent`].
+pub(crate) fn fold(
+    header: &Jp2Header<'_>,
+    rest: &[u8],
+    last: Option<Jp2Box<'_>>,
+    walk: &mut AfterWalk,
+) -> Result<Checked> {
+    let at = walk.next_box();
+    let folded = walk.checked.get_or_insert_with(|| {
+        Folded([false, true].map(|raw| Ok(State::after_decode(header, raw))))
     });
-    for (kind, start, end) in walk.unchecked.drain(..) {
-        // The walk records only boxes within its input, `rest`.
-        let Some(payload) = rest.get(start..end) else {
-            debug_assert!(false, "a record past the walk's input");
-            continue;
-        };
+    // Taken, so that the list's room goes with it.
+    for (kind, start, end) in std::mem::take(&mut walk.unchecked) {
+        let payload = rest
+            .get(start..end)
+            .ok_or_else(|| Error::inconsistent("a record past the walk's input"))?;
         let item = Jp2Box { kind, payload };
-        for slot in &mut checked.0 {
+        for slot in &mut folded.0 {
             if let Ok(state) = slot {
                 if let Err(error) = check_box(state, &item) {
                     *slot = Err(error);
@@ -392,7 +514,64 @@ pub(crate) fn fold(header: &Jp2Header<'_>, rest: &[u8], walk: &mut AfterWalk) ->
             }
         }
     }
-    checked.clone()
+    let last = match last {
+        Some(item) => read_last(folded, &item, at, &mut walk.open),
+        None => {
+            walk.open = None;
+            [Ok(()), Ok(())]
+        }
+    };
+    let folded = &folded.0;
+    Ok(Checked(core::array::from_fn(|raw| {
+        match (&folded[raw], &last[raw]) {
+            (Err(error), _) => Err(Fault::Whole(error.clone())),
+            (Ok(_), Err(error)) => Err(Fault::Last(error.clone())),
+            (Ok(_), Ok(())) => Ok(()),
+        }
+    })))
+}
+
+/// What [`check_box`] gives on `item`, the last box after the codestream,
+/// of length 0, starting at `at` from where the walk starts, for each value
+/// of `raw_channels`, from the states `folded` holds. It goes on from what
+/// `kept` holds of a read of the same box on a no longer input, and keeps
+/// what this read finds ([`OpenRead`]). Where `folded` holds a fault, the
+/// box is not read for that slot.
+fn read_last(
+    folded: &Folded,
+    item: &Jp2Box<'_>,
+    at: usize,
+    kept: &mut Option<OpenRead>,
+) -> [Result<()>; 2] {
+    let open = match kept {
+        Some(open) if open.at == at && open.kind == item.kind && open.len <= item.payload.len() => {
+            open
+        }
+        _ => kept.insert(OpenRead {
+            at,
+            kind: item.kind,
+            len: 0,
+            children: Children::default(),
+            states: folded.0.clone(),
+            passed: [false; 2],
+        }),
+    };
+    open.len = item.payload.len();
+    if &item.kind == b"jp2h" {
+        let stop = open.children.read(item.payload, &mut open.states);
+        return core::array::from_fn(|raw| open.children.result(&open.states[raw], stop.as_ref()));
+    }
+    core::array::from_fn(|raw| {
+        let Ok(state) = &open.states[raw] else {
+            return Ok(());
+        };
+        if open.passed[raw] {
+            return Ok(());
+        }
+        let read = check_box(&mut state.clone(), item);
+        open.passed[raw] = read.is_ok() && KEEPS_PASSING.contains(&&item.kind);
+        read
+    })
 }
 
 /// The top-level types [`check_box`] reads after the codestream: those it
@@ -432,8 +611,8 @@ pub(crate) fn settled(after: &AfterCodestream<'_>) -> bool {
         || (open_last
             && after
                 .boxes
-                .last()
-                .is_some_and(|last| !CHECKED.contains(&&last.kind)))
+                .last_kind()
+                .is_some_and(|kind| !CHECKED.contains(&&kind)))
         || unchecked_cut_header(after.cut_header)
 }
 
@@ -475,7 +654,7 @@ fn unchecked_cut_header(cut: &[u8]) -> bool {
 pub(crate) fn passes_on(after: &AfterCodestream<'_>) -> bool {
     after.open
         && after.fault.is_none()
-        && after.boxes.last().is_some_and(|last| &last.kind == b"colr")
+        && after.boxes.last_kind().is_some_and(|kind| &kind == b"colr")
 }
 
 /// Read one top-level box after the codestream.
@@ -489,20 +668,14 @@ fn check_box(state: &mut State, item: &Jp2Box<'_>) -> Result<()> {
         )),
         b"ihdr" => Ok(()),
         b"jp2h" => {
-            let mut has_ihdr = false;
-            for child in Boxes::children(item.payload, "a `jp2h` box after the codestream") {
-                let child = child?;
-                if &child.kind == b"ihdr" {
-                    has_ihdr = true;
-                } else {
-                    state.read(&child)?;
-                }
+            let mut children = Children::default();
+            let mut states = [Ok(state.clone())];
+            let stop = children.read(item.payload, &mut states);
+            let read = children.result(&states[0], stop.as_ref());
+            if let [Ok(after)] = states {
+                *state = after;
             }
-            if has_ihdr {
-                Ok(())
-            } else {
-                Err(fault("a `jp2h` box has no `ihdr` box"))
-            }
+            read
         }
         _ => state.read(item),
     }
@@ -724,5 +897,227 @@ mod tests {
             usable >= 4 * 9,
             "METH 1/2 bases that pass with nothing held: {usable}"
         );
+    }
+
+    /// A box of a type in [`KEEPS_PASSING`] that [`check_box`] passes, it
+    /// passes with bytes appended, leaving the same state: the claim
+    /// [`fold`] keeps the pass of a last box of length 0 on. Each payload of
+    /// [`PAYLOADS`] and a whole box of each type, in the states of
+    /// [`states`] and with a palette held that has no `cmap` yet, with
+    /// every one-byte suffix and longer ones. A `bpcc`, left out, does not
+    /// keep passing.
+    #[test]
+    fn a_box_whose_pass_is_kept_keeps_passing_with_bytes_more() {
+        let [empty, full] = states();
+        let unmapped = State {
+            mapped: false,
+            channel_definitions: false,
+            ..full.clone()
+        };
+        let whole: [&[u8]; 5] = [
+            &[7],
+            &[0, 2, 1, 7, 0, 255],
+            &[0, 0, 1, 0],
+            &[0, 1, 0, 0, 0, 0, 0, 1],
+            &[2, 0, 0, 1],
+        ];
+        let mut extras: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
+        extras.extend([vec![0; 7], vec![0xFF; 300], vec![1; 5000]]);
+        for kind in KEEPS_PASSING.iter().map(|kind| **kind).chain([*b"bpcc"]) {
+            let mut kept = true;
+            let mut passing = 0;
+            for start in [empty.clone(), full.clone(), unmapped.clone()] {
+                for payload in PAYLOADS.iter().chain(&whole) {
+                    let mut before = start.clone();
+                    if check_box(&mut before, &Jp2Box { kind, payload }).is_err() {
+                        continue;
+                    }
+                    passing += 1;
+                    for extra in &extras {
+                        let longer = [payload, extra.as_slice()].concat();
+                        let mut after = start.clone();
+                        let read = check_box(
+                            &mut after,
+                            &Jp2Box {
+                                kind,
+                                payload: &longer,
+                            },
+                        );
+                        kept &= read.is_ok() && after == before;
+                    }
+                }
+            }
+            assert!(passing > 0, "{kind:?}: no payload passes");
+            assert_eq!(kept, KEEPS_PASSING.contains(&&kind), "{kind:?}");
+        }
+    }
+
+    /// [`read_last`] on a last box of length 0, cut at each length in
+    /// turn and going on from what it kept on the shorter cuts, gives on
+    /// each what a read with nothing kept gives: the same fault or pass in
+    /// each slot. The box is of each type [`check_box`] reads and of one it
+    /// does not, and the children of the `jp2h` of every shape the walk of
+    /// them tells apart: whole and passing, whole and at fault, of an
+    /// `XLBox`, of length 0, shorter than their header, and running past
+    /// the box. The slots start from every pair of [`states`], a palette
+    /// held with no `cmap` yet, and a fault. The cuts are a byte apart, 3
+    /// and 7 bytes apart.
+    ///
+    /// Through `IncrementalDecoder::header`, what this read gives shows
+    /// only for a `colr` ([`passes_on`]): a box of another type that can
+    /// still turn at fault holds every error of the tile-parts either way.
+    /// So the read is checked here.
+    #[test]
+    fn the_read_of_a_last_box_goes_on_from_where_it_stopped() {
+        let [empty, full] = states();
+        let unmapped = State {
+            mapped: false,
+            channel_definitions: false,
+            ..full.clone()
+        };
+        let child = |kind: &[u8; 4], payload: &[u8]| {
+            let length = u32::try_from(8 + payload.len()).unwrap();
+            [&length.to_be_bytes()[..], kind, payload].concat()
+        };
+        let ihdr = child(b"ihdr", &[0; 14]);
+        let free = child(b"free", b"pad");
+        let colr = child(b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+        let pclr = child(b"pclr", &[0, 2, 1, 7, 0, 255]);
+        let cmap = child(b"cmap", &[0, 0, 1, 0]);
+        let cdef = child(b"cdef", &[0, 1, 0, 0, 0, 0, 0, 1]);
+        let xl = [
+            &[0, 0, 0, 1][..],
+            b"free",
+            &[0, 0, 0, 0, 0, 0, 0, 19],
+            b"pad",
+        ]
+        .concat();
+        let jp2h: [Vec<u8>; 9] = [
+            [&ihdr[..], &free, &colr, &child(b"bpcc", &[7]), &free].concat(),
+            [&free[..], &colr, &free].concat(),
+            [&ihdr[..], &pclr, &free, &cmap, &cdef, &free].concat(),
+            [&free[..], &ihdr, &cmap, &pclr, &pclr].concat(),
+            [&ihdr[..], &cdef, &free, &cdef, &free].concat(),
+            [&ihdr[..], &child(b"bpcc", &[7, 7, 7]), &free].concat(),
+            [&ihdr[..], &free, &[0, 0, 0, 3], b"free", &free].concat(),
+            [&ihdr[..], &xl, &free, &[0, 0, 0, 0], b"free", &free].concat(),
+            [&ihdr[..], &free, &[0, 0, 0, 200], b"free", &[0; 40]].concat(),
+        ];
+        let mut big_pclr = vec![0, 200, 3, 7, 0x8F, 3];
+        big_pclr.extend((0..200 * 4).map(|i| i as u8));
+        let mut shapes: Vec<([u8; 4], Vec<u8>)> = jp2h
+            .into_iter()
+            .map(|payload| (*b"jp2h", payload))
+            .collect();
+        shapes.extend([
+            (*b"pclr", [big_pclr, vec![9; 30]].concat()),
+            (*b"cmap", vec![0, 0, 1, 0, 9, 9]),
+            (*b"cdef", vec![0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 2, 7]),
+            (*b"colr", vec![2, 0, 0, 1, 1, 1, 1]),
+            (*b"colr", vec![1, 0, 0, 0, 0, 0, 17, 0]),
+            (*b"bpcc", vec![7, 7, 7, 7]),
+            (*b"jP  ", vec![0; 6]),
+            (*b"ftyp", b"jp2 \0\0\0\0jp2 ".to_vec()),
+            (*b"free", vec![0; 6]),
+        ]);
+        let faulty = || Err(fault("a fault before the box"));
+        let slots: Vec<[Result<State>; 2]> = vec![
+            [Ok(empty.clone()), Ok(full.clone())],
+            [Ok(full.clone()), Ok(unmapped.clone())],
+            [Ok(unmapped.clone()), Ok(empty.clone())],
+            [faulty(), Ok(unmapped.clone())],
+            [Ok(empty.clone()), faulty()],
+        ];
+        let mut answers = [0usize; 2];
+        for (kind, payload) in &shapes {
+            for start in &slots {
+                let folded = Folded(start.clone());
+                for piece in [1, 3, 7] {
+                    let mut kept = None;
+                    let mut len = 0;
+                    loop {
+                        let item = Jp2Box {
+                            kind: *kind,
+                            payload: &payload[..len],
+                        };
+                        let fresh = read_last(&folded, &item, 5, &mut None);
+                        let resumed = read_last(&folded, &item, 5, &mut kept);
+                        assert_eq!(
+                            format!("{resumed:?}"),
+                            format!("{fresh:?}"),
+                            "{kind:?} of {payload:?}, cut at {len}, from {start:?}, pieces \
+                             of {piece}"
+                        );
+                        for read in &fresh {
+                            answers[usize::from(read.is_ok())] += 1;
+                        }
+                        if len == payload.len() {
+                            break;
+                        }
+                        len = (len + piece).min(payload.len());
+                    }
+                }
+            }
+        }
+        assert!(
+            answers.iter().all(|&n| n > 1000),
+            "faults, passes: {answers:?}"
+        );
+    }
+
+    /// What [`read_last`] keeps of a last box of length 0 is for that box
+    /// alone: a box at another offset, of another type, or shorter than the
+    /// one it was kept on is read from its start, and gives what a read
+    /// with nothing kept gives. The walk after the codestream never goes
+    /// past such a box, and drops what it keeps with the rest of the walk,
+    /// so these keys guard a walk that the bytes fed only growing make
+    /// otherwise safe.
+    #[test]
+    fn the_read_kept_of_a_last_box_is_for_that_box_alone() {
+        let [empty, _] = states();
+        let folded = Folded([Ok(empty.clone()), Ok(empty)]);
+        let ihdr = [&[0, 0, 0, 22][..], b"ihdr", &[0; 14]].concat();
+        let free = [&[0, 0, 0, 8][..], b"free"].concat();
+        let read = |kept: &mut Option<OpenRead>, at: usize, kind: &[u8; 4], payload: &[u8]| {
+            let item = Jp2Box {
+                kind: *kind,
+                payload,
+            };
+            let fresh = format!("{:?}", read_last(&folded, &item, at, &mut None));
+            let kept = format!("{:?}", read_last(&folded, &item, at, kept));
+            assert_eq!(kept, fresh, "{kind:?} at {at}, {payload:?}");
+        };
+        // A `jp2h` read past its `ihdr`, then one with none, at another
+        // offset.
+        let mut kept = None;
+        read(&mut kept, 5, b"jp2h", &ihdr);
+        read(&mut kept, 9, b"jp2h", &free.repeat(4));
+        // A `colr` that passed, then a `pclr` at fault there, then a
+        // `colr` too short.
+        let mut kept = None;
+        read(&mut kept, 5, b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+        read(&mut kept, 5, b"pclr", &[0xFF; 24]);
+        let mut kept = None;
+        read(&mut kept, 5, b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+        read(&mut kept, 5, b"colr", &[1, 0]);
+    }
+
+    /// [`fold`] refuses a record of a box past the walk's input as an
+    /// internal inconsistency, not by leaving the box out of the check.
+    #[test]
+    fn fold_refuses_a_record_past_its_input() {
+        let ihdr = [
+            0, 0, 0, 22, b'i', b'h', b'd', b'r', 0, 0, 0, 4, 0, 0, 0, 4, 0, 1, 7, 7, 0, 0,
+        ];
+        let header = Jp2Header::parse(&ihdr).expect("an ihdr alone reads");
+        let rest = [0u8; 16];
+        let mut walk = AfterWalk::default();
+        walk.unchecked.push((*b"colr", 8, 16));
+        assert!(fold(&header, &rest, None, &mut walk).is_ok());
+        walk.unchecked.push((*b"colr", 8, 17));
+        assert!(matches!(
+            fold(&header, &rest, None, &mut walk),
+            Err(Error::Inconsistent(_))
+        ));
     }
 }

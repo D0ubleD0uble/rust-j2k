@@ -386,10 +386,13 @@ pub(crate) struct AfterWalk {
     lent: bool,
     /// The boxes before `pos` that [`after::check`] reads
     /// ([`after::CHECKED`]) and that [`after::fold`] has not yet read, the
-    /// same way. It empties them on each call.
+    /// same way. It takes them on each call, with the list's room.
     pub(crate) unchecked: Vec<([u8; 4], usize, usize)>,
     /// What [`after::check`] gives on the boxes [`after::fold`] has read.
-    pub(crate) checked: Option<after::Checked>,
+    pub(crate) checked: Option<after::Folded>,
+    /// What [`after::fold`] read of the box of length 0 at `pos`, where
+    /// the walk stopped on one. The walk never goes past it.
+    pub(crate) open: Option<after::OpenRead>,
 }
 
 /// A box after the codestream that [`AfterWalk`] keeps: the type, and
@@ -411,22 +414,22 @@ pub(crate) struct BoxList<'a> {
 }
 
 impl<'a> BoxList<'a> {
-    /// The box of `record`. The walk records only boxes within its input.
-    fn of(&self, &(kind, start, end): &Record) -> Option<Jp2Box<'a>> {
-        let payload = self.rest.get(start..end);
-        debug_assert!(payload.is_some(), "a record past the walk's input");
-        Some(Jp2Box {
-            kind,
-            payload: payload?,
-        })
+    /// The box of `record`. The walk records only boxes within its input:
+    /// a record past it is [`Error::Inconsistent`].
+    fn of(&self, &(kind, start, end): &Record) -> Result<Jp2Box<'a>> {
+        let payload = self
+            .rest
+            .get(start..end)
+            .ok_or_else(|| Error::inconsistent("a record past the walk's input"))?;
+        Ok(Jp2Box { kind, payload })
     }
 
     /// The boxes, in file order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = Jp2Box<'a>> + '_ {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Result<Jp2Box<'a>>> + '_ {
         self.records
             .iter()
-            .filter_map(|record| self.of(record))
-            .chain(self.last)
+            .map(|record| self.of(record))
+            .chain(self.last.map(Ok))
     }
 
     #[cfg(test)]
@@ -439,15 +442,18 @@ impl<'a> BoxList<'a> {
         self.last
     }
 
-    /// The last box.
-    pub(crate) fn last(&self) -> Option<Jp2Box<'a>> {
-        self.last.or_else(|| self.of(self.records.last()?))
+    /// The type of the last box.
+    pub(crate) fn last_kind(&self) -> Option<[u8; 4]> {
+        match self.last {
+            Some(last) => Some(last.kind),
+            None => self.records.last().map(|&(kind, ..)| kind),
+        }
     }
 
     /// The box at `index`.
     #[cfg(test)]
     pub(crate) fn get(&self, index: usize) -> Option<Jp2Box<'a>> {
-        self.iter().nth(index)
+        self.iter().nth(index)?.ok()
     }
 }
 
@@ -458,6 +464,12 @@ impl core::fmt::Debug for BoxList<'_> {
 }
 
 impl AfterWalk {
+    /// Where the next box starts, from where the walk starts: the box the
+    /// last walk ended on.
+    pub(crate) fn next_box(&self) -> usize {
+        self.pos
+    }
+
     /// Take back the records the last walk lent out with `boxes`, its
     /// answer, so that the next walk goes on from them.
     pub(crate) fn give_back(&mut self, boxes: BoxList<'_>) {
@@ -618,5 +630,28 @@ pub(crate) fn walk_after_codestream_kept<'a>(
         open,
         ended,
         cut_header,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record of a box past the walk's input is refused as an internal
+    /// inconsistency, not left out of the boxes the metadata reports.
+    #[test]
+    fn a_record_past_the_walks_input_is_inconsistent() {
+        let list = BoxList {
+            rest: b"0123456789",
+            records: vec![(*b"xml ", 2, 10), (*b"xml ", 4, 11)],
+            last: None,
+        };
+        let boxes: Vec<_> = list.iter().collect();
+        assert!(matches!(&boxes[0], Ok(item) if item.payload == b"23456789"));
+        assert!(
+            matches!(&boxes[1], Err(Error::Inconsistent(_))),
+            "{boxes:?}"
+        );
+        assert_eq!(list.last_kind(), Some(*b"xml "));
     }
 }

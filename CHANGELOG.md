@@ -119,8 +119,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `uinf` and the first `rreq`). The decoder keeps the walks past the
     boxes before the codestream, with 24 to 48 bytes for each box after
     the codestream that the metadata reports, for as long as it lives, a
-    change of options included. A last box of length 0 is read again on
-    each call.
+    change of options included, and nothing of the other boxes there. A
+    last box of length 0 after the codestream runs to the end of the
+    bytes fed: a `jp2h` there is read on from its last whole child, and a
+    `colr`, `pclr`, `cmap` or `cdef` that passed is not read again. Any
+    other box there, or one of those four that has not passed, is judged
+    on at most its first 258 bytes. Fed 4 KiB at a time, a file with such
+    a `jp2h` of a million 8-byte children takes about 50 ms in all (#756,
+    #758).
   - For the tiles over a cap, the decoder keeps the walk of the
     tile-parts and the counts of the tiles' own headers, about 140 bytes
     for each tile counted under its own header and a byte for each other

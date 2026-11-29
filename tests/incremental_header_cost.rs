@@ -250,3 +250,69 @@ fn header_after_each_feed_past_the_budget_costs_about_one_walk() {
     #[cfg(not(debug_assertions))]
     assert!(spent < READS * once, "{spent:?}, one read {once:?}");
 }
+
+/// A gray JP2 file of one 4 x 4 component, then a last box of length 0 of
+/// type `kind` after the codestream, holding `payload`.
+fn jp2_then_open_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let siz = synth::siz_body([4, 4, 0, 0, 4, 4, 0, 0], &[[7, 1, 1]]);
+    let mut codestream = vec![0xFF, 0x4F];
+    codestream.extend(synth::seg(0xFF51, &siz));
+    codestream.extend(synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)));
+    codestream.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8])));
+    codestream.extend(synth::tile_part(0, 0, 1, &[], &[0]));
+    codestream.extend([0xFF, 0xD9]);
+    let colr = synth::bx(b"colr", &synth::colr_enum(17));
+    let mut bytes = synth::jp2_file(&[synth::ihdr_for(&codestream), colr], &[], &codestream, &[]);
+    bytes.extend([0, 0, 0, 0]);
+    bytes.extend(kind);
+    bytes.extend(payload);
+    bytes
+}
+
+/// A last box of length 0 after the codestream runs to the end of the
+/// bytes fed, so each call reads it. A `jp2h` there of an `ihdr` and a
+/// million 8-byte `free` children, or 15-byte `colr` children, has each
+/// call go on with its children from the last whole one, and a `pclr` of
+/// 1024 entries of 255 columns, then 8 MiB more, has each call reuse its
+/// pass. Before this, fed 4 KiB at a time, they took 68 s, 132 s and 1.6 s;
+/// now about 50 ms, 60 ms and 5 ms, about one read of each whole file.
+#[test]
+#[ignore = "builds files of 8 to 16 MB; run in release"]
+fn header_after_each_feed_of_a_last_box_of_length_0_costs_about_one_walk() {
+    let ihdr = synth::bx(b"ihdr", &synth::ihdr_payload(4, 4, 1, [7, 7, 0, 0]));
+    let free = synth::bx(b"free", &[]);
+    let colr = synth::bx(b"colr", &synth::colr_enum(17));
+    let mut pclr = vec![4, 0, 255];
+    pclr.extend([31; 255]);
+    pclr.extend(vec![0; 1024 * 255 * 4]);
+    pclr.extend(vec![0; 8 << 20]);
+    let files = [
+        (
+            "jp2h of free",
+            jp2_then_open_box(b"jp2h", &[ihdr.clone(), free.repeat(1 << 20)].concat()),
+        ),
+        (
+            "jp2h of colr",
+            jp2_then_open_box(b"jp2h", &[ihdr, colr.repeat(1 << 20)].concat()),
+        ),
+        ("pclr", jp2_then_open_box(b"pclr", &pclr)),
+    ];
+    let mut times = Vec::new();
+    for (what, bytes) in files {
+        let (calls, spent, once) = header_after_each_feed(&bytes, &DecodeOptions::default(), 4096);
+        eprintln!(
+            "{} bytes, {what} of length 0, 4096-byte feeds: {calls} calls in {spent:?}, one \
+             read {once:?}",
+            bytes.len()
+        );
+        times.push((what, spent, once));
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let over: Vec<_> = times
+            .iter()
+            .filter(|(_, spent, once)| *spent >= READS * *once)
+            .collect();
+        assert!(over.is_empty(), "{over:?}");
+    }
+}

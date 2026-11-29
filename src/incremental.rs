@@ -443,10 +443,14 @@ impl IncrementalDecoder {
     /// first `rreq`). The walk that finds where the codestream ends and the
     /// walk of the boxes after it go on from where the last call left them,
     /// and the header boxes after the codestream (`colr`, `jp2h` and the
-    /// like) are read once, as the walk reaches them. So a call costs the
-    /// main header, the boxes before the codestream, the copy of the boxes
-    /// after it that the metadata reports, and a last box of length 0,
-    /// plus the tile-parts and boxes fed since. A caller who feeds a file
+    /// like) are read once, as the walk reaches them. A last box of length 0
+    /// there runs to the end of the bytes fed: a `jp2h` is read on from its
+    /// last whole child, a `colr`, `pclr`, `cmap` or `cdef` that passed is
+    /// not read again, and any other is judged on at most its first 258
+    /// bytes. So a call costs the main header, the boxes before the
+    /// codestream, the copy of the boxes after it that the metadata
+    /// reports, and the child of such a `jp2h` the input ends inside, plus
+    /// the tile-parts, boxes and children fed since. A caller who feeds a file
     /// with a large main header, or many such boxes, in small pieces can
     /// stop calling `header` once it has a header, or call it less often. For the
     /// tiles over a cap under it, the decoder keeps what the last call
