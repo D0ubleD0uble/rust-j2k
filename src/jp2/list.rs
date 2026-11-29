@@ -355,6 +355,29 @@ mod tests {
         assert_eq!(first(&clones[3].0), first(&clones[7].0));
     }
 
+    /// A block goes in the next slot of the table while there is room, and
+    /// a clone held from before shares that table: the table is copied
+    /// only when it doubles, so extending a list costs its new items.
+    #[test]
+    fn a_list_extended_block_by_block_copies_its_table_only_as_it_doubles() {
+        let table = |list: &MetadataList<u32>| list.blocks.as_ref().map(Arc::as_ptr);
+        let mut list = MetadataList::default();
+        let mut tables = Vec::new();
+        for block in 0..1000u32 {
+            let held = list.clone();
+            list.extend(block * 64..(block + 1) * 64);
+            if held.full > 0 && held.blocks.as_ref().is_some_and(|t| t.len() > held.full) {
+                assert_eq!(table(&held), table(&list), "block {block}");
+            }
+            if tables.last() != Some(&table(&list)) {
+                tables.push(table(&list));
+            }
+        }
+        // 4, 8, ... 1024 slots.
+        assert_eq!(tables.len(), 9, "{}", tables.len());
+        assert!(list.iter().copied().eq(0..64_000));
+    }
+
     /// Two lists extended from one clone each get their own items, though
     /// they share the table: the second's block goes in a new table.
     #[test]
