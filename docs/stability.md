@@ -123,6 +123,16 @@ usual guide; and return an error rather than a wrong image
   that follows neither the standard nor OpenJPEG. The one exception is
   lossy rounding, below.
 
+A newer OpenJPEG release can change how it decodes a file. Whether this
+crate may follow it in a patch release depends on why OpenJPEG changed. If
+the new behavior is closer to the standard, or fixes a crash or a wrong
+image (OpenJPEG now refuses the file, or decodes it correctly), following
+it is a fix and can ship in a patch release. If it is a different choice
+where the standard does not decide, following it needs a minor release.
+Either way, the OpenJPEG version these docs name as the reference (2.5.0
+today) moves in the release that adopts the newer behavior, and the
+CHANGELOG says so.
+
 Lossless (5/3) output is covered to the bit. Lossy (9/7) output can change
 in a patch release if it stays within the compliance class 1 error bounds
 of ISO/IEC 15444-4 that the tests check

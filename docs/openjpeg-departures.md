@@ -18,7 +18,10 @@ a wrong image.
 `src/lib/openjp2/` for the library and `src/bin/` for `opj_decompress`. The
 oracle binary is Ubuntu's 2.5.0-2ubuntu0.5 build. Where it is known to differ
 from the tag, the entry says so ([chroma
-replication](srgb-output.md#row-12-sycc-is-converted)).
+replication](srgb-output.md#row-12-sycc-is-converted)). The version named
+here changes only in the release that adopts a newer OpenJPEG's behavior
+([the stability page](stability.md#decoded-output) says when that can be a
+patch release).
 
 Three other pages hold departures of their own:
 [resource-bounds.md](resource-bounds.md) (files past the sample limit or a work
