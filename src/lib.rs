@@ -1937,7 +1937,7 @@ mod skip_tests {
     }
 
     /// Checks that the `tests/fixtures/` entries of the `exclude` array in
-    /// `manifest`, less `REPO_ONLY`, are the `EXCLUDED_DIRS`, each once. An
+    /// `manifest`, less `REPO_ONLY` and the seed outcome table, are the `EXCLUDED_DIRS`, each once. An
     /// entry is read as written but for a leading `/`, quotes, a trailing
     /// comma and a `#` comment. The error names an entry that does not end
     /// in `/`, is a prefix of `tests/fixtures/`, or is not in
@@ -1964,7 +1964,8 @@ mod skip_tests {
             let Some(dir) = entry.strip_prefix("tests/fixtures/") else {
                 continue;
             };
-            if dir == "REPO_ONLY" {
+            // Single files, not fixture directories.
+            if dir == "REPO_ONLY" || dir == "jp2_fuzz_seed_outcomes.tsv" {
                 continue;
             }
             if !dir.ends_with('/') {
