@@ -129,7 +129,7 @@ fn decode_reports_the_color_space_of_each_conformance_file() {
                 let payload = first_colr(&bytes);
                 assert_eq!(payload[0], 2, "file{n}: the first colr is METH 2");
                 assert_eq!(profile.len(), *len, "file{n}: profile length");
-                assert_eq!(profile.as_slice(), &payload[3..], "file{n}: box payload");
+                assert_eq!(&profile[..], &payload[3..], "file{n}: box payload");
                 assert_eq!(sha256_hex(&profile), *sha256, "file{n}: profile hash");
             }
         }

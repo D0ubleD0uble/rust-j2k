@@ -37,9 +37,10 @@ use super::held::{self, grown, lifted_by_bytes, same_error};
 use super::inconsistent::checked;
 use super::pieces::{Change, Feed, Pieces};
 use super::replaceable::{replaceable, replaces_a_given_error};
+use core::fmt::Debug;
 use rust_j2k::{
-    ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind, Raise, Region,
-    SampleLimit, Window, read_header_with,
+    ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind, MetadataList, Raise,
+    Region, SampleLimit, Window, read_header_with,
 };
 
 /// A region from two input bytes, and `salt` (the bytes fed or the file's
@@ -64,19 +65,76 @@ pub fn region(code: u8, arg: u8, salt: usize) -> Region {
 /// What `header()` must give on `prefix` under `options`, as text (`Header`
 /// and `Error` have no `PartialEq`, and their `Debug` text holds every
 /// field): `read_header_with` with `strict` off, an incomplete main header
-/// as `None`.
+/// as `None`, and without a reported box that is not final
+/// ([`without_open_box`]).
 pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
-    format!(
-        "{:?}",
-        match checked(read_header_with(
-            prefix,
-            &options.clone().with_strict(false)
-        )) {
-            Ok(header) => Ok(Some(header)),
-            Err(Error::Incomplete(_)) => Ok(None),
-            Err(error) => Err(error),
+    let lenient = options.clone().with_strict(false);
+    match checked(read_header_with(prefix, &lenient)) {
+        Ok(header) => format!("Ok(Some({}))", without_open_box(&header, prefix, &lenient)),
+        Err(Error::Incomplete(_)) => "Ok(None)".to_string(),
+        Err(error) => format!("{:?}", Err::<(), _>(error)),
+    }
+}
+
+/// The `Debug` text of `header`, what `read_header_with` gives on `prefix`
+/// under `lenient`, less the reported box a byte more changes: `header()`
+/// leaves out a box whose contents are not final. A box after the
+/// codestream of length 0 runs to the end of the input, so one byte
+/// appended joins its contents: the last `xml `, `uuid` or `jp2i` entry
+/// gains it, a `uinf` gains it or turns malformed, and an `rreq` turns
+/// malformed. A box read whole by its length reads the same. So an entry is
+/// left out where it is the last of its list and the read of `prefix` and a
+/// zero byte gives another entry there, or none. The lists have no public
+/// constructor, so the entry is left out of the text, which lists them as a
+/// slice's `Debug` does.
+pub fn without_open_box(header: &Header, prefix: &[u8], lenient: &DecodeOptions) -> String {
+    let mut text = format!("{header:?}");
+    let Some(jp2) = header.jp2.as_ref() else {
+        return text;
+    };
+    let longer = [prefix, &[0]].concat();
+    let Ok(Header {
+        jp2: Some(grown), ..
+    }) = read_header_with(&longer, lenient)
+    else {
+        return text;
+    };
+    /// The text of `list`, and of it less its last entry where `grown`
+    /// has another there.
+    fn changed<T: PartialEq + Debug>(
+        list: &MetadataList<T>,
+        grown: &MetadataList<T>,
+    ) -> Option<(String, String)> {
+        let last = list.last()?;
+        let kept = list.len() - 1;
+        (grown.get(kept) != Some(last)).then(|| {
+            let shorter: Vec<&T> = list.iter().take(kept).collect();
+            (format!("{list:?}"), format!("{shorter:?}"))
+        })
+    }
+    let lists = [
+        ("xml", "uuid", changed(&jp2.xml, &grown.xml)),
+        ("uuid", "ipr", changed(&jp2.uuid, &grown.uuid)),
+        ("ipr", "uuid_info", changed(&jp2.ipr, &grown.ipr)),
+        (
+            "uuid_info",
+            "image_header",
+            changed(&jp2.uuid_info, &grown.uuid_info),
+        ),
+    ];
+    for (name, next, change) in lists {
+        if let Some((whole, shorter)) = change {
+            let from = format!(", {name}: {whole}, {next}: ");
+            assert!(text.contains(&from), "the `{name}` list in {text}");
+            text = text.replacen(&from, &format!(", {name}: {shorter}, {next}: "), 1);
         }
-    )
+    }
+    if jp2.reader_requirements != grown.reader_requirements {
+        let from = format!("reader_requirements: {:?}", jp2.reader_requirements);
+        assert!(text.contains(&from), "the `rreq` in {text}");
+        text = text.replacen(&from, "reader_requirements: None", 1);
+    }
+    text
 }
 
 /// Whether `limit` is a size-limit refusal more bytes lift: the sample

@@ -1,0 +1,330 @@
+//! The box bytes `IncrementalDecoder::header` reports (`rust_j2k::Payload`).
+//!
+//! - A last box of length 0 after the codestream runs to the end of the
+//!   bytes fed, so its contents can still change: `header` leaves it out,
+//!   and `finish` and `read_header_with` on the same bytes report it whole.
+//! - A whole box is copied once: each later call shares the bytes the first
+//!   copied, and so does a call on more bytes. The ICC profile shares the
+//!   bytes of its `colr` box's payload.
+//! - Fed in pieces of 1 to 13 bytes, each call gives what a new decoder
+//!   gives on the same bytes, payload bytes included, and what the
+//!   two-sided oracle allows (`tests/support/header_oracle.rs`).
+
+#[path = "support/header_oracle.rs"]
+mod header_oracle;
+#[path = "support/held.rs"]
+mod held;
+#[path = "support/inconsistent.rs"]
+mod inconsistent;
+#[path = "support/pieces.rs"]
+mod pieces;
+#[path = "support/replaceable.rs"]
+mod replaceable;
+#[path = "support/synth.rs"]
+mod synth;
+
+use inconsistent::checked;
+use rust_j2k::{
+    ColorSpace, DecodeOptions, Header, IncrementalDecoder, Jp2Metadata, MetadataList,
+    read_header_with,
+};
+
+/// A codestream of one 4 x 4 tile of one 8-bit component, no levels, and
+/// an empty packet.
+fn codestream() -> Vec<u8> {
+    let siz = synth::siz_body([4, 4, 0, 0, 4, 4, 0, 0], &[[7, 1, 1]]);
+    let mut bytes = vec![0xFF, 0x4F];
+    bytes.extend(synth::seg(0xFF51, &siz));
+    bytes.extend(synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)));
+    bytes.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8])));
+    bytes.extend(synth::tile_part(0, 0, 1, &[], &[0]));
+    bytes.extend([0xFF, 0xD9]);
+    bytes
+}
+
+/// An ICC profile of `len` bytes that names the gray color space.
+fn profile(len: usize) -> Vec<u8> {
+    let mut profile: Vec<u8> = (0..len).map(|i| i as u8).collect();
+    profile[16..20].copy_from_slice(b"GRAY");
+    profile
+}
+
+/// A well-formed `uinf` of one UUID and the URL `location`.
+fn uinf(location: &[u8]) -> Vec<u8> {
+    let ulst = synth::bx(b"ulst", &[&[0, 1][..], &[0x42; 16]].concat());
+    let url = synth::bx(b"url ", &[&[0, 0, 0, 0][..], location].concat());
+    synth::bx(b"uinf", &[ulst, url].concat())
+}
+
+/// A well-formed `rreq` of one standard feature and masks of one byte.
+fn rreq_payload() -> Vec<u8> {
+    vec![1, 0x80, 0x80, 0, 1, 0, 5, 0x80, 0, 0]
+}
+
+/// One box of each type the metadata reports, holding `tag`: `xml `,
+/// `uuid`, `jp2i` and `uinf`.
+fn reported(tag: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        synth::bx(b"xml ", &[b"<x>", tag, b"</x>"].concat()),
+        synth::bx(b"uuid", &[&[7; 16][..], tag].concat()),
+        synth::bx(b"jp2i", tag),
+        uinf(&[tag, b"\0"].concat()),
+    ]
+}
+
+/// A gray JP2 file with an ICC profile of `icc` bytes, the `before` boxes
+/// before the codestream and the `after` ones after it, then a last box of
+/// length 0 of type `kind` holding `payload`, if any.
+fn file(
+    icc: usize,
+    before: &[Vec<u8>],
+    after: &[Vec<u8>],
+    open: Option<(&[u8; 4], &[u8])>,
+) -> Vec<u8> {
+    let codestream = codestream();
+    let colr = synth::bx(b"colr", &synth::colr_icc(&profile(icc)));
+    let mut bytes = synth::jp2_file(
+        &[synth::ihdr_for(&codestream), colr],
+        before,
+        &codestream,
+        after,
+    );
+    if let Some((kind, payload)) = open {
+        bytes.extend([0, 0, 0, 0]);
+        bytes.extend(kind);
+        bytes.extend(payload);
+    }
+    bytes
+}
+
+/// Every payload the metadata reports, as bytes, list by list.
+fn payloads(jp2: &Jp2Metadata) -> Vec<Vec<Vec<u8>>> {
+    let icc = match &jp2.color {
+        ColorSpace::RestrictedIcc(profile) => vec![profile.to_vec()],
+        _ => Vec::new(),
+    };
+    vec![
+        icc,
+        jp2.color_specifications
+            .iter()
+            .map(|c| c.payload.to_vec())
+            .collect(),
+        jp2.xml.iter().map(|x| x.payload.to_vec()).collect(),
+        jp2.uuid.iter().map(|u| u.payload.to_vec()).collect(),
+        jp2.ipr.iter().map(|b| b.payload.to_vec()).collect(),
+        jp2.uuid_info.iter().map(|u| u.location.to_vec()).collect(),
+    ]
+}
+
+/// Where each payload's bytes are, list by list as [`payloads`] has them.
+fn addresses(jp2: &Jp2Metadata) -> Vec<Vec<*const u8>> {
+    let icc = match &jp2.color {
+        ColorSpace::RestrictedIcc(profile) => vec![profile.as_ptr()],
+        _ => Vec::new(),
+    };
+    vec![
+        icc,
+        jp2.color_specifications
+            .iter()
+            .map(|c| c.payload.as_ptr())
+            .collect(),
+        jp2.xml.iter().map(|x| x.payload.as_ptr()).collect(),
+        jp2.uuid.iter().map(|u| u.payload.as_ptr()).collect(),
+        jp2.ipr.iter().map(|b| b.payload.as_ptr()).collect(),
+        jp2.uuid_info.iter().map(|u| u.location.as_ptr()).collect(),
+    ]
+}
+
+fn header_of(decoder: &IncrementalDecoder) -> Header {
+    decoder.header().expect("a header").expect("a header")
+}
+
+/// `header` leaves out a last box of length 0 after the codestream of each
+/// type the metadata reports; `finish` and `read_header_with` on the same
+/// bytes report it whole, after the whole boxes of its type.
+#[test]
+fn header_leaves_out_a_last_box_of_length_0_that_finish_and_read_header_with_report() {
+    let tail: &[u8] = b"the open box, 0123456789";
+    let rreq = rreq_payload();
+    let uinf_payload = uinf(b"https://example.com/\0")[8..].to_vec();
+    let open: [(&[u8; 4], &[u8]); 5] = [
+        (b"xml ", tail),
+        (b"uuid", &[&[9; 16][..], tail].concat()),
+        (b"jp2i", tail),
+        (b"uinf", &uinf_payload),
+        (b"rreq", &rreq),
+    ];
+    for (kind, payload) in open {
+        let what = String::from_utf8_lossy(kind);
+        let bytes = file(
+            64,
+            &reported(b"before"),
+            &reported(b"after"),
+            Some((kind, payload)),
+        );
+        let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+        decoder.feed(&bytes);
+        let got = header_of(&decoder).jp2.unwrap();
+        let whole = read_header_with(&bytes, &DecodeOptions::default().with_strict(false))
+            .unwrap()
+            .jp2
+            .unwrap();
+        let finished = decoder.finish().unwrap().jp2.unwrap();
+        assert_eq!(finished, whole, "{what}: finish and read_header_with");
+        assert_eq!(
+            read_header_with(&bytes, &DecodeOptions::default())
+                .unwrap()
+                .jp2
+                .unwrap(),
+            whole,
+            "{what}: strict"
+        );
+        // The whole read has the box; `header` has the rest, the same.
+        let text = format!("{whole:?}");
+        let want = match kind {
+            b"xml " => {
+                assert_eq!(whole.xml.len(), 3, "{what}");
+                assert_eq!(&whole.xml[2].payload[..], tail, "{what}");
+                without_last(&text, "xml", "uuid", &whole.xml)
+            }
+            b"uuid" => {
+                assert_eq!(whole.uuid.len(), 3, "{what}");
+                let open = &whole.uuid[2];
+                assert_eq!((open.id, &open.payload[..]), ([9; 16], tail), "{what}");
+                without_last(&text, "uuid", "ipr", &whole.uuid)
+            }
+            b"jp2i" => {
+                assert_eq!(whole.ipr.len(), 3, "{what}");
+                assert_eq!(&whole.ipr[2].payload[..], tail, "{what}");
+                without_last(&text, "ipr", "uuid_info", &whole.ipr)
+            }
+            b"uinf" => {
+                assert_eq!(whole.uuid_info.len(), 3, "{what}");
+                let open = &whole.uuid_info[2];
+                assert_eq!(open.location_str(), Some("https://example.com/"), "{what}");
+                without_last(&text, "uuid_info", "image_header", &whole.uuid_info)
+            }
+            _ => {
+                let rreq = format!("reader_requirements: {:?}", whole.reader_requirements);
+                assert!(whole.reader_requirements.is_some(), "{what}");
+                text.replacen(&rreq, "reader_requirements: None", 1)
+            }
+        };
+        assert_ne!(want, text, "{what}");
+        assert_eq!(format!("{got:?}"), want, "{what}: header");
+        // The oracle takes the box out the same way.
+        header_oracle::check(
+            &Ok(Some(header_of(&decoder))),
+            &bytes,
+            &DecodeOptions::default(),
+            &what,
+        );
+    }
+}
+
+/// The `Debug` text `text` of metadata, with the last entry of its list
+/// `name`, `list`, left out. The list's text is a slice's.
+fn without_last<T: core::fmt::Debug + Clone>(
+    text: &str,
+    name: &str,
+    next: &str,
+    list: &MetadataList<T>,
+) -> String {
+    let all = list.to_vec();
+    let from = format!(", {name}: {all:?}, {next}: ");
+    assert!(text.contains(&from), "{name} in {text}");
+    let shorter = &all[..all.len() - 1];
+    text.replacen(&from, &format!(", {name}: {shorter:?}, {next}: "), 1)
+}
+
+/// Each whole box is copied once: a second call, and a call on more bytes,
+/// share the bytes the first call copied, for the payloads over 15 bytes,
+/// which are not held in their entries. The ICC profile shares its
+/// `colr` box's payload, in `header` and in `read_header_with`.
+#[test]
+fn header_shares_the_payloads_of_whole_boxes_across_calls() {
+    // Each payload is over 15 bytes, so it is not held in the entry.
+    let bytes = file(
+        300,
+        &reported(b"before the codestream"),
+        &reported(b"after the codestream"),
+        None,
+    );
+    let more = [
+        reported(b"later, after the codestream").concat(),
+        synth::bx(b"xml ", b"<last>and longer</last>"),
+    ]
+    .concat();
+    let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+    decoder.feed(&bytes);
+    let first = header_of(&decoder).jp2.unwrap();
+    let again = header_of(&decoder).jp2.unwrap();
+    let lens: Vec<usize> = addresses(&first).iter().map(Vec::len).collect();
+    assert_eq!(lens, [1, 1, 2, 2, 2, 2]);
+    assert_eq!(addresses(&again), addresses(&first));
+    // More boxes after the codestream: the boxes before keep their bytes.
+    decoder.feed(&more);
+    let longer = header_of(&decoder).jp2.unwrap();
+    let lens: Vec<usize> = addresses(&longer).iter().map(Vec::len).collect();
+    assert_eq!(lens, [1, 1, 4, 3, 3, 3]);
+    for (list, (longer, first)) in addresses(&longer).iter().zip(addresses(&first)).enumerate() {
+        assert_eq!(longer[..first.len()], first, "list {list}");
+    }
+    assert_eq!(
+        addresses(&header_of(&decoder).jp2.unwrap()),
+        addresses(&longer)
+    );
+    for jp2 in [
+        &first,
+        &read_header_with(&bytes, &DecodeOptions::default())
+            .unwrap()
+            .jp2
+            .unwrap(),
+    ] {
+        let ColorSpace::RestrictedIcc(icc) = &jp2.color else {
+            panic!("{:?}", jp2.color);
+        };
+        assert_eq!(icc.as_ptr(), jp2.color_specifications[0].payload.as_ptr());
+        assert_eq!(icc.len(), 300);
+    }
+}
+
+/// Fed in pieces of 1 to 13 bytes, each call gives what a new decoder gives
+/// on the same bytes, the bytes of every payload included, and what the
+/// oracle allows, as the boxes before the codestream, the whole ones after
+/// it and a last one of length 0 come in.
+#[test]
+fn header_calls_on_reported_boxes_give_what_a_new_decoder_gives() {
+    let rreq = synth::bx(b"rreq", &rreq_payload());
+    let before = [reported(b"b"), vec![rreq]].concat();
+    let bytes = file(
+        40,
+        &before,
+        &reported(b"after"),
+        Some((b"xml ", b"<open>...</open>")),
+    );
+    let options = DecodeOptions::default();
+    let mut given = 0;
+    for piece in 1..=13 {
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        let mut fed = 0;
+        while fed < bytes.len() {
+            let next = (fed + piece).min(bytes.len());
+            decoder.feed(&bytes[fed..next]);
+            fed = next;
+            let at = format!("pieces of {piece}, at {fed} of {}", bytes.len());
+            let got = checked(decoder.header());
+            let mut fresh = IncrementalDecoder::new(options.clone()).unwrap();
+            fresh.feed(&bytes[..fed]);
+            let want = checked(fresh.header());
+            assert_eq!(format!("{got:?}"), format!("{want:?}"), "{at}");
+            if let (Ok(Some(got)), Ok(Some(want))) = (&got, &want) {
+                let (got, want) = (got.jp2.as_ref().unwrap(), want.jp2.as_ref().unwrap());
+                assert_eq!(payloads(got), payloads(want), "{at}: payload bytes");
+                given += 1;
+            }
+            header_oracle::check(&got, &bytes[..fed], &options, &at);
+        }
+    }
+    assert!(given > 100, "{given}");
+}

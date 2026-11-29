@@ -109,7 +109,9 @@ fn read_header_cut(
         let walks = kept
             .as_deref_mut()
             .map(|kept| &mut **kept.jp2.get_or_insert_default());
-        let prefix = match read_jp2_prefix(bytes, options, hold, cut.as_deref_mut(), walks) {
+        // A stream that may still grow leaves out a last box of length 0,
+        // whose contents grow with it.
+        let prefix = match read_jp2_prefix(bytes, options, hold, !hold, cut.as_deref_mut(), walks) {
             Ok(prefix) => prefix,
             // A fault in a box before the codestream that more bytes can
             // change: the main header is not in, and may never be.
@@ -775,6 +777,7 @@ impl Over {
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
+/// | `jp2::Lists` (in `jp2::AfterWalk`) | dropped with the walk; how many boxes before the codestream and how many of the walk's records it holds `==` | The bytes fed only grow and the walk is kept for one start, so a longer input holds the same boxes before the codestream, the same header and the same boxes after it up to where the walk stood. Each call reads the records the walk made since, and the walk lets go of those the lists hold. A box of length 0 runs to the end of the input, so the header leaves it out and it is never kept. A debug build checks each payload it copies against the input. |
 ///
 /// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
 /// the prefix it was kept for in a debug build, but neither makes a cache
@@ -795,11 +798,20 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 752 bytes and up to four error messages, and 24 to 48
-///   bytes for each box after the codestream that the metadata reports. Of
-///   any other box it holds nothing but, for a last box of length 0, a
-///   fixed record of where its read stopped (`jp2::after::OpenRead`), 152
-///   of those 752 bytes.
+/// - [`jp2::Walks`]: 1424 bytes and up to four error messages, and a
+///   24-byte record for each box after the codestream that the metadata
+///   reports, in a list that grows by doubling, until the lists below hold
+///   the box. Of any other box it holds nothing but, for a last box of
+///   length 0, a fixed record of where its read stopped
+///   (`jp2::after::OpenRead`), 152 of those 1424 bytes;
+/// - `jp2::Lists` (in `jp2::AfterWalk`): the reported boxes, each an entry
+///   of 24 bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and
+///   36 for both) and, for a payload of over 15 bytes, its bytes in a chunk
+///   shared with the payloads read in the same call, behind a 16-byte header.
+///   So about 3 bytes at most for each byte of those boxes fed, whatever the
+///   pieces: a million 8-byte `xml ` boxes keep 25.8 MB, 3.1 bytes for each
+///   byte of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a
+///   time.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.
@@ -1622,14 +1634,18 @@ pub(super) struct Jp2Prefix<'a> {
 /// The metadata fails only on an internal inconsistency, so it is not held.
 ///
 /// `cut` is what a header read keeps while the main header is cut short
-/// ([`KeptCut`]): the main header's parse goes on from there. `walks` is
-/// what it keeps of the walks past the boxes before the codestream
-/// ([`jp2::Walks`]), which go on from there. The boxes they hold are lent
-/// to the parse and taken back once it is read, whatever it gives.
+/// ([`KeptCut`]): the main header's parse goes on from there. `walks` is what
+/// it keeps of the walks past the boxes before the codestream ([`jp2::Walks`]),
+/// which go on from there. The boxes they hold are lent to the parse and taken
+/// back once it is read, whatever it gives. The metadata shares the lists of
+/// reported boxes they keep ([`jp2::Lists`]) and adds those it reads to them.
+/// With `open_last` off, it leaves out a last box of length 0 after the
+/// codestream ([`jp2::metadata`]).
 pub(super) fn read_jp2_prefix<'a>(
     bytes: &'a [u8],
     options: &DecodeOptions,
     streamed: bool,
+    open_last: bool,
     cut: Option<&mut KeptCut>,
     walks: Option<&mut jp2::Walks>,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
@@ -1641,13 +1657,14 @@ pub(super) fn read_jp2_prefix<'a>(
     match walks {
         Some(walks) => {
             let file = jp2::parse_boxes_kept(bytes, work, walks).map_err(open)?;
-            let prefix = read_jp2_file(bytes, options, streamed, cut, &file);
+            let reported = Some(walks.reported(&file));
+            let prefix = read_jp2_file(bytes, options, streamed, cut, &file, reported, open_last);
             walks.give_back(file);
             prefix
         }
         None => {
             let file = jp2::parse_boxes(bytes, work).map_err(open)?;
-            read_jp2_file(bytes, options, streamed, cut, &file)
+            read_jp2_file(bytes, options, streamed, cut, &file, None, open_last)
         }
     }
 }
@@ -1659,6 +1676,8 @@ fn read_jp2_file<'a>(
     streamed: bool,
     cut: Option<&mut KeptCut>,
     file: &jp2::Jp2File<'a>,
+    reported: Option<&mut jp2::Lists>,
+    open_last: bool,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
     jp2::check_box_layout(file)?;
     let parsed = match cut {
@@ -1737,7 +1756,7 @@ fn read_jp2_file<'a>(
             None
         }
     };
-    let mut metadata = jp2::metadata(file, &plans, siz)?;
+    let mut metadata = jp2::metadata(file, &plans, siz, reported, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }

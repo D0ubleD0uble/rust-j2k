@@ -426,7 +426,7 @@ fn a_psot_zero_poc_sequence_ends_at_its_box_within_the_decodes_bitmap() {
             .all(|c| c.samples.iter().all(|&s| s == 128))
     );
     let xml = |metadata: &rust_j2k::Jp2Metadata| {
-        let payloads: Vec<Vec<u8>> = metadata.xml.iter().map(|x| x.payload.clone()).collect();
+        let payloads: Vec<Vec<u8>> = metadata.xml.iter().map(|x| x.payload.to_vec()).collect();
         payloads
     };
     assert_eq!(xml(image.jp2.as_ref().unwrap()), [b"<a/>".to_vec()]);

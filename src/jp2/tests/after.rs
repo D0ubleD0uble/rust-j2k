@@ -107,7 +107,7 @@ fn a_codestream_box_shorter_than_its_codestream_decodes() {
     assert_eq!(
         decode(&bytes).unwrap().jp2.unwrap().xml,
         [XmlBox {
-            payload: b"<a/>".to_vec()
+            payload: crate::Payload::copy_of(b"<a/>")
         }]
     );
     file_format(

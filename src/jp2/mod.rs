@@ -58,10 +58,12 @@ mod color;
 mod header;
 mod layout;
 mod lcms;
+mod list;
 mod math;
 mod math_data;
 mod metadata;
 mod palette;
+mod payloads;
 mod resolution;
 mod rreq;
 mod srgb;
@@ -77,12 +79,15 @@ mod srgb_tests;
 pub(crate) mod tests;
 
 pub(crate) use after::check as check_after_codestream;
+use list::Extender;
+pub use list::{MetadataList, MetadataListIntoIter, MetadataListIter};
 pub use metadata::{
     Association, ChannelDefinition, ChannelDefinitionEntry, ChannelType, ColorSpace,
-    ColorSpecification, FileType, ImageHeader, IprBox, Jp2Metadata, Ratio, ReaderRequirements, Res,
-    Resolution, StandardFeature, UuidBox, UuidInfo, VendorFeature, XmlBox,
+    ColorSpecification, FileType, ImageHeader, IprBox, Jp2Metadata, Payload, Ratio,
+    ReaderRequirements, Res, Resolution, StandardFeature, UuidBox, UuidInfo, VendorFeature, XmlBox,
 };
 pub use palette::{ChannelMapping, MappingKind, Palette, PaletteColumn};
+pub(crate) use payloads::{Copier, Lists};
 
 use crate::codestream::markers::Siz;
 use crate::{Component, ComponentInfo, Error, Result, WorkLimit};
@@ -122,7 +127,7 @@ pub(crate) struct Jp2File<'a> {
     /// misplaced at the top level after the first `jp2h`.
     pub(crate) header: Jp2Header<'a>,
     /// The color space the header declares (see [`color::read`]).
-    pub(crate) color: ColorSpace,
+    pub(crate) color: color::Declared<'a>,
     /// The codestream: from the start of the first `jp2c` box's contents to
     /// the end of its last tile-part, or the box's contents when that end
     /// cannot be found from the tile-part lengths (see
@@ -733,6 +738,16 @@ pub(crate) struct Walks {
 }
 
 impl Walks {
+    /// What the metadata kept of the boxes it reported from the walk after
+    /// the codestream that `file` reads them from ([`Jp2File::after_box`]).
+    pub(crate) fn reported(&mut self, file: &Jp2File<'_>) -> &mut Lists {
+        if file.after_box.is_some() {
+            &mut self.after_box.reported
+        } else {
+            &mut self.after.reported
+        }
+    }
+
     /// Take back the boxes the walks after the codestream lent to `file`,
     /// their parse, so that the next parse goes on from them
     /// ([`AfterWalk::give_back`]).
@@ -1006,105 +1021,229 @@ impl ChannelPlans {
 /// sample is needed. Without a `cdef`, the color space's channels start as
 /// colors `1..=N` and the rest as unspecified; the palette and channel plans
 /// relabel them. `siz` is the codestream's.
-pub(crate) fn metadata(file: &Jp2File<'_>, plans: &ChannelPlans, siz: &Siz) -> Result<Jp2Metadata> {
-    let passed = passthrough(file)?;
+///
+/// `kept` is what an earlier read of the same input, no longer than this
+/// one, reported from the same walk after the codestream ([`Lists`]):
+/// its lists are shared, and only the boxes the walk recorded since are
+/// read, then kept there too. With `open_last` off, a last box of length 0
+/// after the codestream, whose contents grow with the input, is left out;
+/// with it on, it is reported after the kept lists, and not kept.
+pub(crate) fn metadata(
+    file: &Jp2File<'_>,
+    plans: &ChannelPlans,
+    siz: &Siz,
+    kept: Option<&mut Lists>,
+    open_last: bool,
+) -> Result<Jp2Metadata> {
+    let mut fresh = Lists::default();
+    // Lists of a one-shot read are thrown away, so the specs can be taken.
+    let throwaway = kept.is_none();
+    let kept = kept.unwrap_or(&mut fresh);
+    let after = file.after_box();
+    if kept.other.is_some_and(|other| other != file.other.len()) {
+        return Err(Error::inconsistent(
+            "the boxes before the codestream differ from those kept",
+        ));
+    }
+    let other: &[Jp2Box<'_>] = if kept.other.is_none() {
+        &file.other
+    } else {
+        &[]
+    };
+    let open = after.open_last().filter(|_| open_last);
+    let (done, read_colr) = (kept.records, kept.colr.is_none());
+    let built = Copier::twice(|copier| {
+        let colr = read_colr
+            .then(|| color_specifications(file, copier))
+            .transpose()?;
+        let mut whole = Passthrough::of(kept);
+        passthrough(
+            other.iter().copied().map(Ok).chain(after.whole_from(done)?),
+            copier,
+            &mut whole,
+        )?;
+        let mut open_boxes = Passthrough {
+            rreq: whole.rreq.clone(),
+            ..Passthrough::default()
+        };
+        passthrough(open.into_iter().map(Ok), copier, &mut open_boxes)?;
+        Ok::<_, Error>((colr, whole, open_boxes))
+    })?;
+    let (colr, whole, open) = built;
+    if let Some(colr) = colr {
+        kept.colr = Some(colr);
+    }
+    kept.other = Some(file.other.len());
+    kept.records = after.recorded();
+    kept.xml = whole.xml.finish();
+    kept.uuid = whole.uuid.finish();
+    kept.ipr = whole.ipr.finish();
+    kept.uuid_info = whole.uuid_info.finish();
+    kept.rreq = whole.rreq;
+    let colr = if throwaway {
+        kept.colr.take()
+    } else {
+        kept.colr.clone()
+    };
+    let (color_specifications, icc) =
+        colr.ok_or_else(|| Error::inconsistent("no `colr` specifications read"))?;
+    let color = match &file.color {
+        color::Declared::Space(space) => space.clone(),
+        color::Declared::Icc(_) => ColorSpace::RestrictedIcc(
+            icc.and_then(|at| color_specifications.get(at))
+                .map(|spec| spec.payload.clone())
+                .ok_or_else(|| {
+                    Error::inconsistent("the ICC profile is not the payload of a `colr` box")
+                })?,
+        ),
+    };
     let ihdr = &file.header.ihdr;
     let mut metadata = Jp2Metadata {
-        color: file.color.clone(),
-        channels: color_channels(plans.outputs(siz, 0)?.len(), &file.color)?,
+        channels: color_channels(plans.outputs(siz, 0)?.len(), &color)?,
+        color,
         palette_applied: false,
         palette: None,
         channel_mapping: None,
         channel_definitions: plans.definitions.clone(),
         resolution: resolution::read(&file.header),
-        xml: passed.xml,
-        uuid: passed.uuid,
-        ipr: passed.ipr,
-        uuid_info: passed.uuid_info,
+        xml: with_open(&kept.xml, open.xml),
+        uuid: with_open(&kept.uuid, open.uuid),
+        ipr: with_open(&kept.ipr, open.ipr),
+        uuid_info: with_open(&kept.uuid_info, open.uuid_info),
         image_header: ImageHeader {
             compression: ihdr.compression,
             unknown_color_space: ihdr.unknown_colorspace,
             ipr_flag: ihdr.ipr,
         },
-        color_specifications: color_specifications(&file.header),
+        color_specifications,
         file_type: file.file_type.clone(),
-        reader_requirements: passed.reader_requirements,
+        reader_requirements: open.rreq.flatten(),
     };
     plans.palette.describe(&mut metadata);
     plans.channels.describe(&mut metadata);
     Ok(metadata)
 }
 
-/// The metadata boxes [`passthrough`] collects.
-#[derive(Default)]
-struct Passthrough {
-    xml: Vec<XmlBox>,
-    uuid: Vec<UuidBox>,
-    ipr: Vec<IprBox>,
-    uuid_info: Vec<UuidInfo>,
-    reader_requirements: Option<ReaderRequirements>,
+/// `list` with the items of `open` after its own, sharing them.
+fn with_open<T: Clone>(list: &MetadataList<T>, open: Extender<T>) -> MetadataList<T> {
+    let mut list = list.clone();
+    list.extend(open.finish().iter().cloned());
+    list
 }
 
-/// The top-level `xml `, `uuid`, `jp2i` and `uinf` boxes, each kind in file
-/// order: those before the codestream, then those after it, and the first
-/// top-level `rreq`. A `uuid` box too short for its 16-byte identifier is
-/// skipped, and so is a malformed `uinf` (see [`uuid_info`]); a malformed
-/// first `rreq` gives `None` (see [`rreq`]). Every copy is of bytes in the
-/// input, so together they are bounded by its length.
-fn passthrough(file: &Jp2File<'_>) -> Result<Passthrough> {
-    let mut out = Passthrough::default();
-    let mut rreq_seen = false;
-    for item in file
-        .other
-        .iter()
-        .copied()
-        .map(Ok)
-        .chain(file.after_box().iter())
-    {
+/// The metadata boxes [`passthrough`] collects, after those of the lists
+/// it starts from.
+#[derive(Default)]
+struct Passthrough {
+    xml: Extender<XmlBox>,
+    uuid: Extender<UuidBox>,
+    ipr: Extender<IprBox>,
+    uuid_info: Extender<UuidInfo>,
+    /// The first `rreq` among the boxes, once one is: `None` inside for one
+    /// that does not parse.
+    rreq: Option<Option<ReaderRequirements>>,
+}
+
+impl Passthrough {
+    /// The lists `kept` holds, to collect more after them.
+    fn of(kept: &Lists) -> Self {
+        Passthrough {
+            xml: Extender::of(kept.xml.clone()),
+            uuid: Extender::of(kept.uuid.clone()),
+            ipr: Extender::of(kept.ipr.clone()),
+            uuid_info: Extender::of(kept.uuid_info.clone()),
+            rreq: kept.rreq.clone(),
+        }
+    }
+}
+
+/// Collect into `out` the `xml `, `uuid`, `jp2i` and `uinf` boxes of
+/// `items`, each kind in file order, and the first `rreq` unless `out`
+/// has one. The metadata reads them over the top-level boxes before the
+/// codestream, then those after it. A `uuid` box too short for its 16-byte
+/// identifier is skipped, and so is a malformed `uinf` (see [`uuid_info`]);
+/// a malformed first `rreq` gives `None` (see [`rreq`]). Every copy is of
+/// bytes in the input, so together they are bounded by its length. While
+/// `copier` only measures, nothing is collected.
+fn passthrough<'a>(
+    items: impl Iterator<Item = Result<Jp2Box<'a>>>,
+    copier: &mut Copier<'a>,
+    out: &mut Passthrough,
+) -> Result<()> {
+    let keeps = copier.keeps();
+    for item in items {
         let item = item?;
         match &item.kind {
-            b"xml " => out.xml.push(XmlBox {
-                payload: item.payload.to_vec(),
-            }),
-            b"uuid" => {
-                if let Some((id, payload)) = item.payload.split_first_chunk::<16>() {
-                    out.uuid.push(UuidBox {
-                        id: *id,
-                        payload: payload.to_vec(),
-                    });
+            b"xml " => {
+                let payload = copier.copy(item.payload);
+                if keeps {
+                    out.xml.push(XmlBox { payload });
                 }
             }
-            b"jp2i" => out.ipr.push(IprBox {
-                payload: item.payload.to_vec(),
-            }),
-            b"uinf" => out.uuid_info.extend(uuid_info::parse(item.payload)),
-            b"rreq" if !rreq_seen => {
-                rreq_seen = true;
-                out.reader_requirements = rreq::parse(item.payload);
+            b"uuid" => {
+                if let Some((id, payload)) = item.payload.split_first_chunk::<16>() {
+                    let payload = copier.copy(payload);
+                    if keeps {
+                        out.uuid.push(UuidBox { id: *id, payload });
+                    }
+                }
+            }
+            b"jp2i" => {
+                let payload = copier.copy(item.payload);
+                if keeps {
+                    out.ipr.push(IprBox { payload });
+                }
+            }
+            b"uinf" => {
+                let info = uuid_info::parse(item.payload, |location| copier.copy(location));
+                if let Some(info) = info.filter(|_| keeps) {
+                    out.uuid_info.push(info);
+                }
+            }
+            b"rreq" if out.rreq.is_none() => {
+                out.rreq = Some(rreq::parse(item.payload));
             }
             _ => {}
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Every `colr` the header holds, in read order, split into its three header
-/// bytes and the rest. [`color::read`] has refused a box under 3 bytes, so
-/// none is dropped.
-fn color_specifications(header: &Jp2Header<'_>) -> Vec<ColorSpecification> {
-    header
-        .colr()
-        .into_iter()
-        .filter_map(|body| {
-            let (&[method, precedence, approximation], payload) = body.split_first_chunk()?;
-            Some(ColorSpecification {
+/// bytes and the rest, and which of them holds the ICC profile the file
+/// declares ([`Jp2File::color`]), if it does. [`color::read`] has refused a
+/// box under 3 bytes, so none is dropped. An ICC profile is the rest of the
+/// first usable `colr`, so the color space shares that box's payload.
+fn color_specifications<'a>(
+    file: &Jp2File<'a>,
+    copier: &mut Copier<'a>,
+) -> Result<(Vec<ColorSpecification>, Option<usize>)> {
+    let mut icc = None;
+    let colrs = file.header.colr();
+    // The measure pass builds nothing.
+    let mut specifications = Vec::with_capacity(if copier.keeps() { colrs.len() } else { 0 });
+    let bodies = colrs.into_iter().filter_map(|body| {
+        let (&[method, precedence, approximation], rest) = body.split_first_chunk()?;
+        Some((method, precedence, approximation, rest))
+    });
+    for (at, (method, precedence, approximation, rest)) in bodies.enumerate() {
+        if let color::Declared::Icc(profile) = file.color {
+            if icc.is_none() && core::ptr::eq(profile, rest) {
+                icc = Some(at);
+            }
+        }
+        let payload = copier.copy(rest);
+        // While measuring, only the copies count.
+        if copier.keeps() {
+            specifications.push(ColorSpecification {
                 method,
                 precedence,
                 approximation,
-                payload: payload.to_vec(),
-            })
-        })
-        .collect()
+                payload,
+            });
+        }
+    }
+    Ok((specifications, icc))
 }
 
 /// The number of colors in a color space: the colors a channel can be

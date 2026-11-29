@@ -19,11 +19,15 @@
 //! NUL-terminated UTF-8 string. Those are reported as stored, not checked.
 //! `docs/openjpeg-departures.md` records the choices.
 
-use super::UuidInfo;
 use super::boxes::{Boxes, Jp2Box};
+use super::{Payload, UuidInfo};
 
-/// Read a `uinf` box's contents, or `None` when it is malformed.
-pub(crate) fn parse(payload: &[u8]) -> Option<UuidInfo> {
+/// Read a `uinf` box's contents, or `None` when it is malformed. The
+/// location is built with `copy` from its bytes, a slice of `payload`.
+pub(crate) fn parse<'a>(
+    payload: &'a [u8],
+    copy: impl FnOnce(&'a [u8]) -> Payload,
+) -> Option<UuidInfo> {
     let mut ulst: Option<Jp2Box<'_>> = None;
     let mut url: Option<Jp2Box<'_>> = None;
     for child in Boxes::children(payload, "a `uinf` box") {
@@ -45,7 +49,7 @@ pub(crate) fn parse(payload: &[u8]) -> Option<UuidInfo> {
         ids,
         version: *version,
         flags: [*f0, *f1, *f2],
-        location: location.to_vec(),
+        location: copy(location),
     })
 }
 

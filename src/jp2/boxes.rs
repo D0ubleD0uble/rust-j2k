@@ -31,6 +31,7 @@
 //! after the codestream.
 
 use super::after;
+use super::payloads::Lists;
 use crate::{Error, Result};
 
 /// One box: its type and its contents (the bytes after the header).
@@ -376,9 +377,16 @@ pub(crate) struct AfterWalk {
     /// pair is kept for it alone.
     reports: bool,
     checks: bool,
-    /// The boxes before `pos` that the metadata copies: the type, and
-    /// where the contents start and end, from `from`. 24 bytes each.
+    /// The boxes before `pos` that the metadata copies and that
+    /// [`reported`](Self::reported) does not hold yet: the type, and where
+    /// the contents start and end, from `from`. 24 bytes each.
     boxes: Vec<([u8; 4], usize, usize)>,
+    /// How many records the walk let go of before `boxes`, as `reported`
+    /// holds them.
+    skipped: usize,
+    /// The metadata's lists of the boxes before the codestream and of the
+    /// records let go of ([`Lists`]).
+    pub(crate) reported: Lists,
     /// Whether an `rreq` is among them.
     rreq_seen: bool,
     /// Whether `boxes` is out with the last walk's answer
@@ -408,7 +416,9 @@ pub(crate) type Record = ([u8; 4], usize, usize);
 pub(crate) struct BoxList<'a> {
     /// The walk's input, which every record is within.
     rest: &'a [u8],
+    /// The records the walk holds, after the `skipped` it let go of.
     records: Vec<Record>,
+    skipped: usize,
     /// The last box, of length 0, if the walk ended on one.
     last: Option<Jp2Box<'a>>,
 }
@@ -437,17 +447,38 @@ impl<'a> BoxList<'a> {
         self.records.len() + usize::from(self.last.is_some())
     }
 
+    /// The boxes but the last when it has length 0 ([`Self::open_last`]),
+    /// in file order, from the `done`th record the walk made on: those read
+    /// whole by their length, which a longer input holds the same. A walk
+    /// that let go of a record from there on, or holds fewer than `done`,
+    /// is [`Error::Inconsistent`].
+    pub(crate) fn whole_from(
+        &self,
+        done: usize,
+    ) -> Result<impl Iterator<Item = Result<Jp2Box<'a>>> + '_> {
+        let from = done
+            .checked_sub(self.skipped)
+            .filter(|&from| from <= self.records.len())
+            .ok_or_else(|| Error::inconsistent("the walk's records do not go on from the lists"))?;
+        Ok(self.records[from..].iter().map(|record| self.of(record)))
+    }
+
+    /// How many records the walk made: those it let go of and those it
+    /// holds.
+    pub(crate) fn recorded(&self) -> usize {
+        self.skipped + self.records.len()
+    }
+
     /// The last box walked, when it has length 0.
     pub(crate) fn open_last(&self) -> Option<Jp2Box<'a>> {
         self.last
     }
 
-    /// The type of the last box.
+    /// The type of the last box walked, when it has length 0. The records
+    /// do not tell the last box: the walk lets go of those the metadata
+    /// holds.
     pub(crate) fn last_kind(&self) -> Option<[u8; 4]> {
-        match self.last {
-            Some(last) => Some(last.kind),
-            None => self.records.last().map(|&(kind, ..)| kind),
-        }
+        self.last.map(|last| last.kind)
     }
 
     /// The box at `index`.
@@ -472,9 +503,23 @@ impl AfterWalk {
 
     /// Take back the records the last walk lent out with `boxes`, its
     /// answer, so that the next walk goes on from them.
+    /// The records [`reported`](Self::reported) holds are let go of.
     pub(crate) fn give_back(&mut self, boxes: BoxList<'_>) {
         if self.lent {
-            self.boxes = boxes.records;
+            let mut records = boxes.records;
+            let held = self
+                .reported
+                .records
+                .saturating_sub(self.skipped)
+                .min(records.len());
+            records.drain(..held);
+            // A walk that went over many boxes at once does not keep their
+            // room.
+            if records.is_empty() && records.capacity() > 64 {
+                records = Vec::new();
+            }
+            self.boxes = records;
+            self.skipped += held;
             self.lent = false;
         }
     }
@@ -624,6 +669,7 @@ pub(crate) fn walk_after_codestream_kept<'a>(
         boxes: BoxList {
             rest,
             records,
+            skipped: kept.skipped,
             last,
         },
         fault,
@@ -644,6 +690,7 @@ mod tests {
         let list = BoxList {
             rest: b"0123456789",
             records: vec![(*b"xml ", 2, 10), (*b"xml ", 4, 11)],
+            skipped: 0,
             last: None,
         };
         let boxes: Vec<_> = list.iter().collect();
@@ -652,6 +699,6 @@ mod tests {
             matches!(&boxes[1], Err(Error::Inconsistent(_))),
             "{boxes:?}"
         );
-        assert_eq!(list.last_kind(), Some(*b"xml "));
+        assert_eq!(list.last_kind(), None);
     }
 }

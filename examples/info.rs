@@ -80,7 +80,7 @@ fn describe(res: Option<Res>) -> String {
     )
 }
 
-fn show_count<T>(what: &str, boxes: &[T]) {
+fn show_count<T>(what: &str, boxes: &rust_j2k::MetadataList<T>) {
     say!("  {what}: {}", boxes.len());
 }
 

@@ -1,11 +1,291 @@
 //! What a JP2 file says about its samples, as public plain data on
 //! [`Image::jp2`](crate::Image::jp2).
 
+use std::sync::Arc;
+
+use super::list::MetadataList;
+
+/// Bytes a box holds, as the file stores them: the contents of an `xml `,
+/// `jp2i` or `uuid` box, a `uinf` box's URL, and a `colr` box's bytes after
+/// its header fields, the ICC profile among them.
+///
+/// It is immutable, and it derefs to `[u8]`, so the slice methods work on
+/// it: `payload.len()`, `&payload[..]`, `payload.to_vec()` for an owned
+/// copy. A payload of up to 15 bytes holds them itself; a longer one shares
+/// an allocation with the payloads read with it, up to 4 KiB each, or has
+/// one of its own. A clone of a longer one shares its bytes and never
+/// copies them, so a `Header` or an [`Image`](crate::Image) can be cloned
+/// at the cost of its lists, not of its boxes. Equality, hashing and the
+/// `Debug` text are those of the bytes.
+///
+/// A payload that shares an allocation keeps all of it alive while it is
+/// held: the payloads read with it and, for a `colr` box, the ICC profile.
+/// To keep one payload without the rest, copy it out with `to_vec()`.
+///
+/// ```
+/// use rust_j2k::read_header;
+///
+/// # fn jp2_with_xml(codestream: &[u8]) -> Result<Vec<u8>, rust_j2k::Error> {
+/// #     fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+/// #         let mut out = (8 + payload.len() as u32).to_be_bytes().to_vec();
+/// #         out.extend_from_slice(kind);
+/// #         out.extend_from_slice(payload);
+/// #         out
+/// #     }
+/// #     let header = read_header(codestream)?;
+/// #     let mut ihdr = header.height.to_be_bytes().to_vec();
+/// #     ihdr.extend_from_slice(&header.width.to_be_bytes());
+/// #     ihdr.extend_from_slice(&(header.components.len() as u16).to_be_bytes());
+/// #     ihdr.extend_from_slice(&[header.components[0].bit_depth - 1, 7, 0, 0]);
+/// #     let mut file = boxed(b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A]);
+/// #     file.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 "));
+/// #     let colr = boxed(b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+/// #     file.extend(boxed(b"jp2h", &[boxed(b"ihdr", &ihdr), colr].concat()));
+/// #     file.extend(boxed(b"xml ", b"<note>hello</note>"));
+/// #     file.extend(boxed(b"jp2c", codestream));
+/// #     Ok(file)
+/// # }
+/// # fn main() -> Result<(), rust_j2k::Error> {
+/// # let codestream = std::fs::read("tests/fixtures/derived_quant_lossy.j2k").unwrap();
+/// let bytes = jp2_with_xml(&codestream)?;
+/// let jp2 = read_header(&bytes)?.jp2.expect("a JP2 file");
+/// let payload = &jp2.xml[0].payload;
+/// assert_eq!(&payload[..], b"<note>hello</note>");
+/// assert_eq!(std::str::from_utf8(payload).ok(), Some("<note>hello</note>"));
+///
+/// // A clone holds the same bytes, not a copy of them.
+/// let shared = payload.clone();
+/// assert_eq!(shared.as_ptr(), payload.as_ptr());
+/// let owned: Vec<u8> = payload.to_vec();
+/// assert_eq!(owned, &payload[..]);
+/// assert_eq!(*payload, owned);
+/// assert_eq!(*payload, *b"<note>hello</note>");
+/// // Either way round, against a slice, a `Vec` or an array.
+/// assert!(payload == b"<note>hello</note>");
+/// assert!(shared == b"<note>hello</note>");
+/// assert!(vec![b'x'] != shared);
+/// assert!(owned == *payload);
+/// assert!(b"<note>hello</note>"[..] == *payload);
+/// assert!(&b"<note>hello</note>"[..] == *payload);
+/// assert!(*b"<note>hello</note>" == *payload);
+/// assert!(b"<note>hello</note>" == shared);
+/// assert_eq!(Vec::from(payload.clone()), owned);
+/// let set: std::collections::HashSet<_> = jp2.xml.iter().map(|xml| xml.payload.clone()).collect();
+/// assert!(set.contains(&b"<note>hello</note>"[..]));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct Payload(pub(super) Repr);
+
+/// The longest payload held in the [`Payload`] itself.
+pub(super) const INLINE: usize = 15;
+
+/// The longest payload copied into a chunk shared with the payloads read
+/// with it; a longer one has an allocation of its own.
+pub(super) const SHARED: usize = 4096;
+
+/// Where a [`Payload`]'s bytes are.
+#[derive(Clone)]
+pub(super) enum Repr {
+    /// In the payload itself: the first `len` of `bytes`.
+    Inline { len: u8, bytes: [u8; INLINE] },
+    /// In an allocation that the payloads of other boxes read at the same
+    /// time may share: `len` bytes from `start`, or [`WHOLE`] for all of
+    /// it.
+    Shared {
+        chunk: Arc<[u8]>,
+        start: u32,
+        len: u32,
+    },
+}
+
+/// The `len` of a payload that is the whole of its chunk.
+pub(super) const WHOLE: u32 = u32::MAX;
+
+impl Payload {
+    /// No bytes.
+    pub(crate) const EMPTY: Payload = Payload(Repr::Inline {
+        len: 0,
+        bytes: [0; INLINE],
+    });
+
+    /// `bytes` held in the payload, if there are at most [`INLINE`].
+    fn inline(bytes: &[u8]) -> Option<Self> {
+        let mut inline = [0; INLINE];
+        inline.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        Some(Payload(Repr::Inline {
+            len: bytes.len() as u8,
+            bytes: inline,
+        }))
+    }
+
+    /// Whether a payload of `len` bytes goes in a shared chunk.
+    pub(crate) fn shares(len: usize) -> bool {
+        (INLINE + 1..=SHARED).contains(&len)
+    }
+
+    /// A payload holding a copy of `bytes`: in itself if they are short,
+    /// otherwise in an allocation of its own.
+    pub(crate) fn copy_of(bytes: &[u8]) -> Self {
+        Self::inline(bytes).unwrap_or_else(|| {
+            Payload(Repr::Shared {
+                chunk: Arc::from(bytes),
+                start: 0,
+                len: WHOLE,
+            })
+        })
+    }
+
+    /// The `len` bytes of `chunk` from `start`, which must be in it.
+    pub(crate) fn share(chunk: &Arc<[u8]>, start: u32, len: u32) -> Self {
+        Payload(Repr::Shared {
+            chunk: Arc::clone(chunk),
+            start,
+            len,
+        })
+    }
+
+    /// The bytes.
+    fn bytes(&self) -> &[u8] {
+        match &self.0 {
+            Repr::Inline { len, bytes } => &bytes[..usize::from(*len)],
+            Repr::Shared { chunk, len, .. } if *len == WHOLE => chunk,
+            Repr::Shared { chunk, start, len } => {
+                let start = *start as usize;
+                chunk.get(start..start + *len as usize).unwrap_or_default()
+            }
+        }
+    }
+}
+
+impl core::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl AsRef<[u8]> for Payload {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl core::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.bytes().fmt(f)
+    }
+}
+
+impl PartialEq for Payload {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for Payload {}
+
+impl core::hash::Hash for Payload {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.bytes().hash(state);
+    }
+}
+
+impl PartialEq<[u8]> for Payload {
+    fn eq(&self, other: &[u8]) -> bool {
+        self.bytes() == other
+    }
+}
+
+impl PartialEq<&[u8]> for Payload {
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.bytes() == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[u8; N]> for Payload {
+    fn eq(&self, other: &[u8; N]) -> bool {
+        self.bytes() == other
+    }
+}
+
+impl<const N: usize> PartialEq<&[u8; N]> for Payload {
+    fn eq(&self, other: &&[u8; N]) -> bool {
+        self.bytes() == *other
+    }
+}
+
+impl PartialEq<Vec<u8>> for Payload {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.bytes() == other.as_slice()
+    }
+}
+
+impl PartialEq<Payload> for [u8] {
+    fn eq(&self, other: &Payload) -> bool {
+        self == other.bytes()
+    }
+}
+
+impl PartialEq<Payload> for &[u8] {
+    fn eq(&self, other: &Payload) -> bool {
+        *self == other.bytes()
+    }
+}
+
+impl PartialEq<Payload> for Vec<u8> {
+    fn eq(&self, other: &Payload) -> bool {
+        self.as_slice() == other.bytes()
+    }
+}
+
+impl<const N: usize> PartialEq<Payload> for &[u8; N] {
+    fn eq(&self, other: &Payload) -> bool {
+        self[..] == *other.bytes()
+    }
+}
+
+impl<const N: usize> PartialEq<Payload> for [u8; N] {
+    fn eq(&self, other: &Payload) -> bool {
+        self[..] == *other.bytes()
+    }
+}
+
+/// The bytes: a payload hashes and compares as its bytes do, so a set or
+/// map of payloads can be looked up by a `&[u8]`.
+impl core::borrow::Borrow<[u8]> for Payload {
+    fn borrow(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+/// A copy of the bytes, of their own.
+impl From<Payload> for Vec<u8> {
+    fn from(payload: Payload) -> Vec<u8> {
+        payload.bytes().to_vec()
+    }
+}
+
 /// What the JP2 wrapper said about the decoded samples.
 ///
 /// `None` on [`Image::jp2`](crate::Image::jp2) for a raw codestream. The
 /// struct is `#[non_exhaustive]`, so more of the file's metadata can be added
 /// without a breaking change.
+///
+/// The bytes of the boxes are [`Payload`]s and the lists of boxes are
+/// [`MetadataList`]s, so a clone of the metadata shares them.
+/// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
+/// leaves out of [`xml`](Self::xml), [`uuid`](Self::uuid), [`ipr`](Self::ipr),
+/// [`uuid_info`](Self::uuid_info) and
+/// [`reader_requirements`](Self::reader_requirements) a last box of length 0
+/// after the codestream: it runs to the end of the bytes fed, so its contents
+/// can still change. Every other read reports it whole:
+/// [`read_header_with`](crate::read_header_with), the decodes,
+/// [`IncrementalDecoder::finish`](crate::IncrementalDecoder::finish), and
+/// [`IncrementalDecoder::refine`](crate::IncrementalDecoder::refine), which
+/// gives what [`decode_with`](crate::decode_with) gives on the bytes fed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Jp2Metadata {
@@ -116,21 +396,21 @@ pub struct Jp2Metadata {
     pub resolution: Resolution,
     /// Every top-level `xml ` box, verbatim and in file order, including
     /// those after the codestream. Not parsed.
-    pub xml: Vec<XmlBox>,
+    pub xml: MetadataList<XmlBox>,
     /// Every top-level `uuid` box, in file order, including those after the
     /// codestream. Not interpreted.
-    pub uuid: Vec<UuidBox>,
+    pub uuid: MetadataList<UuidBox>,
     /// Every top-level intellectual property box (`jp2i`), verbatim and in
     /// file order, including those after the codestream. The standard leaves
     /// the format of these bytes open, so they are not parsed.
     /// `jp2i` boxes inside other superboxes are not collected.
-    pub ipr: Vec<IprBox>,
+    pub ipr: MetadataList<IprBox>,
     /// Every well-formed top-level UUID info box (`uinf`), in file order,
     /// including those after the codestream: a list of UUIDs and a URL where
     /// more about them can be found. The URL is not fetched. A malformed
     /// `uinf` is left out and never fails a decode, as OpenJPEG skips the box
     /// (see [`UuidInfo`]).
-    pub uuid_info: Vec<UuidInfo>,
+    pub uuid_info: MetadataList<UuidInfo>,
     /// The Image Header box's (I.5.3.1) flags `C`, `UnkC` and `IPR`.
     pub image_header: ImageHeader,
     /// Every Colour Specification box (`colr`, I.5.3.3) in file order, the
@@ -193,7 +473,7 @@ pub struct ColorSpecification {
     pub approximation: u8,
     /// The bytes after `APPROX`, verbatim: `EnumCS` (four bytes, big-endian)
     /// for `METH` 1, the ICC profile for `METH` 2.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// The File Type box (`ftyp`, I.5.2), as stored. A file is read when `jp2 `
@@ -361,7 +641,7 @@ impl Ratio {
 #[non_exhaustive]
 pub struct XmlBox {
     /// The box contents, verbatim.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// An intellectual property box (`jp2i`). The standard leaves the format of
@@ -372,7 +652,7 @@ pub struct XmlBox {
 #[non_exhaustive]
 pub struct IprBox {
     /// The box contents, verbatim.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// A `uuid` box: a 16-byte identifier and the data it labels.
@@ -385,7 +665,7 @@ pub struct UuidBox {
     /// The identifier, as stored.
     pub id: [u8; 16],
     /// The box contents after the identifier, verbatim.
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// A UUID info box (`uinf`): the UUIDs its UUID list box (`ulst`) names and
@@ -414,7 +694,7 @@ pub struct UuidInfo {
     /// `LOC` from the `url ` box: the bytes after the version and flags,
     /// verbatim, including any terminating NUL. See
     /// [`location_str`](Self::location_str) for the URL as text.
-    pub location: Vec<u8>,
+    pub location: Payload,
 }
 
 impl UuidInfo {
@@ -494,10 +774,10 @@ pub enum ColorSpace {
     /// here: it holds whatever the box contains.
     /// Applied to the samples only under
     /// [`ColorOutput::Srgb`](crate::ColorOutput::Srgb), which then reports
-    /// the converted color space instead. The same bytes are also in that
+    /// the converted color space instead. It shares its bytes with that
     /// box's [`ColorSpecification::payload`] on
-    /// [`Jp2Metadata::color_specifications`], so the profile is held twice.
-    RestrictedIcc(Vec<u8>),
+    /// [`Jp2Metadata::color_specifications`], so the profile is held once.
+    RestrictedIcc(Payload),
     /// Another enumerated color space value from the first usable box,
     /// reported but not interpreted. A value reported here stays here within
     /// a minor version, unless it was reported here by mistake.

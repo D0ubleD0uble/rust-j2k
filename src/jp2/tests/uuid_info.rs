@@ -96,7 +96,7 @@ fn ipr_boxes_are_returned_in_file_order() {
         metadata
             .ipr
             .iter()
-            .map(|b| b.payload.as_slice())
+            .map(|b| &b.payload[..])
             .collect::<Vec<_>>(),
         [&b"<rights>first</rights>"[..], b"", &[0xFF, 0, 0x80]]
     );
@@ -130,7 +130,7 @@ fn uuid_info_boxes_are_returned_in_file_order() {
         ids,
         version,
         flags,
-        location: location.to_vec(),
+        location: crate::Payload::copy_of(location),
     };
     assert_eq!(
         metadata.uuid_info,
@@ -184,7 +184,7 @@ fn a_uinf_child_with_a_64_bit_length_is_read() {
         xl_box(b"ulst", &[0, 0]),
         xl_box(b"url ", b"\0\0\0\0x"),
     ])));
-    assert_eq!(metadata.uuid_info[0].location, b"x");
+    assert_eq!(&metadata.uuid_info[0].location[..], b"x");
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn any_uinf_contents_leave_the_decode_unchanged() {
         assert!(metadata.uuid_info.len() <= 1, "round {round}");
         read += metadata.uuid_info.len();
         let mut rest = metadata;
-        rest.uuid_info.clear();
+        rest.uuid_info = Default::default();
         assert_eq!(Some(rest), without.jp2, "round {round}");
     }
     // Some edits leave the box well formed, so both paths are taken.
