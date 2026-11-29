@@ -945,10 +945,10 @@ bytes, far past the 733-byte `jp2c` box. At 638
 bytes a reduction of 2 is in force, and `header` gives the
 `InvalidOptions` refusal, which no suffix changes. The oracle's check of a
 given error against suffixes failed there while it also tried the input
-`replaceable` stands in with for a tile-part too long to complete
-(`Completion::Far`): with that tile-part dropped, the read meets the `EOC`
-before any tile-part instead. The check of a given error now leaves that
-stand-in out (`replaced_by_a_built_suffix`). It derives from
+`replaceable` stands in with for a first tile-part too long to complete:
+with that tile-part dropped, the read meets the `EOC` before any
+tile-part instead. The check of a given error now leaves that stand-in
+(`Completion::FarFirstPart`) out (`replaces_a_given_error`). It derives from
 `jp2_sycc_420_tiled.jp2`, so it has that fixture's provenance and
 license.
 

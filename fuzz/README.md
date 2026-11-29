@@ -445,21 +445,21 @@ The oracle, in `tests/support/header_oracle.rs`, checks both sides of a call
 that differs: the header where the read gives an error needs bytes that can
 change it. An error given must be the one the read gives under the largest
 sample limit more bytes bring (`held::grown`) and, in a JP2 file, one that
-no suffix the oracle builds changes (`replaced_by_a_built_suffix`). A
+no suffix the oracle trusts for that changes (`replaces_a_given_error`). A
 size-limit refusal more bytes lift must instead come no sooner than
 `docs/stability.md` says (`liftable_given_in_time`).
-`tests/header_split_seeds.rs` replays every
-committed `header_split_*.seed` through it in `cargo test`.
+`tests/header_split_seeds.rs` replays every committed `header_split_*.seed`
+through it in `cargo test`.
 
 The first 12 bytes are control bytes and the rest is the file: the reduction
 (mod 34, past the 32 levels a component can have), `strict` (the oracle reads
-with it off, as `header()` documents), the sample limit (`Default`, `Raised`, `Unlimited` or `AtMost`), the region (the
-whole image, a tile or a window), `ColorOutput::Srgb`, raw channels, a
-component subset and a layer cap, then six bytes that seed the sizes of the
-pieces (about 24 on average, so a tile-part is often cut in the middle) and
-the changes of the region, the reduction and the layer cap between them. A
-change the decoder refuses leaves the options as they were, and the oracle
-reads them back from the decoder.
+with it off, as `header()` documents), the sample limit (`Default`, `Raised`,
+`Unlimited` or `AtMost`), the region (the whole image, a tile or a window),
+`ColorOutput::Srgb`, raw channels, a component subset and a layer cap, then
+six bytes that seed the sizes of the pieces (about 24 on average, so a
+tile-part is often cut in the middle) and the changes of the region, the
+reduction and the layer cap between them. A change the decoder refuses leaves
+the options as they were, and the oracle reads them back from the decoder.
 
 Random bytes seldom reach a tile over a cap under the main header, which is
 what the cache is for, so seed it with `scripts/gen-header-split-seeds.py`:

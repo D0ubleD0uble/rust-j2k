@@ -15,12 +15,13 @@
 //!   a size-limit refusal more bytes lift ([`liftable`]), it is also what
 //!   that read gives on the prefix under [`grown`], so a longer input that
 //!   raises the limit does not take it away, and, in a JP2 file, no suffix
-//!   [`replaceable`] builds changes it ([`replaced_by_a_built_suffix`]). A
-//!   size-limit refusal more bytes lift may be given before bytes lift it
-//!   (`docs/stability.md`), but only where `header` gives it
-//!   ([`liftable_given_in_time`]): one of the image's samples once the main
-//!   header is in, and one of a tile, or of the sRGB step, only once the
-//!   input closes or the walk after the codestream is final.
+//!   [`replaceable`] trusts for that changes it
+//!   ([`replaces_a_given_error`]). A size-limit refusal more bytes lift may
+//!   be given before bytes lift it (`docs/stability.md`), but only where
+//!   `header` gives it ([`liftable_given_in_time`]): one of the image's
+//!   samples once the main header is in, and one of a tile, or of the sRGB
+//!   step, only once the input closes or the walk after the codestream is
+//!   final.
 //!
 //! The second side is what makes every hold the decoder gets wrong through
 //! the sample limit fail here, in whatever file shape: a raw codestream,
@@ -35,7 +36,7 @@
 use super::held::{self, grown, lifted_by_bytes, same_error};
 use super::inconsistent::checked;
 use super::pieces::{Change, Feed, Pieces};
-use super::replaceable::{replaceable, replaced_by_a_built_suffix};
+use super::replaceable::{replaceable, replaces_a_given_error};
 use rust_j2k::{
     ColorOutput, DecodeOptions, Error, Header, IncrementalDecoder, LimitKind, Raise, Region,
     SampleLimit, Window, read_header_with,
@@ -101,7 +102,7 @@ pub fn liftable(error: &Error) -> bool {
 /// ([`liftable`]), on `prefix` under `lenient`, by `docs/stability.md`:
 ///
 /// - a `Samples` refusal of the image, of no tile and also given with the
-///   channels as coded, as soon as the main header is in;
+///   color as coded, as soon as the main header is in;
 /// - a refusal of a tile once the tile-parts close at the `EOC` and no box
 ///   after the codestream can still be read ([`held::closes`]), or the
 ///   walk there is final ([`held::after_final`]): not after a `colr` of
@@ -151,9 +152,9 @@ pub fn liftable_given_in_time(error: &Error, prefix: &[u8], lenient: &DecodeOpti
 ///
 /// A given error must be the oracle's. Unless [`liftable`], it must also be
 /// the one `read_header_with` gives on `prefix` under [`grown`], and, in a
-/// JP2 file, one no suffix built changes (not
-/// [`replaced_by_a_built_suffix`]). Where [`liftable`], it must be given in
-/// time ([`liftable_given_in_time`]). Returns what the oracle gives.
+/// JP2 file, one no suffix changes (not [`replaces_a_given_error`]). Where
+/// [`liftable`], it must be given in time ([`liftable_given_in_time`]).
+/// Returns what the oracle gives.
 #[track_caller]
 pub fn check(
     got: &Result<Option<Header>, Error>,
@@ -179,7 +180,7 @@ pub fn check(
                  {longer:?}"
             );
             assert!(
-                prefix.starts_with(&[0xFF, 0x4F]) || !replaced_by_a_built_suffix(prefix, options),
+                prefix.starts_with(&[0xFF, 0x4F]) || !replaces_a_given_error(prefix, options),
                 "{at}: header gave {error:?}, which a suffix of the JP2 file changes"
             );
         }
