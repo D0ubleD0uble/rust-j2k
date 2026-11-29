@@ -450,18 +450,19 @@ the first call on a JP2 file, a change of options included, for as long as the
 decoder lives: 1424 bytes (`size_of::<jp2::Walks>()`) and up to four error
 messages, plus the reported boxes in `jp2::Lists`. The walk lets go of the
 record of a box once the lists hold it. Each box is an entry of 24 bytes (40
-for a `uuid`, 56 for a `uinf`), a payload of up to 15 bytes inside it, and a
-longer payload's bytes in an allocation shared with the payloads read in the
-same call, behind a 16-byte header. So the lists keep at most about 3 bytes
-for each byte of the boxes fed, whatever the pieces: a million 8-byte `xml `
-boxes after the codestream keep 25.8 MB, 3.1 bytes for each byte of them,
-and a million of 9 bytes 2.7, fed 4 KiB or one box at a time; a million
-24-byte `xml ` boxes keep 1.7 fed 4 KiB at a time and 2.4 fed one box at a
-time (counted by a test allocator over the bytes fed, release build, at a
-1-minute load of about 9). Each header returned shares the lists, and holds
-80 bytes of its own for them. A call with nothing new fed peaks at 692 bytes
-allocated, with 2^17 + 319 boxes of each type kept, so that every list has
-blocks and a tail (`tests/incremental_header_list_alloc.rs`).
+for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36 for both), a
+payload of up to 15 bytes inside it, and a longer payload's bytes in an
+allocation shared with the payloads read in the same call, behind a 16-byte
+header. So the lists keep at most about 3 bytes for each byte of the boxes
+fed, whatever the pieces: a million 8-byte `xml ` boxes after the codestream
+keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9 bytes 2.7,
+fed 4 KiB or one box at a time; a million 24-byte `xml ` boxes keep 1.7 fed 4
+KiB at a time and 2.4 fed one box at a time (counted by a test allocator over
+the bytes fed, release build, at a 1-minute load of about 9). Each header
+returned shares the lists, and holds 80 bytes of its own for them. A call with
+nothing new fed peaks at 692 bytes allocated, with 2^17 + 319 boxes of each
+type kept, so that every list has blocks and a tail
+(`tests/incremental_header_list_alloc.rs`).
 
 ## Changing the options
 

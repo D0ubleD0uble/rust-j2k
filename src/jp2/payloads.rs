@@ -27,8 +27,13 @@ pub(crate) enum Copier<'a> {
     },
 }
 
-/// The most bytes in one chunk: a [`Payload`] counts them in a `u32`.
-const CHUNK: usize = WHOLE as usize - 1;
+/// The most bytes in one chunk, 16 MiB. A [`Payload`] counts them in a
+/// `u32`, under [`WHOLE`], and an allocation may hold at most `isize::MAX`
+/// bytes, 2 GiB on a 32-bit target, where a larger chunk is refused with a
+/// panic, not as the allocation failure it would be. A small chunk also
+/// keeps less of the input alive for one payload a caller holds.
+const CHUNK: usize = 1 << 24;
+const _: () = assert!(CHUNK < WHOLE as usize && CHUNK <= i32::MAX as usize);
 
 impl<'a> Copier<'a> {
     /// The payload of `bytes`, a slice of the input: an empty one while
@@ -158,7 +163,7 @@ pub(crate) struct Lists {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jp2::metadata::Repr;
+    use crate::jp2::metadata::{Repr, SHARED};
 
     /// The second pass gets the payloads of the slices the first asked for,
     /// in order: the short ones held in themselves, the others up to 4 KiB
@@ -196,6 +201,39 @@ mod tests {
         assert_ne!(short.clone().as_ptr(), short.as_ptr());
         assert!(matches!(large.0, Repr::Shared { len: WHOLE, .. }));
         assert_eq!(large.clone().as_ptr(), large.as_ptr());
-        assert_eq!(size_of::<Payload>(), 24);
+        // 3 words on a 64-bit target; on a 32-bit one 20 bytes, as the
+        // 16 bytes held in it take one more word for which variant it is.
+        let expected = if cfg!(target_pointer_width = "64") {
+            24
+        } else {
+            20
+        };
+        assert_eq!(size_of::<Payload>(), expected);
+    }
+
+    /// Payloads that fill more than one chunk go in several, each at most
+    /// `CHUNK` bytes, and each payload in one of them whole.
+    #[test]
+    fn payloads_past_a_chunk_go_in_the_next() {
+        let one: Vec<u8> = (0..=255).cycle().take(SHARED).collect();
+        let count = CHUNK / SHARED + 3;
+        let payloads = Copier::twice(|copier| {
+            Ok::<_, ()>((0..count).map(|_| copier.copy(&one)).collect::<Vec<_>>())
+        })
+        .unwrap();
+        let chunk_of = |payload: &Payload| match &payload.0 {
+            Repr::Shared { chunk, .. } => (Arc::as_ptr(chunk) as *const u8, chunk.len()),
+            Repr::Inline { .. } => panic!("a payload of {SHARED} bytes held inline"),
+        };
+        let mut chunks: Vec<_> = payloads.iter().map(chunk_of).collect();
+        chunks.dedup();
+        assert_eq!(
+            chunks.len(),
+            2,
+            "{:?}",
+            chunks.iter().map(|c| c.1).collect::<Vec<_>>()
+        );
+        assert!(chunks.iter().all(|&(_, len)| len <= CHUNK));
+        assert!(payloads.iter().all(|payload| payload[..] == one[..]));
     }
 }

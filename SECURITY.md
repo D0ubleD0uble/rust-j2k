@@ -110,12 +110,12 @@ its calls, `header` also holds:
   24-byte record until the box is in the lists below;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
-  header: an entry of 24 to 56 bytes and, for a payload of over 15 bytes,
-  its bytes, in an allocation shared with the payloads read in the same
-  call, behind a 16-byte header. That is at most about 3 bytes for each
-  byte of such boxes fed, whatever the pieces: 3.1 measured for 8-byte
-  `xml ` boxes, 2.7 for 9-byte ones, and 2.4 for 24-byte ones fed one box
-  a call.
+  header: an entry of 24 to 56 bytes (20 to 36 on a 32-bit target) and, for a
+  payload of over 15 bytes, its bytes, in an allocation shared with the
+  payloads read in the same call, behind a 16-byte header. That is at most
+  about 3 bytes for each byte of such boxes fed, whatever the pieces: 3.1
+  measured for 8-byte `xml ` boxes, 2.7 for 9-byte ones, and 2.4 for 24-byte
+  ones fed one box a call.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
 also "Work and memory" in

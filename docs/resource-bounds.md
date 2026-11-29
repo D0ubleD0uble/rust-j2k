@@ -383,7 +383,9 @@ payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one 2.7,
 an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid` 1.6.
 With the lists' blocks, the metadata holds up to about 3.2 bytes for each byte
 of metadata boxes. An ICC profile is held once, by the `colr` entry and the
-color space that share it.
+color space that share it. These sizes are those of a 64-bit target. On a
+32-bit one a `Payload` and an `xml ` or `jp2i` entry are 20 bytes, a `colr`
+24, and a `uuid` or `uinf` 36, so a box costs as much or less.
 
 While the boxes are read, the walk's record of 24 bytes a box, in a list
 that grows by doubling, comes on top, and the lists are built as the
@@ -690,24 +692,25 @@ long as the decoder lives, and each call lists those boxes in the header it
 returns. Their payloads are copied once, by the first call that reads the box
 whole, and each later header shares them and the lists of the boxes
 (`jp2::Lists`, kept with the walk, which lets go of the records the lists
-hold: an entry of 24 to 56 bytes a box, and a payload of over 15 bytes in an
-allocation shared with those read in the same call, behind a 16-byte header;
-about 3 bytes at most for each byte of the boxes fed). A last box of length 0
-runs to the end of the bytes fed, so each call reads it, but only as far as it
-has not been read: a `jp2h` there is read on from its last whole child, so
-each child is read once in all, and a `colr`, `pclr`, `cmap` or `cdef` that
-passed is not read again, as more bytes do not change its pass. Any other type
-there, and one of those four that has not passed, is checked on its first 258
-bytes at most. Such a box of a type the metadata reports is left out of the
-header, as more bytes can still change it; `finish` and `refine` report it.
-Fed 4 KiB at a time, 16 MiB of a last `xml `, `uuid` or `jp2i` box of length 0
-take 6 to 14 ms over 4097 calls, where they took 4.4 to 5.0 s when each call
-copied the box. One read of each file takes 1.5 to 10 ms, so that is one to a
-few reads, and most of it is the calls' own cost of about 2 µs each
+hold: an entry of 24 to 56 bytes a box, 20 to 36 on a 32-bit target, and a
+payload of over 15 bytes in an allocation shared with those read in the same
+call, behind a 16-byte header; about 3 bytes at most for each byte of the
+boxes fed). A last box of length 0 runs to the end of the bytes fed, so each
+call reads it, but only as far as it has not been read: a `jp2h` there is read
+on from its last whole child, so each child is read once in all, and a `colr`,
+`pclr`, `cmap` or `cdef` that passed is not read again, as more bytes do not
+change its pass. Any other type there, and one of those four that has not
+passed, is checked on its first 258 bytes at most. Such a box of a type the
+metadata reports is left out of the header, as more bytes can still change it;
+`finish` and `refine` report it. Fed 4 KiB at a time, 16 MiB of a last `xml `,
+`uuid` or `jp2i` box of length 0 take 6 to 14 ms over 4097 calls, where they
+took 4.4 to 5.0 s when each call copied the box. One read of each file takes
+1.5 to 10 ms, so that is one to a few reads, and most of it is the calls' own
+cost of about 2 µs each
 (`header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read`
-in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take
-37 to 75 ms over 2049 calls, under one read of the file, where they took about
-7 s when each call built the lists of every box so far, and a million 9-byte
+in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take 37
+to 75 ms over 2049 calls, under one read of the file, where they took about 7
+s when each call built the lists of every box so far, and a million 9-byte
 boxes about the same
 (`header_after_each_feed_of_a_million_xml_boxes_costs_about_one_read`; all at
 1-minute loads of 3 to 9). So the cost of a call is the main header, the boxes
