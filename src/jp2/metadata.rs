@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use super::list::MetadataList;
+
 /// Bytes a box holds, as the file stores them: the contents of an `xml `,
 /// `jp2i` or `uuid` box, a `uinf` box's URL, and a `colr` box's bytes after
 /// its header fields, the ICC profile among them.
@@ -54,20 +56,98 @@ use std::sync::Arc;
 /// # }
 /// ```
 #[derive(Clone)]
-pub struct Payload(
-    /// `None` for no bytes, so an empty payload allocates nothing.
-    Option<Arc<[u8]>>,
-);
+pub struct Payload {
+    /// The allocation the bytes are in, which the payloads of other boxes
+    /// read at the same time may share; `None` for no bytes, so an empty
+    /// payload allocates nothing.
+    chunk: Option<Arc<[u8]>>,
+    /// Where the bytes start in `chunk`, and how many there are, or
+    /// [`WHOLE`] for all of it.
+    start: u32,
+    len: u32,
+}
+
+/// The [`Payload::len`] of a payload that is the whole of its chunk.
+const WHOLE: u32 = u32::MAX;
 
 impl Payload {
-    /// A payload holding a copy of `bytes`.
+    /// No bytes.
+    pub(crate) const EMPTY: Payload = Payload {
+        chunk: None,
+        start: 0,
+        len: 0,
+    };
+
+    /// A payload holding a copy of `bytes`, in an allocation of its own.
     pub(crate) fn copy_of(bytes: &[u8]) -> Self {
-        Payload((!bytes.is_empty()).then(|| Arc::from(bytes)))
+        Payload {
+            chunk: (!bytes.is_empty()).then(|| Arc::from(bytes)),
+            start: 0,
+            len: WHOLE,
+        }
+    }
+
+    /// The payloads of `slices`, in order: one allocation holds the small
+    /// ones, and each large one has its own, so a payload holds at most
+    /// its own bytes, or a share of a chunk of bytes copied together.
+    pub(crate) fn copies_of(slices: &[&[u8]]) -> Vec<Payload> {
+        /// The largest payload copied into the shared chunk.
+        const SMALL: usize = 4096;
+        let small: usize = slices
+            .iter()
+            .map(|slice| slice.len())
+            .filter(|&len| len <= SMALL)
+            .sum();
+        let mut chunk = Vec::with_capacity(small.min(WHOLE as usize - 1));
+        let mut pending = Vec::new();
+        let mut out = Vec::with_capacity(slices.len());
+        // Each payload of the chunk is a placeholder until the chunk is
+        // full or done, then takes its place in it.
+        let flush = |chunk: &mut Vec<u8>, pending: &mut Vec<usize>, out: &mut Vec<Payload>| {
+            if chunk.is_empty() {
+                return;
+            }
+            let shared: Arc<[u8]> = Arc::from(core::mem::take(chunk));
+            for at in pending.drain(..) {
+                out[at].chunk = Some(Arc::clone(&shared));
+            }
+        };
+        for slice in slices {
+            if slice.is_empty() {
+                out.push(Payload::EMPTY);
+            } else if slice.len() > SMALL {
+                out.push(Payload::copy_of(slice));
+            } else {
+                if chunk.len() + slice.len() >= WHOLE as usize {
+                    flush(&mut chunk, &mut pending, &mut out);
+                }
+                // Under `WHOLE` by the check above.
+                let start = chunk.len() as u32;
+                chunk.extend_from_slice(slice);
+                pending.push(out.len());
+                out.push(Payload {
+                    chunk: None,
+                    start,
+                    len: slice.len() as u32,
+                });
+            }
+        }
+        flush(&mut chunk, &mut pending, &mut out);
+        out
     }
 
     /// The bytes.
     fn bytes(&self) -> &[u8] {
-        self.0.as_deref().unwrap_or_default()
+        let Some(chunk) = self.chunk.as_deref() else {
+            return &[];
+        };
+        if self.len == WHOLE {
+            return chunk;
+        }
+        let start = self.start as usize;
+        chunk
+            .get(start..start + self.len as usize)
+            .unwrap_or_default()
     }
 }
 
@@ -244,21 +324,21 @@ pub struct Jp2Metadata {
     pub resolution: Resolution,
     /// Every top-level `xml ` box, verbatim and in file order, including
     /// those after the codestream. Not parsed.
-    pub xml: Vec<XmlBox>,
+    pub xml: MetadataList<XmlBox>,
     /// Every top-level `uuid` box, in file order, including those after the
     /// codestream. Not interpreted.
-    pub uuid: Vec<UuidBox>,
+    pub uuid: MetadataList<UuidBox>,
     /// Every top-level intellectual property box (`jp2i`), verbatim and in
     /// file order, including those after the codestream. The standard leaves
     /// the format of these bytes open, so they are not parsed.
     /// `jp2i` boxes inside other superboxes are not collected.
-    pub ipr: Vec<IprBox>,
+    pub ipr: MetadataList<IprBox>,
     /// Every well-formed top-level UUID info box (`uinf`), in file order,
     /// including those after the codestream: a list of UUIDs and a URL where
     /// more about them can be found. The URL is not fetched. A malformed
     /// `uinf` is left out and never fails a decode, as OpenJPEG skips the box
     /// (see [`UuidInfo`]).
-    pub uuid_info: Vec<UuidInfo>,
+    pub uuid_info: MetadataList<UuidInfo>,
     /// The Image Header box's (I.5.3.1) flags `C`, `UnkC` and `IPR`.
     pub image_header: ImageHeader,
     /// Every Colour Specification box (`colr`, I.5.3.3) in file order, the

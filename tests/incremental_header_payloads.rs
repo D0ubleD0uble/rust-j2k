@@ -25,7 +25,8 @@ mod synth;
 
 use inconsistent::checked;
 use rust_j2k::{
-    ColorSpace, DecodeOptions, Header, IncrementalDecoder, Jp2Metadata, read_header_with,
+    ColorSpace, DecodeOptions, Header, IncrementalDecoder, Jp2Metadata, MetadataList,
+    read_header_with,
 };
 
 /// A codestream of one 4 x 4 tile of one 8-bit component, no levels, and
@@ -179,32 +180,38 @@ fn header_leaves_out_a_last_box_of_length_0_that_finish_and_read_header_with_rep
             "{what}: strict"
         );
         // The whole read has the box; `header` has the rest, the same.
-        let mut want = whole.clone();
-        match kind {
+        let text = format!("{whole:?}");
+        let want = match kind {
             b"xml " => {
                 assert_eq!(whole.xml.len(), 3, "{what}");
-                assert_eq!(&want.xml.pop().unwrap().payload[..], tail, "{what}");
+                assert_eq!(&whole.xml[2].payload[..], tail, "{what}");
+                without_last(&text, "xml", "uuid", &whole.xml)
             }
             b"uuid" => {
                 assert_eq!(whole.uuid.len(), 3, "{what}");
-                let open = want.uuid.pop().unwrap();
+                let open = &whole.uuid[2];
                 assert_eq!((open.id, &open.payload[..]), ([9; 16], tail), "{what}");
+                without_last(&text, "uuid", "ipr", &whole.uuid)
             }
             b"jp2i" => {
                 assert_eq!(whole.ipr.len(), 3, "{what}");
-                assert_eq!(&want.ipr.pop().unwrap().payload[..], tail, "{what}");
+                assert_eq!(&whole.ipr[2].payload[..], tail, "{what}");
+                without_last(&text, "ipr", "uuid_info", &whole.ipr)
             }
             b"uinf" => {
                 assert_eq!(whole.uuid_info.len(), 3, "{what}");
-                let open = want.uuid_info.pop().unwrap();
+                let open = &whole.uuid_info[2];
                 assert_eq!(open.location_str(), Some("https://example.com/"), "{what}");
+                without_last(&text, "uuid_info", "image_header", &whole.uuid_info)
             }
             _ => {
+                let rreq = format!("reader_requirements: {:?}", whole.reader_requirements);
                 assert!(whole.reader_requirements.is_some(), "{what}");
-                want.reader_requirements = None;
+                text.replacen(&rreq, "reader_requirements: None", 1)
             }
-        }
-        assert_eq!(got, want, "{what}: header");
+        };
+        assert_ne!(want, text, "{what}");
+        assert_eq!(format!("{got:?}"), want, "{what}: header");
         // The oracle takes the box out the same way.
         header_oracle::check(
             &Ok(Some(header_of(&decoder))),
@@ -213,6 +220,21 @@ fn header_leaves_out_a_last_box_of_length_0_that_finish_and_read_header_with_rep
             &what,
         );
     }
+}
+
+/// The `Debug` text `text` of metadata, with the last entry of its list
+/// `name`, `list`, left out. The list's text is a slice's.
+fn without_last<T: core::fmt::Debug + Clone>(
+    text: &str,
+    name: &str,
+    next: &str,
+    list: &MetadataList<T>,
+) -> String {
+    let all = list.to_vec();
+    let from = format!(", {name}: {all:?}, {next}: ");
+    assert!(text.contains(&from), "{name} in {text}");
+    let shorter = &all[..all.len() - 1];
+    text.replacen(&from, &format!(", {name}: {shorter:?}, {next}: "), 1)
 }
 
 /// Each whole box is copied once: a second call, and a call on more bytes,

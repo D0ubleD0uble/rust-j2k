@@ -351,22 +351,37 @@ fn header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read() {
     }
 }
 
-/// A million 8-byte `xml ` boxes after the codestream, fed 4 KiB at a
-/// time. Each box is empty, so there are no bytes to copy, but each call
-/// builds the header's list of the boxes so far: 2049 calls took 12.5 s
-/// when each call also copied each box, and take about 7 s, about 400 reads
-/// of the whole file (at a 1-minute load of about 3). A measurement: the
-/// lists cost each call, so nothing here bounds it by one read.
+/// A million `xml ` boxes after the codestream, of 8 bytes (empty) or 9
+/// (one byte), fed 4 KiB at a time. Each call reads the boxes fed since the
+/// last and shares the lists of those before, while the caller still holds
+/// the last header. When each call built the lists of every box so far, the
+/// 2049 calls on the 8-byte boxes took about 7 s, about 400 reads of the
+/// whole file; they take 37 ms, under one read (at a 1-minute load of about
+/// 6). The test fails at `READS` reads, so a list rebuilt on each call
+/// fails it.
 #[test]
-#[ignore = "builds an 8 MiB file and takes seconds; run in release"]
-fn header_after_each_feed_of_a_million_xml_boxes() {
-    let mut bytes = jp2_then_open_box(b"free", &[]);
-    bytes.truncate(bytes.len() - 8);
-    bytes.extend(synth::bx(b"xml ", &[]).repeat(1 << 20));
-    let (calls, spent, once) = header_after_each_feed(&bytes, &DecodeOptions::default(), 4096);
-    eprintln!(
-        "{} bytes, a million 8-byte `xml ` boxes, 4096-byte feeds: {calls} calls in {spent:?}, \
-         one read {once:?}",
-        bytes.len()
-    );
+#[ignore = "builds files of 8 and 9 MiB; run in release"]
+fn header_after_each_feed_of_a_million_xml_boxes_costs_about_one_read() {
+    let mut times = Vec::new();
+    for body in [&b""[..], b"x"] {
+        let mut bytes = jp2_then_open_box(b"free", &[]);
+        bytes.truncate(bytes.len() - 8);
+        bytes.extend(synth::bx(b"xml ", body).repeat(1 << 20));
+        let (calls, spent, once) = header_after_each_feed(&bytes, &DecodeOptions::default(), 4096);
+        eprintln!(
+            "{} bytes, a million {}-byte `xml ` boxes, 4096-byte feeds: {calls} calls in \
+             {spent:?}, one read {once:?}",
+            bytes.len(),
+            8 + body.len()
+        );
+        times.push((body.len(), spent, once));
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let over: Vec<_> = times
+            .iter()
+            .filter(|(_, spent, once)| *spent >= READS * *once)
+            .collect();
+        assert!(over.is_empty(), "{over:?}");
+    }
 }

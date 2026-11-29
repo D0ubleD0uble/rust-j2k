@@ -1,147 +1,109 @@
-//! The copies of the box bytes the metadata reports ([`Payload`]), made once
-//! for each box over the calls of
-//! [`IncrementalDecoder::header`](crate::IncrementalDecoder::header).
+//! The boxes the metadata reports, as a read builds them ([`Copier`]) and
+//! as the walk after the codestream keeps them over the calls of
+//! [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
+//! ([`Lists`]).
 
-use super::metadata::Payload;
+use super::list::MetadataList;
+use super::metadata::{
+    ColorSpecification, IprBox, Payload, ReaderRequirements, UuidBox, UuidInfo, XmlBox,
+};
 
-/// The payloads the metadata of the last header read copied, kept so that
-/// a read of the same input grown longer shares them instead of copying the
-/// bytes again: each with where its bytes start and end in the input, in
-/// the order the read asked for them.
-///
-/// The bytes fed only grow, so the bytes at an offset of the input are the
-/// same in each read, and a payload kept for a start and an end holds the
-/// bytes any later read finds there. A read asks for the payloads in file
-/// order, and asks a longer input for the same ones, then any new ones
-/// after them, so each is found at the next place in the list. One not
-/// found there is copied, and every kept payload from that place on is
-/// dropped. So are those the read did not ask for, once it has built the
-/// metadata: the list holds what the last metadata built reported, no
-/// more. Empty payloads are not
-/// kept, as they copy nothing.
-///
-/// Only whole boxes are reported by a read of a stream that may still
-/// grow, so each payload is of bytes that no later byte changes. Every
-/// payload is of its own bytes of the input, so together they hold at most
-/// the bytes fed, plus a record of 32 bytes and an allocation header of 16
-/// for each, in a list that grows by doubling.
-#[derive(Debug, Default)]
-pub(crate) struct Payloads {
-    kept: Vec<(usize, usize, Payload)>,
+/// What a read builds the metadata's [`Payload`]s with. The read runs twice
+/// over the same boxes: first to note the slices it asks for, then to take
+/// their payloads, copied together ([`Payload::copies_of`]), in the same
+/// order.
+pub(crate) enum Copier<'a> {
+    /// The slices asked for so far.
+    Measure(Vec<&'a [u8]>),
+    /// The payloads of those slices, still to hand out.
+    Emit(std::vec::IntoIter<Payload>),
 }
 
-impl Payloads {
-    /// A copier for a read of `input` that goes on from these payloads.
-    pub(crate) fn copier<'k>(&'k mut self, input: &[u8]) -> Copier<'k> {
-        Copier {
-            input: (input.as_ptr().addr(), input.len()),
-            kept: Some(self),
-            next: 0,
-        }
-    }
-}
-
-/// What a read builds the metadata's [`Payload`]s with: a copy of the bytes,
-/// or, where it goes on from [`Payloads`], the payload kept for them.
-pub(crate) struct Copier<'k> {
-    /// Where the input starts in memory, and its length.
-    input: (usize, usize),
-    kept: Option<&'k mut Payloads>,
-    /// The place in the list of the next payload asked for.
-    next: usize,
-}
-
-impl Copier<'_> {
-    /// A copier that keeps nothing: each payload is a copy.
-    pub(crate) fn fresh() -> Self {
-        Copier {
-            input: (0, 0),
-            kept: None,
-            next: 0,
-        }
-    }
-
-    /// The payload of `bytes`, a slice of the input.
-    pub(crate) fn copy(&mut self, bytes: &[u8]) -> Payload {
-        let Some(kept) = self.kept.as_deref_mut() else {
-            return Payload::copy_of(bytes);
-        };
-        let (base, len) = self.input;
-        let start = bytes.as_ptr().addr().wrapping_sub(base);
-        // A slice that is not of the input, or is empty, is copied and not
-        // kept. Every slice the metadata reads is of the input.
-        let Some(end) = start
-            .checked_add(bytes.len())
-            .filter(|&end| end <= len && !bytes.is_empty())
-        else {
-            return Payload::copy_of(bytes);
-        };
-        if let Some((at, to, payload)) = kept.kept.get(self.next) {
-            if (*at, *to) == (start, end) {
-                debug_assert!(**payload == *bytes, "a kept payload of other bytes");
-                self.next += 1;
-                return payload.clone();
+impl<'a> Copier<'a> {
+    /// The payload of `bytes`, a slice of the input: an empty one while
+    /// measuring.
+    pub(crate) fn copy(&mut self, bytes: &'a [u8]) -> Payload {
+        match self {
+            Copier::Measure(slices) => {
+                slices.push(bytes);
+                Payload::EMPTY
+            }
+            Copier::Emit(payloads) => {
+                let payload = payloads.next().unwrap_or(Payload::EMPTY);
+                debug_assert!(*payload == *bytes, "a payload of other bytes");
+                payload
             }
         }
-        kept.kept.truncate(self.next);
-        let payload = Payload::copy_of(bytes);
-        kept.kept.push((start, end, payload.clone()));
-        self.next += 1;
-        payload
     }
 
-    /// The metadata is built: drop the payloads it did not ask for. A read
-    /// that stops before it builds the metadata keeps them all.
-    pub(crate) fn finish(self) {
-        if let Some(kept) = self.kept {
-            kept.kept.truncate(self.next);
-        }
+    /// Run `read` to measure, then again with the payloads of what it
+    /// asked for, and give the second answer.
+    pub(crate) fn twice<T, E>(
+        mut read: impl FnMut(&mut Copier<'a>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut measure = Copier::Measure(Vec::new());
+        read(&mut measure)?;
+        let Copier::Measure(slices) = measure else {
+            unreachable!("a measuring copier stays one");
+        };
+        read(&mut Copier::Emit(Payload::copies_of(&slices).into_iter()))
     }
+}
+
+/// The boxes the metadata reported from a walk after the codestream
+/// ([`AfterWalk`](super::boxes::AfterWalk)), kept with the walk, so that
+/// the next read of the same input grown longer shares them and reads only
+/// the boxes the walk has found since.
+///
+/// The bytes fed only grow, and the walk is kept only for one start, so a
+/// longer input holds the same boxes before the codestream, the same
+/// header, and the same boxes after it up to where the walk stood. The
+/// lists hold the boxes before the codestream, then the first `records`
+/// boxes the walk recorded, which the walk lets go of once they are in
+/// here. A last box of length 0 is never in them: its contents grow with
+/// the input.
+#[derive(Debug, Default)]
+pub(crate) struct Lists {
+    /// How many boxes before the codestream the lists start with, once
+    /// they are in.
+    pub(crate) other: Option<usize>,
+    /// How many of the walk's records are in.
+    pub(crate) records: usize,
+    pub(crate) xml: MetadataList<XmlBox>,
+    pub(crate) uuid: MetadataList<UuidBox>,
+    pub(crate) ipr: MetadataList<IprBox>,
+    pub(crate) uuid_info: MetadataList<UuidInfo>,
+    /// The first `rreq` among them, once one is: `None` inside for one that
+    /// does not parse.
+    pub(crate) rreq: Option<Option<ReaderRequirements>>,
+    /// The header's `colr` specifications, and which one holds the ICC
+    /// profile the color space is, once read.
+    pub(crate) colr: Option<(Vec<ColorSpecification>, Option<usize>)>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A read that asks for the same bytes again shares the kept payload;
-    /// one that asks for other bytes at that place copies them and drops
-    /// the rest, and the list holds what the last read asked for.
+    /// The second pass gets the payloads of the slices the first asked for,
+    /// in order, the small ones in one allocation.
     #[test]
-    fn a_kept_payload_is_shared_and_one_out_of_place_drops_the_rest() {
+    fn the_second_pass_gets_the_payloads_the_first_asked_for() {
         let input = b"abcdefghij".to_vec();
-        let mut kept = Payloads::default();
-        let first = {
-            let mut copier = kept.copier(&input);
+        let mut passes = 0;
+        let payloads = Copier::twice(|copier| {
+            passes += 1;
             let a = copier.copy(&input[0..2]);
+            let empty = copier.copy(&input[5..5]);
             let b = copier.copy(&input[4..8]);
-            (a, b)
-        };
-        assert_eq!(kept.kept.len(), 2);
-        let mut copier = kept.copier(&input);
-        let a = copier.copy(&input[0..2]);
-        assert_eq!(a.as_ptr(), first.0.as_ptr());
-        // Other bytes at the second place, from the same start: copied, and
-        // the rest dropped.
-        let c = copier.copy(&input[4..6]);
-        assert_eq!(&c[..], b"ef");
-        assert_ne!(c.as_ptr(), first.1.as_ptr());
-        // An empty slice and one not of the input are copied, not kept.
-        assert!(copier.copy(&input[9..9]).is_empty());
-        assert_eq!(&copier.copy(b"zz")[..], b"zz");
-        copier.finish();
-        assert_eq!(kept.kept.len(), 2);
-        // Other bytes to the same end: copied.
-        let mut copier = kept.copier(&input);
-        assert_eq!(copier.copy(&input[0..2]).as_ptr(), first.0.as_ptr());
-        assert_eq!(&copier.copy(&input[2..6])[..], b"cdef");
-        copier.finish();
-        // A read that stops before the metadata keeps them; one that asks
-        // for less leaves only what it asked for.
-        {
-            let _unfinished = kept.copier(&input);
-        }
-        assert_eq!(kept.kept.len(), 2);
-        kept.copier(&input).finish();
-        assert!(kept.kept.is_empty());
+            Ok::<_, ()>((a, empty, b))
+        })
+        .unwrap();
+        assert_eq!(passes, 2);
+        assert_eq!(&payloads.0[..], b"ab");
+        assert!(payloads.1.is_empty());
+        assert_eq!(&payloads.2[..], b"efgh");
+        // One allocation: the second starts where the first ends.
+        assert_eq!(payloads.0.as_ptr().wrapping_add(2), payloads.2.as_ptr());
     }
 }

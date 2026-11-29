@@ -1652,15 +1652,14 @@ pub(super) fn read_jp2_prefix<'a>(
     match walks {
         Some(walks) => {
             let file = jp2::parse_boxes_kept(bytes, work, walks).map_err(open)?;
-            let copier = walks.payloads.copier(bytes);
-            let prefix = read_jp2_file(bytes, options, streamed, cut, &file, copier, open_last);
+            let reported = Some(walks.reported(&file));
+            let prefix = read_jp2_file(bytes, options, streamed, cut, &file, reported, open_last);
             walks.give_back(file);
             prefix
         }
         None => {
             let file = jp2::parse_boxes(bytes, work).map_err(open)?;
-            let copier = jp2::Copier::fresh();
-            read_jp2_file(bytes, options, streamed, cut, &file, copier, open_last)
+            read_jp2_file(bytes, options, streamed, cut, &file, None, open_last)
         }
     }
 }
@@ -1672,7 +1671,7 @@ fn read_jp2_file<'a>(
     streamed: bool,
     cut: Option<&mut KeptCut>,
     file: &jp2::Jp2File<'a>,
-    copier: jp2::Copier<'_>,
+    reported: Option<&mut jp2::Lists>,
     open_last: bool,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
     jp2::check_box_layout(file)?;
@@ -1752,7 +1751,7 @@ fn read_jp2_file<'a>(
             None
         }
     };
-    let mut metadata = jp2::metadata(file, &plans, siz, copier, open_last)?;
+    let mut metadata = jp2::metadata(file, &plans, siz, reported, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }

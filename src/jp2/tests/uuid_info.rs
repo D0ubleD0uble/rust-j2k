@@ -332,7 +332,7 @@ fn any_uinf_contents_leave_the_decode_unchanged() {
         assert!(metadata.uuid_info.len() <= 1, "round {round}");
         read += metadata.uuid_info.len();
         let mut rest = metadata;
-        rest.uuid_info.clear();
+        rest.uuid_info = Default::default();
         assert_eq!(Some(rest), without.jp2, "round {round}");
     }
     // Some edits leave the box well formed, so both paths are taken.

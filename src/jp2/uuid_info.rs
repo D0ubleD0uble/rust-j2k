@@ -24,7 +24,10 @@ use super::{Payload, UuidInfo};
 
 /// Read a `uinf` box's contents, or `None` when it is malformed. The
 /// location is built with `copy` from its bytes, a slice of `payload`.
-pub(crate) fn parse(payload: &[u8], copy: impl FnOnce(&[u8]) -> Payload) -> Option<UuidInfo> {
+pub(crate) fn parse<'a>(
+    payload: &'a [u8],
+    copy: impl FnOnce(&'a [u8]) -> Payload,
+) -> Option<UuidInfo> {
     let mut ulst: Option<Jp2Box<'_>> = None;
     let mut url: Option<Jp2Box<'_>> = None;
     for child in Boxes::children(payload, "a `uinf` box") {
