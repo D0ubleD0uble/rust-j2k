@@ -384,11 +384,12 @@ impl<T> core::iter::FusedIterator for MetadataListIntoIter<T> {}
 impl<T> core::ops::Index<usize> for MetadataList<T> {
     type Output = T;
 
-    /// The item at `index`. It panics past the end, as a slice does.
+    /// The item at `index`. It panics past the end, as a slice does, with a
+    /// fixed message that names neither the index nor the length.
     fn index(&self, index: usize) -> &T {
         match self.get(index) {
             Some(item) => item,
-            None => panic!("index {index} is past the end of a list of {}", self.len()),
+            None => panic!("index past the end of a MetadataList"),
         }
     }
 }
@@ -528,6 +529,16 @@ mod tests {
         assert_eq!(base.len(), BLOCK - 1);
         assert_eq!(a, a.clone());
         assert_ne!(a, b);
+    }
+
+    /// An index past the end panics with a message that holds nothing of
+    /// the list.
+    #[test]
+    #[should_panic(expected = "index past the end of a MetadataList")]
+    fn an_index_past_the_end_panics() {
+        let mut list = MetadataList::default();
+        list.extend([1u8]);
+        let _ = list[1];
     }
 
     /// The owned iterator gives the items in order from either end, knows
