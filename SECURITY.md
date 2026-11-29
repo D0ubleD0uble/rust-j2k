@@ -157,7 +157,7 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    in one allocation. So a file padded with small metadata boxes holds up to
    about 8 bytes for each byte of them while the boxes are read (more if a
    `jp2c` box longer than its codestream makes the boxes after it walked
-   twice), and up to about 3 through the decode and after it, measured. A box before the codestream
+   twice), and up to about 3.2 through the decode and after it, measured. A box before the codestream
    that is neither read nor reported holds nothing (see "JP2 box records" in
    [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 2. **Set a fixed sample ceiling.** Set `DecodeOptions::sample_limit` to

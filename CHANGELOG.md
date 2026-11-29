@@ -228,8 +228,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   payloads. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
   took about 5 s over 4097 calls and takes about 7 ms, and a million 8-byte
   `xml ` boxes took about 7 s over 2049 calls and take under 60 ms, less
-  than one read of the file. The small payloads read together share one
-  allocation, and the decode holds an ICC profile once (#769).
+  than one read of the file. A payload of up to 15 bytes is held in its
+  entry and the longer ones read together share one allocation, so the
+  metadata holds up to about 3.2 bytes for each byte of metadata boxes
+  (about 5.5 before), and a header's lists about 3 for each byte of them
+  fed, whatever the pieces. The decode holds an ICC profile once (#769).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.

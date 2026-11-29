@@ -381,8 +381,8 @@ its own. So a box costs its entry and the bytes of its payload past 15, and
 the smallest box costs the most for its size: an 8-byte `xml ` box (no
 payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one
 2.7, an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid`
-1.6. So the metadata holds up to about 3 bytes for each byte of metadata
-boxes. An ICC profile is held once, by the `colr` entry and the color space
+1.6. With the lists' blocks, the metadata holds up to about 3.2 bytes for
+each byte of metadata boxes. An ICC profile is held once, by the `colr` entry and the color space
 that share it.
 
 While the boxes are read, the walk's record of 24 bytes a box, in a list
