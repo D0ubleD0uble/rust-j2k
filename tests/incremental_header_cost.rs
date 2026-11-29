@@ -338,7 +338,7 @@ fn one_call(bytes: &[u8]) -> Duration {
 /// when each call copied it, about 0.5 of one read of the whole file a
 /// call. Now the calls cost what a call costs on the file with the box
 /// empty, some 2 µs each, and the box once: 6 to 14 ms in all, against one
-/// read of 1.5 to 5 ms. With reads that short, the calls' own cost counts,
+/// read of 1.5 to 10 ms. With reads that short, the calls' own cost counts,
 /// so the test allows `READS` reads plus twice that cost for each call. A
 /// copy in each call costs some 100 µs a call and fails it.
 #[test]

@@ -700,14 +700,13 @@ bytes at most. Such a box of a type the metadata reports is left out of the
 header, as more bytes can still change it; `finish` and `refine` report it.
 Fed 4 KiB at a time, 16 MiB of a last `xml `, `uuid` or `jp2i` box of length 0
 take 6 to 14 ms over 4097 calls, where they took 4.4 to 5.0 s when each call
-copied the box. That is about one read of the file for the `xml ` box. The
-`uuid` and `jp2i` files read in under 2 ms, so there the calls' own cost of
-about 2 µs each is most of it
+copied the box. One read of each file takes 1.5 to 10 ms, so that is one to a
+few reads, and most of it is the calls' own cost of about 2 µs each
 (`header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read`
-in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take 37
-to 75 ms over 2049 calls, under one read of the file, where they took
-about 7 s when each call built the lists of every box so far, and a million
-9-byte boxes about the same
+in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take
+37 to 75 ms over 2049 calls, under one read of the file, where they took about
+7 s when each call built the lists of every box so far, and a million 9-byte
+boxes about the same
 (`header_after_each_feed_of_a_million_xml_boxes_costs_about_one_read`; all at
 1-minute loads of 3 to 9). So the cost of a call is the main header, the boxes
 before the codestream, and the child of such a `jp2h` that the input ends
