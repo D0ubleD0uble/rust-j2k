@@ -120,15 +120,21 @@ mod tests {
         let mut copier = kept.copier(&input);
         let a = copier.copy(&input[0..2]);
         assert_eq!(a.as_ptr(), first.0.as_ptr());
-        // Other bytes at the second place: copied, and the rest dropped.
-        let c = copier.copy(&input[3..5]);
-        assert_eq!(&c[..], b"de");
+        // Other bytes at the second place, from the same start: copied, and
+        // the rest dropped.
+        let c = copier.copy(&input[4..6]);
+        assert_eq!(&c[..], b"ef");
         assert_ne!(c.as_ptr(), first.1.as_ptr());
         // An empty slice and one not of the input are copied, not kept.
         assert!(copier.copy(&input[9..9]).is_empty());
         assert_eq!(&copier.copy(b"zz")[..], b"zz");
         copier.finish();
         assert_eq!(kept.kept.len(), 2);
+        // Other bytes to the same end: copied.
+        let mut copier = kept.copier(&input);
+        assert_eq!(copier.copy(&input[0..2]).as_ptr(), first.0.as_ptr());
+        assert_eq!(&copier.copy(&input[2..6])[..], b"cdef");
+        copier.finish();
         // A read that stops before the metadata keeps them; one that asks
         // for less leaves only what it asked for.
         drop(kept.copier(&input));
