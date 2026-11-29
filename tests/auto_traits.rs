@@ -28,6 +28,7 @@ const _: () = {
     holds::<Component>();
     holds::<Header>();
     holds::<MetadataList<XmlBox>>();
+    holds::<MetadataList<ColorSpecification>>();
     holds::<MetadataListIter<'static, XmlBox>>();
     holds::<MetadataListIntoIter<XmlBox>>();
     holds::<ComponentInfo>();
