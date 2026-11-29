@@ -679,11 +679,19 @@ so each call reads it, but only as far as it has not been read: a `jp2h`
 there is read on from its last whole child, so each child is read once in
 all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again,
 as more bytes do not change its pass. Any other type there, and one of
-those four that has not passed, is judged on its first 258 bytes at most.
-So the cost of a call is the main header, the boxes before the codestream,
-the copy of those reported boxes, and the child of such a `jp2h` that the
-input ends inside, plus the tile-parts, boxes and children fed since, up to
-the budgets. Fed 4 KiB at a time, a JP2 file of a
+those four that has not passed, is checked on its first 258 bytes at most.
+That bounds the check, not the copy: such a box of a type the metadata
+reports is copied whole into each header returned, so the calls after each
+feed cost about the square of its size. Fed 4 KiB at a time, 16 MiB of a
+last `xml ` box take 11 s over 4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s, at a
+1-minute load of about 15;
+`header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call`
+in `tests/incremental_header_cost.rs`, which bounds each call by one read of
+the whole file). A caller who feeds such a file in small pieces can call
+`header` less often. So the cost of a call is the main header, the boxes
+before the codestream, the copy of those reported boxes, and the child of
+such a `jp2h` that the input ends inside, plus the tile-parts, boxes and
+children fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
 million empty tile-parts and then a 4 MB `colr` of length 0 takes about
 120 ms in all. One of a million 8-byte `free` or `uuid` boxes after its
 `EOC` takes 6 to 8 ms, and one of a million 15-byte `colr` boxes about
@@ -736,40 +744,43 @@ volumes and 16385 `PPM` segments keep 13.07 MB
 of the most under the 65536 segments a main header may have: the `PPM` segment
 past 16384 doubles their table (393 KB) and costs 3 components (about 2 KB).
 The header of a tile-part not yet fed in full, or of a last tile-part whose
-`Psot` is 0, is read again on each call. What it keeps for the tiles over a cap,
-about 140 bytes for each tile counted under its own header and a byte for each
-other tile, is held until the options change, which drops it. It keeps no copy
-of the main header, only a key of it (two integers). A file whose tiles' sizes
-show them within the caps keeps nothing
-(`tests/incremental_header_cache_alloc.rs`: 0 bytes held after a call on a
-16.8 MB main header of `PPM` data, where a copy of the parsed header held
-100 MB); any other keeps a few hundred bytes, plus the per-tile counts. The walk
-for the decode's error for the tile-parts is kept too, with its heap above,
-where it stood after the last tile-part it read whose `Psot` is not 0 and whose
-end is followed by an `SOT`: every step before there read only bytes a longer
-input holds the same. Each call that refuses a tile, stops at a budget or meets
-a tile whose own header is at fault goes on from there, reading the tile-parts
-fed since and the one it was kept before. It checks each tile's own header as it
-reads the tile's first tile-part, and the tile's `POC` volumes as each later one
-adds to them, so a walk that stops on a fault is kept at the start of that
-tile-part and reads it again on the next call. The walk depends on no option but
-`strict`, which the header read always has off, so it is kept over a change of
-options. With tile 0 refused and `Region::Tile(0)`, calls after each 1 MiB fed
-of the 235 MB file took 21.5 s in all with a walk from the start on each, and
-take 170 ms. With tile 1's own header at fault as well they took 18 s and take
-1.8 ms: the walk stops at that header and is kept there, so a call reads only
-the tile-part at fault. The fault is held, as more bytes raise the cap, and the
-count under the largest cap that decides so passes with no tile over a cap
-under the main header, so it runs once, not at each call. On a file of 65535 tiles of 4096 components and 255
-tile-parts each (233 MB), whose count runs out of its budget and whose header
-reads, they took 6.9 s and take 410 ms, most of it the budget each call spends.
-These are in `tests/incremental_header_cost.rs`, which bounds each by 8 times
-one read of the whole file. With `strict` off, as `IncrementalDecoder::header`
-reads, the `TNsot` look-ahead is not taken: it would read past the tile-parts
-walked, and it changes no step and no error of that walk, as "tile N declares A
-tile-parts in one `SOT` and B in another" gives the counts the two `SOT`s state.
-In an `IncrementalDecoder` a refusal under the default or a `Raised` limit is a
-wait (`Waiting::SampleLimit`), as the caps grow with the bytes fed.
+`Psot` is 0, is read again on each call. What it keeps for the tiles over a
+cap, about 140 bytes for each tile counted under its own header and up to 9
+bytes for each other tile: a byte for each tile of the grid, and 8 for each
+tile up to the last one the selection reads, where the walk notes where its
+first tile-part starts (about 576 KiB at 65535 tiles), is held until the
+options change, which drops it. It keeps no copy of the main header, only a key
+of it (two integers). A file whose tiles' sizes show them within the caps keeps
+nothing (`tests/incremental_header_cache_alloc.rs`: 0 bytes held after a call
+on a 16.8 MB main header of `PPM` data, where a copy of the parsed header held
+100 MB); any other keeps a few hundred bytes, plus the per-tile counts. The
+walk for the decode's error for the tile-parts is kept too, with its heap
+above, where it stood after the last tile-part it read whose `Psot` is not 0
+and whose end is followed by an `SOT`: every step before there read only bytes
+a longer input holds the same. Each call that refuses a tile, stops at a budget
+or meets a tile whose own header is at fault goes on from there, reading the
+tile-parts fed since and the one it was kept before. It checks each tile's own
+header as it reads the tile's first tile-part, and the tile's `POC` volumes as
+each later one adds to them, so a walk that stops on a fault is kept at the
+start of that tile-part and reads it again on the next call. The walk depends
+on no option but `strict`, which the header read always has off, so it is kept
+over a change of options. With tile 0 refused and `Region::Tile(0)`, calls
+after each 1 MiB fed of the 235 MB file took 21.5 s in all with a walk from the
+start on each, and take 170 ms. With tile 1's own header at fault as well they
+took 18 s and take 1.8 ms: the walk stops at that header and is kept there, so
+a call reads only the tile-part at fault. The fault is held, as more bytes
+raise the cap, and the count under the largest cap that decides so passes with
+no tile over a cap under the main header, so it runs once, not at each call. On
+a file of 65535 tiles of 4096 components and 255 tile-parts each (233 MB),
+whose count runs out of its budget and whose header reads, they took 6.9 s and
+take 410 ms, most of it the budget each call spends. These are in
+`tests/incremental_header_cost.rs`, which bounds each by 8 times one read of
+the whole file. With `strict` off, as `IncrementalDecoder::header` reads, the
+`TNsot` look-ahead is not taken: it would read past the tile-parts walked, and
+it changes no step and no error of that walk, as "tile N declares A tile-parts
+in one `SOT` and B in another" gives the counts the two `SOT`s state. In an
+`IncrementalDecoder` a refusal under the default or a `Raised` limit is a wait
+(`Waiting::SampleLimit`), as the caps grow with the bytes fed.
 
 A refusal names the `SampleLimit::Raised` factor of `sample_limit` that admits
 both the tile's precincts and its code-blocks, or twice the factor it ran

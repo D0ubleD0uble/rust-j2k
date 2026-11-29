@@ -2,10 +2,10 @@
 //! after the codestream once it has read them.
 //!
 //! The walk of the boxes after the codestream lists the boxes the check of
-//! them reads, as it steps over them, and the check reads that list once
-//! and empties it. Emptied, the list must not keep its room: a million
-//! 15-byte `colr` boxes, fed at once, would leave about 25 MB held after
-//! the call.
+//! them reads, as it steps over them, and the check takes that list with
+//! its room and reads it once. The walk must not keep the list's room: a
+//! million 15-byte `colr` boxes, fed at once, would leave about 25 MB held
+//! after the call.
 //!
 //! The bytes are counted with a counting global allocator, so this file
 //! holds a single test: a second one running in parallel would count into

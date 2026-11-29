@@ -220,6 +220,11 @@ pub fn after_final(bytes: &[u8]) -> bool {
     walk_after_settles(bytes, false)
 }
 
+/// Whether `bytes` start as a JP2 file, with its signature box.
+pub fn is_jp2(bytes: &[u8]) -> bool {
+    bytes.starts_with(&JP2_SIGNATURE)
+}
+
 /// Whether the codestream of the JP2 file `bytes`, from the payload of its
 /// first top-level `jp2c` box, closes ([`codestream_end`]).
 pub fn jp2_codestream_closes(bytes: &[u8]) -> bool {

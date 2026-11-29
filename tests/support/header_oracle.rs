@@ -112,7 +112,8 @@ pub fn liftable(error: &Error) -> bool {
 ///   not, the decoder also takes the walk as final where the tile-part
 ///   chain is broken on bytes in or ends at a `Psot` of 0
 ///   (`jp2::AfterBoxes::Final`), which this file does not model, so that
-///   case is not checked.
+///   case is not checked. A raw codestream has no sRGB step, so there such
+///   a refusal must be of the image, or the input must close.
 ///
 /// This is the rule `Hold::gives` (`src/pipeline/hold.rs`) follows for
 /// such a refusal, found from the bytes here rather than from the
@@ -133,7 +134,8 @@ pub fn liftable_given_in_time(error: &Error, prefix: &[u8], lenient: &DecodeOpti
             )),
             Err(as_coded) if same_error(error, &as_coded)
         );
-    of_the_image || !held::jp2_codestream_closes(prefix) || settled()
+    let unmodeled = held::is_jp2(prefix) && !held::jp2_codestream_closes(prefix);
+    of_the_image || unmodeled || settled()
 }
 
 /// Check `got`, what `header()` gave on `prefix` under `options`, against
