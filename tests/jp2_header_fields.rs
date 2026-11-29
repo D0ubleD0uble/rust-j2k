@@ -83,7 +83,7 @@ fn check(jp2: &Jp2Metadata, unknown_color_space: u8, ipr: u8) {
     // The first `colr` is a 546-byte restricted ICC profile with `APPROX` 1,
     // and it is the one that sets the color space. The second, enumerated
     // ROMM-RGB (21) with `PREC` 1 and `APPROX` 1, is reported and ignored.
-    let [first, second] = &jp2.color_specifications[..] else {
+    let [first, second] = &jp2.color_specifications.to_vec()[..] else {
         panic!("{} colr boxes", jp2.color_specifications.len());
     };
     assert_eq!(

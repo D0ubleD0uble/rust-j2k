@@ -426,7 +426,7 @@ pub struct Jp2Metadata {
     /// (`METH` 1 or 2, not always the first listed) may still hold the
     /// original ICC profile while [`color`](Self::color) is
     /// [`ColorSpace::Srgb`].
-    pub color_specifications: Vec<ColorSpecification>,
+    pub color_specifications: MetadataList<ColorSpecification>,
     /// The File Type box (`ftyp`, I.5.2).
     pub file_type: FileType,
     /// The first top-level Reader Requirements box (`rreq`, ISO/IEC 15444-2
