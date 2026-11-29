@@ -80,7 +80,7 @@ pub(crate) mod tests;
 
 pub(crate) use after::check as check_after_codestream;
 use list::Extender;
-pub use list::{MetadataList, MetadataListIter};
+pub use list::{MetadataList, MetadataListIntoIter, MetadataListIter};
 pub use metadata::{
     Association, ChannelDefinition, ChannelDefinitionEntry, ChannelType, ColorSpace,
     ColorSpecification, FileType, ImageHeader, IprBox, Jp2Metadata, Payload, Ratio,

@@ -13,9 +13,10 @@ use rust_j2k::{
     ChannelType, ColorOutput, ColorSpace, ColorSpecification, Component, ComponentInfo,
     DecodeOptions, DecodeReport, Error, ErrorDetail, FileType, Header, Image, ImageHeader,
     IncrementalDecoder, IprBox, Jp2Metadata, LimitDetail, LimitKind, MappingKind, MetadataList,
-    MetadataListIter, Palette, PaletteColumn, Payload, Raise, Ratio, ReaderRequirements, Refined,
-    RefusedAt, Region, ReportEntry, Res, Resolution, SampleLimit, StandardFeature, TileGrid,
-    UuidBox, UuidInfo, VendorFeature, Waiting, Window, WorkLimit, XmlBox,
+    MetadataListIntoIter, MetadataListIter, Palette, PaletteColumn, Payload, Raise, Ratio,
+    ReaderRequirements, Refined, RefusedAt, Region, ReportEntry, Res, Resolution, SampleLimit,
+    StandardFeature, TileGrid, UuidBox, UuidInfo, VendorFeature, Waiting, Window, WorkLimit,
+    XmlBox,
 };
 
 // Used only in `const _` blocks, which Rust 1.87 does not count as a use.
@@ -28,6 +29,7 @@ const _: () = {
     holds::<Header>();
     holds::<MetadataList<XmlBox>>();
     holds::<MetadataListIter<'static, XmlBox>>();
+    holds::<MetadataListIntoIter<XmlBox>>();
     holds::<ComponentInfo>();
     holds::<TileGrid>();
     holds::<Error>();

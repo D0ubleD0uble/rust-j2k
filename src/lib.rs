@@ -244,8 +244,8 @@ pub use incremental::{IncrementalDecoder, Refined, Waiting};
 pub use jp2::{
     Association, ChannelDefinition, ChannelDefinitionEntry, ChannelMapping, ChannelType,
     ColorSpace, ColorSpecification, FileType, ImageHeader, IprBox, Jp2Metadata, MappingKind,
-    MetadataList, MetadataListIter, Palette, PaletteColumn, Payload, Ratio, ReaderRequirements,
-    Res, Resolution, StandardFeature, UuidBox, UuidInfo, VendorFeature, XmlBox,
+    MetadataList, MetadataListIntoIter, MetadataListIter, Palette, PaletteColumn, Payload, Ratio,
+    ReaderRequirements, Res, Resolution, StandardFeature, UuidBox, UuidInfo, VendorFeature, XmlBox,
 };
 pub use report::{DecodeReport, ReportEntry};
 pub use window::{Region, Window};

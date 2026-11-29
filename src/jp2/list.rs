@@ -326,12 +326,50 @@ impl<T: Clone> From<MetadataList<T>> for Vec<T> {
 /// clones, so they are cloned, as [`MetadataList::to_vec`] does.
 impl<T: Clone> IntoIterator for MetadataList<T> {
     type Item = T;
-    type IntoIter = std::vec::IntoIter<T>;
+    type IntoIter = MetadataListIntoIter<T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.to_vec().into_iter()
+        MetadataListIntoIter(self.to_vec().into_iter())
     }
 }
+
+/// The items of a [`MetadataList`] taken by value, in order: the owned
+/// `IntoIterator` of the list.
+pub struct MetadataListIntoIter<T>(std::vec::IntoIter<T>);
+
+impl<T: Clone> Clone for MetadataListIntoIter<T> {
+    fn clone(&self) -> Self {
+        MetadataListIntoIter(self.0.clone())
+    }
+}
+
+impl<T: core::fmt::Debug> core::fmt::Debug for MetadataListIntoIter<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.0.as_slice()).finish()
+    }
+}
+
+impl<T> Iterator for MetadataListIntoIter<T> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<T> {
+        self.0.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl<T> DoubleEndedIterator for MetadataListIntoIter<T> {
+    fn next_back(&mut self) -> Option<T> {
+        self.0.next_back()
+    }
+}
+
+impl<T> ExactSizeIterator for MetadataListIntoIter<T> {}
+
+impl<T> core::iter::FusedIterator for MetadataListIntoIter<T> {}
 
 impl<T> core::ops::Index<usize> for MetadataList<T> {
     type Output = T;
@@ -480,5 +518,26 @@ mod tests {
         assert_eq!(base.len(), BLOCK - 1);
         assert_eq!(a, a.clone());
         assert_ne!(a, b);
+    }
+
+    /// The owned iterator gives the items in order from either end, knows
+    /// how many are left, and clones and prints as what is left.
+    #[test]
+    fn the_owned_iterator_gives_the_items_from_both_ends() {
+        let mut list = MetadataList::default();
+        list.extend(0..(2 * BLOCK as u32 + 5));
+        assert!(list.clone().into_iter().eq(0..(2 * BLOCK as u32 + 5)));
+        let mut items = list.into_iter();
+        assert_eq!(items.len(), 2 * BLOCK + 5);
+        assert_eq!(items.next(), Some(0));
+        assert_eq!(items.next_back(), Some(2 * BLOCK as u32 + 4));
+        assert_eq!(items.len(), 2 * BLOCK + 3);
+        let rest = items.clone();
+        assert!(rest.eq(items.by_ref()));
+        assert_eq!(items.next(), None);
+        assert_eq!(items.next(), None);
+        let mut short = MetadataList::default();
+        short.extend([7u8, 8]);
+        assert_eq!(format!("{:?}", short.into_iter()), "[7, 8]");
     }
 }
