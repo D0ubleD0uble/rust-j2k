@@ -321,10 +321,11 @@ fn header_after_each_feed_of_a_last_box_of_length_0_costs_about_one_walk() {
 /// (`xml `, `uuid`, `jp2i`) is copied whole into each header a call
 /// returns, so the calls after each feed cost about the square of its
 /// size: a call copies the bytes fed so far, about half the file on
-/// average, so the calls take about 0.4 to 0.5 of one read of the whole
-/// file each. The test fails at 0.75, both sides timed in the same run, so
-/// a second copy of the box in each call (about 0.9) fails it. A caller
-/// who feeds such a file in small pieces can call `header` less often.
+/// average, so the calls take about 0.4 to 0.55 of one read of the whole
+/// file each (measured at a 1-minute load of about 19). The test fails at
+/// 0.75, both sides timed in the same run, so a second copy of the box in
+/// each call, which measured 1.1 to 1.6, fails it. A caller who feeds such
+/// a file in small pieces can call `header` less often.
 #[test]
 #[ignore = "builds files of 16 MiB and takes seconds; run in release"]
 fn header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call() {
