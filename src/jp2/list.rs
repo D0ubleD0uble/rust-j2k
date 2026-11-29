@@ -53,6 +53,13 @@ type Table<T> = Arc<[OnceLock<Arc<[T]>>]>;
 /// assert_eq!(texts, [b"<a/>", b"<b/>"]);
 /// let owned = jp2.xml.to_vec();
 /// assert_eq!(owned.len(), 2);
+/// assert_eq!(owned, jp2.xml);
+/// assert_eq!(jp2.xml, owned);
+/// assert_eq!(owned[..], jp2.xml);
+/// assert_eq!(&owned[..], jp2.xml);
+/// assert_eq!(Vec::from(jp2.xml.clone()), owned);
+/// let payloads: Vec<_> = jp2.xml.into_iter().map(|xml| xml.payload).collect();
+/// assert_eq!(payloads[0], *b"<a/>");
 /// # Ok(())
 /// # }
 /// ```
@@ -180,7 +187,9 @@ impl<T: Clone> MetadataList<T> {
 }
 
 /// A [`MetadataList`] being extended an item at a time, at the cost of the
-/// item: its tail is held as a `Vec` until [`finish`](Self::finish).
+/// item: its tail is held as a `Vec` until [`finish`](Self::finish). The
+/// list's own tail is copied into it only at the first push, so a list with
+/// nothing pushed keeps its tail and costs nothing.
 pub(crate) struct Extender<T> {
     list: MetadataList<T>,
     tail: Vec<T>,
@@ -196,20 +205,21 @@ impl<T> Default for Extender<T> {
 }
 
 impl<T: Clone> Extender<T> {
-    /// `list`, to extend. Its tail, under [`BLOCK`] items, is copied.
-    pub(crate) fn of(mut list: MetadataList<T>) -> Self {
-        let tail = list
-            .tail
-            .take()
-            .map(|tail| tail.to_vec())
-            .unwrap_or_default();
-        Extender { list, tail }
+    /// `list`, to extend.
+    pub(crate) fn of(list: MetadataList<T>) -> Self {
+        Extender {
+            list,
+            tail: Vec::new(),
+        }
     }
 
     /// Add `item` after the others.
     pub(crate) fn push(&mut self, item: T) {
         if self.tail.capacity() == 0 {
             self.tail.reserve_exact(BLOCK);
+            if let Some(kept) = self.list.tail.take() {
+                self.tail.extend_from_slice(&kept);
+            }
         }
         self.tail.push(item);
         if self.tail.len() == BLOCK {
@@ -218,9 +228,13 @@ impl<T: Clone> Extender<T> {
         }
     }
 
-    /// The list with the items pushed.
+    /// The list with the items pushed. With no room in the tail, nothing was
+    /// pushed since the last full block or at all, and the list's own tail
+    /// is what it should be: taken at the first push, or kept.
     pub(crate) fn finish(mut self) -> MetadataList<T> {
-        self.list.tail = (!self.tail.is_empty()).then(|| Arc::from(self.tail));
+        if self.tail.capacity() != 0 {
+            self.list.tail = (!self.tail.is_empty()).then(|| Arc::from(self.tail));
+        }
         self.list
     }
 }
@@ -280,6 +294,42 @@ impl<T: PartialEq> PartialEq<Vec<T>> for MetadataList<T> {
 impl<T: PartialEq, const N: usize> PartialEq<[T; N]> for MetadataList<T> {
     fn eq(&self, other: &[T; N]) -> bool {
         *self == other[..]
+    }
+}
+
+impl<T: PartialEq> PartialEq<MetadataList<T>> for [T] {
+    fn eq(&self, other: &MetadataList<T>) -> bool {
+        *other == *self
+    }
+}
+
+impl<T: PartialEq> PartialEq<MetadataList<T>> for &[T] {
+    fn eq(&self, other: &MetadataList<T>) -> bool {
+        *other == **self
+    }
+}
+
+impl<T: PartialEq> PartialEq<MetadataList<T>> for Vec<T> {
+    fn eq(&self, other: &MetadataList<T>) -> bool {
+        *other == **self
+    }
+}
+
+/// The items copied into a `Vec`, as [`MetadataList::to_vec`] gives.
+impl<T: Clone> From<MetadataList<T>> for Vec<T> {
+    fn from(list: MetadataList<T>) -> Vec<T> {
+        list.to_vec()
+    }
+}
+
+/// The items copied out, in order. A list shares its items with its
+/// clones, so they are cloned, as [`MetadataList::to_vec`] does.
+impl<T: Clone> IntoIterator for MetadataList<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.to_vec().into_iter()
     }
 }
 

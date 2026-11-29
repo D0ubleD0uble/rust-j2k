@@ -317,14 +317,30 @@ fn header_after_each_feed_of_a_last_box_of_length_0_costs_about_one_walk() {
     }
 }
 
+/// The time of one `header` call on `bytes`, fed whole, taken over 256
+/// calls after a first: what a call costs whatever was fed since the last.
+#[cfg(not(debug_assertions))]
+fn one_call(bytes: &[u8]) -> Duration {
+    let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).expect("valid options");
+    decoder.feed(bytes);
+    let _ = decoder.header();
+    let start = Instant::now();
+    for _ in 0..256 {
+        let _ = decoder.header();
+    }
+    start.elapsed() / 256
+}
+
 /// A last box of length 0 after the codestream that the metadata reports
 /// (`xml `, `uuid`, `jp2i`) runs to the end of the bytes fed, so its
 /// contents can still change, and `header` leaves it out: no call copies
 /// it. Fed 4 KiB at a time, 16 MiB of it took 4.4 to 5.0 s over 4097 calls
 /// when each call copied it, about 0.5 of one read of the whole file a
-/// call, and take 6 to 7 ms, about one read in all (both at a 1-minute load
-/// of about 3). The test fails at `READS` reads, so a copy in each call
-/// fails it.
+/// call. Now the calls cost what a call costs on the file with the box
+/// empty, some 2 µs each, and the box once: 6 to 14 ms in all, against one
+/// read of 1.5 to 5 ms. With reads that short, the calls' own cost counts,
+/// so the test allows `READS` reads plus twice that cost for each call. A
+/// copy in each call costs some 100 µs a call and fails it.
 #[test]
 #[ignore = "builds files of 16 MiB; run in release"]
 fn header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read() {
@@ -333,19 +349,25 @@ fn header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read() {
     for kind in [b"xml ", b"uuid", b"jp2i"] {
         let bytes = jp2_then_open_box(kind, &payload);
         let (calls, spent, once) = header_after_each_feed(&bytes, &DecodeOptions::default(), 4096);
+        #[cfg(not(debug_assertions))]
+        let floor = one_call(&jp2_then_open_box(kind, &[]));
+        #[cfg(debug_assertions)]
+        let floor = Duration::ZERO;
         eprintln!(
             "{} bytes, `{}` of length 0, 4096-byte feeds: {calls} calls in {spent:?}, one \
-             read {once:?}",
+             read {once:?}, one call on the empty box {floor:?}",
             bytes.len(),
             String::from_utf8_lossy(kind)
         );
-        times.push((kind, spent, once));
+        times.push((kind, calls, spent, once, floor));
     }
     #[cfg(not(debug_assertions))]
     {
         let over: Vec<_> = times
             .iter()
-            .filter(|(_, spent, once)| *spent >= READS * *once)
+            .filter(|&&(_, calls, spent, once, floor)| {
+                spent >= READS * once + 2 * calls as u32 * floor
+            })
             .collect();
         assert!(over.is_empty(), "{over:?}");
     }

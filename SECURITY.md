@@ -46,7 +46,7 @@ the setters) return either a result or a typed `Error` for any input. They
 never panic, read out of bounds or hang, and they allocate at most what the
 limits allow. For the one-shot functions that is about 6.4 GiB at peak for an
 input of up to 64 MiB, and about 102 bytes per byte of input past that, plus
-up to about 5.5 bytes for each byte of JP2 metadata boxes (step 1 of [Running
+up to about 3.2 bytes for each byte of JP2 metadata boxes (step 1 of [Running
 a decode service](#running-a-decode-service)). An `IncrementalDecoder` holds
 one decode's peak plus the packet walks it keeps, at most twice the image's
 samples plus twice the walk of the largest tile walked so far, plus up to
@@ -67,15 +67,15 @@ docs](https://docs.rs/rust-j2k/latest/rust_j2k/fn.decode.html)). A file
 that spends its bytes on code-block segments peaks past 43 with square
 tiles too: a 96 MB file of one such tile after 39 tiles of samples peaked
 at about 77 bytes per byte. About 102 is the bound for any file, plus up to
-about 5.5 for each byte of JP2 metadata boxes. Padding counts
-as input, even in a conformant file (`COM` segments, a JP2 `xml ` box, bytes
-after `EOC`), and it compresses well: 67 MB of zeros gzips to 65 KB. Bound the
-input's size (step 1 of [Running a decode service](#running-a-decode-service)).
+about 3.2 for each byte of JP2 metadata boxes. Padding counts as input, even in
+a conformant file (`COM` segments, a JP2 `xml ` box, bytes after `EOC`), and it
+compresses well: 67 MB of zeros gzips to 65 KB. Bound the input's size (step 1
+of [Running a decode service](#running-a-decode-service)).
 Past 64 MiB the worst-case peak is about 102 times that size, plus up to about
-5.5 bytes for each byte of JP2 metadata boxes, and, for an
+3.2 bytes for each byte of JP2 metadata boxes, and, for an
 `IncrementalDecoder`, one decode's peak plus the packet walks it keeps and the
-bytes fed (see below). A one-tile 1 x 2^30 image
-followed by 128 MiB of zeros after `EOC` (134,283,241 bytes) decodes at the
+bytes fed (see below). A one-tile 1 x 2^30 image followed by 128 MiB of zeros
+after `EOC` (134,283,241 bytes) decodes at the
 defaults (`strict` on) in 23.5 s with a peak RSS of 8.30 GiB, measured. The
 sample limit also sets how many code-blocks and precincts one tile may hold:
 one for each 512 and each 2048 samples it allows, and at least 2^20 and 2^18.
@@ -151,15 +151,15 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    times the input plus 128 KiB (see "The sample limit" in
    [`docs/resource-bounds.md`](docs/resource-bounds.md)). The JP2 box walk
    keeps a 24-byte record for each box it reads or reports and for each box
-   after the codestream, and the image's metadata keeps an entry and a copy
-   of the payload for each `xml `, `uuid`, `jp2i`, `uinf` and `colr` box: a
-   payload of up to 15 bytes in the entry, and the longer ones read together
-   in one allocation. So a file padded with small metadata boxes holds up to
-   about 8 bytes for each byte of them while the boxes are read (more if a
-   `jp2c` box longer than its codestream makes the boxes after it walked
-   twice), and up to about 3.2 through the decode and after it, measured. A box before the codestream
-   that is neither read nor reported holds nothing (see "JP2 box records" in
-   [`docs/resource-bounds.md`](docs/resource-bounds.md)).
+   after the codestream, and the image's metadata keeps an entry and a copy of
+   the payload for each `xml `, `uuid`, `jp2i`, `uinf` and `colr` box: a
+   payload of up to 15 bytes in the entry, and the longer ones read together in
+   one allocation. So a file padded with small metadata boxes holds up to about
+   8 bytes for each byte of them while the boxes are read (more if a `jp2c` box
+   longer than its codestream makes the boxes after it walked twice), and up to
+   about 3.2 through the decode and after it, measured. A box before the
+   codestream that is neither read nor reported holds nothing (see "JP2 box
+   records" in [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 2. **Set a fixed sample ceiling.** Set `DecodeOptions::sample_limit` to
    `SampleLimit::AtMost(n)`. The decode then holds at most `n` samples, `4·n`
    bytes of output, whatever the input's length or padding. The sample

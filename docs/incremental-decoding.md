@@ -459,7 +459,9 @@ and a million of 9 bytes 2.7, fed 4 KiB or one box at a time; a million
 24-byte `xml ` boxes keep 1.7 fed 4 KiB at a time and 2.4 fed one box at a
 time (counted by a test allocator over the bytes fed, release build, at a
 1-minute load of about 9). Each header returned shares the lists, and holds
-80 bytes of its own for them.
+80 bytes of its own for them. A call with nothing new fed peaks at 692 bytes
+allocated, with 2^17 + 319 boxes of each type kept, so that every list has
+blocks and a tail (`tests/incremental_header_list_alloc.rs`).
 
 ## Changing the options
 

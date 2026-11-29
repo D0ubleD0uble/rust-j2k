@@ -1633,13 +1633,13 @@ pub(super) struct Jp2Prefix<'a> {
 /// The metadata fails only on an internal inconsistency, so it is not held.
 ///
 /// `cut` is what a header read keeps while the main header is cut short
-/// ([`KeptCut`]): the main header's parse goes on from there. `walks` is
-/// what it keeps of the walks past the boxes before the codestream
-/// ([`jp2::Walks`]), which go on from there. The boxes they hold are lent
-/// to the parse and taken back once it is read, whatever it gives. The
-/// metadata shares the lists of reported boxes they keep ([`jp2::Lists`])
-/// and adds those it reads to them. With `open_last` off, it leaves out a last box of
-/// length 0 after the codestream ([`jp2::metadata`]).
+/// ([`KeptCut`]): the main header's parse goes on from there. `walks` is what
+/// it keeps of the walks past the boxes before the codestream ([`jp2::Walks`]),
+/// which go on from there. The boxes they hold are lent to the parse and taken
+/// back once it is read, whatever it gives. The metadata shares the lists of
+/// reported boxes they keep ([`jp2::Lists`]) and adds those it reads to them.
+/// With `open_last` off, it leaves out a last box of length 0 after the
+/// codestream ([`jp2::metadata`]).
 pub(super) fn read_jp2_prefix<'a>(
     bytes: &'a [u8],
     options: &DecodeOptions,

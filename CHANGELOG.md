@@ -72,17 +72,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The box payloads in the JP2 metadata are a `Payload`, not a `Vec<u8>`:
   `XmlBox::payload`, `IprBox::payload`, `UuidBox::payload`,
   `UuidInfo::location`, `ColorSpecification::payload`, and the profile in
-  `ColorSpace::RestrictedIcc`. A `Payload` derefs to `[u8]`, so slice
-  methods work as before. Write `&payload[..]` where you compared or passed
-  a `Vec<u8>`, and `payload.to_vec()` where you need one you own. Cloning a
-  `Payload` shares its bytes. It has no public constructor (#769).
+  `ColorSpace::RestrictedIcc`. A `Payload` derefs to `[u8]`, so slice methods
+  work as before, and it compares equal to a `[u8]`, `&[u8]`, `Vec<u8>` or
+  byte array of the same bytes. Write `&payload[..]` where you passed a
+  `&Vec<u8>`, and `payload.to_vec()` or `Vec::from(payload)` where you need
+  one you own. Cloning a `Payload` shares its bytes. It has no public
+  constructor, so code can no longer build a `ColorSpace::RestrictedIcc`:
+  match on it and read the profile (#769).
 - `Jp2Metadata::xml`, `uuid`, `ipr` and `uuid_info` are a `MetadataList`,
   not a `Vec`. A clone shares its items, so `IncrementalDecoder::header`
-  reads only the boxes fed since the last call. It is not a slice: use
-  `.iter()` or `for item in &list` to go over it, `list[i]` or `.get(i)`
-  for one item, `.len()` and `.is_empty()` as before, and `.to_vec()`
-  where you need a `Vec`. It compares equal to a slice, `Vec` or array of
-  the same items. It has no public constructor (#769).
+  reads only the boxes fed since the last call. It is not a slice, so
+  `&list[..]` and slice methods do not work: use `.iter()`, `for item in
+  &list` or `for item in list` to go over it, `list[i]` or `.get(i)` for
+  one item, `.len()` and `.is_empty()` as before, and `.to_vec()` or
+  `Vec::from(list)` where you need a `Vec`. It compares equal to a slice,
+  `Vec` or array of the same items, either way round for the slice and
+  `Vec`. It has no public constructor (#769).
 - `IncrementalDecoder::header` leaves out of the metadata a last box of
   length 0 after the codestream of a type the metadata reports (`xml `,
   `uuid`, `jp2i`, `uinf`, `rreq`), as more bytes can still change it.
@@ -231,7 +236,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   than one read of the file. A payload of up to 15 bytes is held in its
   entry and the longer ones read together share one allocation, so the
   metadata holds up to about 3.2 bytes for each byte of metadata boxes
-  (about 5.5 before), and a header's lists about 3 for each byte of them
+  (about 6.5 before), and a header's lists about 3 for each byte of them
   fed, whatever the pieces. The decode holds an ICC profile once (#769).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it

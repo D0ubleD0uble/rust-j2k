@@ -222,7 +222,7 @@ bytes per byte resident.
 A tiled image peaks lower, as each tile is reconstructed in turn, and a
 one-tile image is also held to the code-blocks and precincts a tile allows
 ([Code-blocks and precincts per tile](#code-blocks-and-precincts-per-tile)),
-which grow with the limit. JP2 metadata boxes add up to about 6.5 bytes for
+which grow with the limit. JP2 metadata boxes add up to about 3.2 bytes for
 each byte of them (see [JP2 box records](#jp2-box-records)). An
 `IncrementalDecoder` can hold one decode's peak plus the packet walks it
 keeps, at most twice the image's samples plus twice the walk of the largest
@@ -243,7 +243,7 @@ on: `COM` segments, a JP2 `xml ` box and bytes after `EOC` all count. The bytes
 counted are the bytes in memory, not on the wire, and padding compresses well:
 67 MB of zeros gzips to 65 KB. So a service should bound the input size it
 accepts, measured after any decompression. Past 64 MiB the worst-case peak is
-about 102 times that size, plus up to about 6.5 bytes for each byte of JP2
+about 102 times that size, plus up to about 3.2 bytes for each byte of JP2
 metadata boxes, and, for an `IncrementalDecoder`, one decode's peak plus the
 packet walks it keeps and the bytes fed (see below). A one-tile 1 x 2^30
 image needs 128 MiB of input to fit the default. Measured: with 128 MiB of zeros
@@ -284,7 +284,7 @@ bytes + 2^18 precincts x 750 bytes, from the peaks in [Figures for a decode
 service](#figures-for-a-decode-service)). So below about 2^26 the records, not
 the samples, set the peak. The figure to plan on is 3.2 x 4n for the samples,
 plus about 0.8 GiB for one tile's records, plus up to about 65 bytes for each
-byte of input for [segment records](#segment-records), plus up to about 6.5
+byte of input for [segment records](#segment-records), plus up to about 3.2
 bytes for each byte of JP2 metadata boxes ([JP2 box records](#jp2-box-records)),
 plus the input. The measured peaks against `n` are in that section. An
 `IncrementalDecoder` can hold one decode's peak plus the packet walks it
@@ -373,17 +373,17 @@ tile is read.
 
 The image's metadata keeps an entry for each `xml `, `uuid`, `jp2i`, `uinf`
 and `colr` box, through the decode and after it, with a copy of its payload
-(a `Payload`): 24 bytes for an `xml ` or `jp2i` box, 32 for a `colr`, 40 for
-a `uuid` and 56 for a `uinf`, in lists of blocks of 64 entries. A payload of
-up to 15 bytes is held in the entry. The longer ones up to 4 KiB that a read
+(a `Payload`): 24 bytes for an `xml ` or `jp2i` box, 32 for a `colr`, 40 for a
+`uuid` and 56 for a `uinf`, in lists of blocks of 64 entries. A payload of up
+to 15 bytes is held in the entry. The longer ones up to 4 KiB that a read
 copies go in one allocation, behind one 16-byte header, and a longer one has
 its own. So a box costs its entry and the bytes of its payload past 15, and
 the smallest box costs the most for its size: an 8-byte `xml ` box (no
-payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one
-2.7, an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid`
-1.6. With the lists' blocks, the metadata holds up to about 3.2 bytes for
-each byte of metadata boxes. An ICC profile is held once, by the `colr` entry and the color space
-that share it.
+payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one 2.7,
+an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid` 1.6.
+With the lists' blocks, the metadata holds up to about 3.2 bytes for each byte
+of metadata boxes. An ICC profile is held once, by the `colr` entry and the
+color space that share it.
 
 While the boxes are read, the walk's record of 24 bytes a box, in a list
 that grows by doubling, comes on top, and the lists are built as the
@@ -401,36 +401,37 @@ less its resident set before, so it leaves out the input, which the peak
 includes. The zeros row is the baseline. "Before #769" is the same program
 built on the parent commit, when each payload was a `Vec<u8>` (24 bytes) and
 the color space held its own copy of an ICC profile; the 1-minute load was
-about 2, and about 9 for the "now" columns. All figures are in MiB.
+about 2, and about 6 to 9 for the "now" columns. All figures are in MiB.
 
 | Padding (box size) | Peak before #678 | Peak before #769 | Peak now | Held before #769 | Held now |
 | ------------------ | ---------------- | ---------------- | -------- | ---------------- | -------- |
 | zeros after the `jp2c` box | 18.5 | 18.6 | 18.6 | 0.6 | 0.7 |
-| `xml ` after `jp2c` (8 bytes, empty) | 162.6 | 114.6 | 116.4 | 48.8 | 50.4 |
-| `xml ` after `jp2c` (9 bytes) | 203.4 | 160.6 | 105.6 | 100.1 | 45.1 |
+| `xml ` after `jp2c` (8 bytes, empty) | 162.6 | 114.6 | 116.3 | 48.8 | 50.5 |
+| `xml ` after `jp2c` (9 bytes) | 203.4 | 160.6 | 105.4 | 100.1 | 45.0 |
 | `xml ` after a `jp2c` holding an 8-byte box after `EOC` (9 bytes) | 203.3 | 160.7 | 146.5 | 100.2 | 86.0 |
-| `xml ` before `jp2c` (8 bytes, empty) | 114.6 | 114.6 | 116.4 | 48.8 | 50.5 |
-| `xml ` before `jp2c` (9 bytes) | 160.7 | 160.6 | 105.5 | 100.1 | 44.9 |
+| `xml ` before `jp2c` (8 bytes, empty) | 114.6 | 114.6 | 116.0 | 48.8 | 50.5 |
+| `xml ` before `jp2c` (9 bytes) | 160.7 | 160.6 | 105.5 | 100.1 | 45.0 |
 | `jp2i` before `jp2c` (9 bytes) | 160.7 | 160.5 | 105.6 | 100.1 | 45.0 |
-| `uuid` before `jp2c` (25 bytes) | | 79.8 | 60.2 | 46.7 | 27.0 |
-| unknown before `jp2c` (8 bytes) | 66.5 | 18.5 | 18.6 | 0.5 | 0.6 |
-| unknown inside `jp2h` (8 bytes) | 66.6 | 18.5 | 18.6 | 0.5 | 0.7 |
-| `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | 146.6 | 47.2 | 47.3 |
-| `colr` inside `jp2h` (12 bytes) | 157.2 | 157.0 | 136.0 | 85.9 | 43.4 |
+| `uuid` before `jp2c` (25 bytes) | | 79.8 | 60.1 | 46.7 | 27.0 |
+| unknown before `jp2c` (8 bytes) | 66.5 | 18.5 | 18.5 | 0.5 | 0.6 |
+| unknown inside `jp2h` (8 bytes) | 66.6 | 18.5 | 18.5 | 0.5 | 0.7 |
+| `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | 123.3 | 47.2 | 47.4 |
+| `colr` inside `jp2h` (12 bytes) | 157.2 | 157.0 | 114.6 | 85.9 | 43.5 |
 | unknown after `jp2c` (8 bytes) | 114.4 | 18.6 | 18.6 | 0.6 | 0.7 |
 
-Over the baseline, the 8-byte `xml ` boxes peak at 6.1 bytes for each byte
-of them and hold 3.1 after the decode, the 9-byte ones 5.4 and 2.8, and the
-11-byte `colr` boxes 8.0 and 3.0, as the arithmetic above gives with the
-lists' blocks. An empty box holds more than before #769, as its entry holds
-the room for 15 bytes; a box with a payload of a few bytes holds less, as it
-takes no heap block of its own. A decode
-whose peak is its samples reaches that peak after the walk, so the walk's term
-does not add to it, but the metadata's does. Before #678, the boxes after the
-codestream were held twice, and every skipped box had a record. On the
-parent commit too, the padded `jp2c` row peaks as the unpadded one, and the
-unknown boxes after the `jp2c` at the baseline, so neither the double walk
-nor a record for each box after the codestream shows in this measurement.
+Over the baseline, the 8-byte `xml ` boxes peak at 6.1 bytes for each byte of
+them and hold 3.2 after the decode, the 9-byte ones 5.4 and 2.8, and the
+11-byte `colr` boxes 6.5 and 3.0, as the arithmetic above gives with the
+lists' blocks. An empty box holds a little more than before #769: its entry is
+24 bytes either way, and the lists add the header of each block of 64 entries
+and the table of blocks, about 0.75 bytes an entry. A box with a payload of a
+few bytes holds less, as it takes no heap block of its own. A decode whose
+peak is its samples reaches that peak after the walk, so the walk's term does
+not add to it, but the metadata's does. Before #678, the boxes after the
+codestream were held twice, and every skipped box had a record. On the parent
+commit too, the padded `jp2c` row peaks as the unpadded one, and the unknown
+boxes after the `jp2c` at the baseline, so neither the double walk nor a
+record for each box after the codestream shows in this measurement.
 
 ### Segment records
 
@@ -682,123 +683,122 @@ header boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG
 checks) are read once, as the walk reaches them, and nothing is kept of
 them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
 a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
-bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for
-as long as the decoder lives, and each call lists those boxes in the header
-it returns. Their payloads are copied once, by the first call that reads the
-box whole, and each later header shares them and the lists of the boxes
+bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for as
+long as the decoder lives, and each call lists those boxes in the header it
+returns. Their payloads are copied once, by the first call that reads the box
+whole, and each later header shares them and the lists of the boxes
 (`jp2::Lists`, kept with the walk, which lets go of the records the lists
-hold: an entry of 24 to 56 bytes a box, and a payload of over 15 bytes in
-an allocation shared with those read in the same call, behind a 16-byte
-header; about 3 bytes at most for each byte of the boxes fed). A last box of length 0 runs to the end of the bytes fed,
-so each call reads it, but only as far as it has not been read: a `jp2h`
-there is read on from its last whole child, so each child is read once in
-all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again,
-as more bytes do not change its pass. Any other type there, and one of
-those four that has not passed, is checked on its first 258 bytes at most.
-Such a box of a type the metadata reports is left out of the header, as
-more bytes can still change it; `finish` and `refine` report it. Fed 4 KiB at
-a time, 16 MiB of a last `xml ` box of length 0 take 6 to 10 ms over 4097
-calls, about one read of the file (`uuid` and `jp2i` the same), where they
-took 4.4 to 5.0 s when each call copied the box
+hold: an entry of 24 to 56 bytes a box, and a payload of over 15 bytes in an
+allocation shared with those read in the same call, behind a 16-byte header;
+about 3 bytes at most for each byte of the boxes fed). A last box of length 0
+runs to the end of the bytes fed, so each call reads it, but only as far as it
+has not been read: a `jp2h` there is read on from its last whole child, so
+each child is read once in all, and a `colr`, `pclr`, `cmap` or `cdef` that
+passed is not read again, as more bytes do not change its pass. Any other type
+there, and one of those four that has not passed, is checked on its first 258
+bytes at most. Such a box of a type the metadata reports is left out of the
+header, as more bytes can still change it; `finish` and `refine` report it.
+Fed 4 KiB at a time, 16 MiB of a last `xml `, `uuid` or `jp2i` box of length 0
+take 6 to 14 ms over 4097 calls, where they took 4.4 to 5.0 s when each call
+copied the box. That is about one read of the file for the `xml ` box. The
+`uuid` and `jp2i` files read in under 2 ms, so there the calls' own cost of
+about 2 µs each is most of it
 (`header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read`
-in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take
-37 to 75 ms over 2049 calls, under one read of the file, where they took
+in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take 37
+to 75 ms over 2049 calls, under one read of the file, where they took
 about 7 s when each call built the lists of every box so far, and a million
 9-byte boxes about the same
-(`header_after_each_feed_of_a_million_xml_boxes_costs_about_one_read`; all
-at 1-minute loads of 3 to 9). So the cost of a call is the main header, the
-boxes before the codestream, and the child of such a `jp2h` that the input
-ends inside, plus the tile-parts, boxes and
-children fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
-million empty tile-parts and then a 4 MB `colr` of length 0 takes about
-120 ms in all. One of a million 8-byte `free` or `uuid` boxes after its
-`EOC` takes 6 to 8 ms, and one of a million 15-byte `colr` boxes about
-17 ms. One with a `jp2h` of length 0 there, of an `ihdr` and a million
-8-byte `free` children, takes about 50 ms, about what one read of the
-whole file takes, and with 15-byte `colr` children about 60 ms; one with a
-`pclr` of length 0 of 1024 entries of 255 columns, then 8 MiB more, takes
-about 5 ms. None of these keeps anything between calls past the walks. One
-of a million 8-byte `xml ` boxes there takes 4 to 5 s, as each call copies
-the boxes so far. It keeps 25 MB between calls, and a call
-allocates up to about 50 MB while it runs, about six bytes for each byte
-of those boxes, for the copies and the header that holds them; a main
-header of
-megabytes of `PPM` data is parsed on every call from then on. Before that,
-while the bytes fed end inside the main header or before a JP2 file's
-`jp2c`, each call goes on from the last whole marker segment or box, so the
-calls read them about once in all (a 256 KiB `PPM` main header fed 256
-bytes at a time: 506 times over before, once now). One case is read from
-the start on each call: a box of length 0 before the codestream, which runs
-to the end of the bytes fed. Where a `jp2c` box ends inside its own main
-header, the walk of the segment and tile-part lengths after it, which finds
-where the codestream ends, also goes on from where the last call left it, so
-a large `Psot` that puts that end gigabytes away costs each call only the
-bytes fed since (a 33 KB codestream cut inside its main header, then a
-`Psot` of 16 MiB, fed 256 bytes at a time: about 79 KB walked a call before,
-a few bytes now). Where the bytes after the box are not marker segments,
-the codestream is the box's payload whatever follows, and the calls give the
-error kept from the first read that finds that, holding under 4 KB. To go on from
-where it stopped, the decoder keeps what the main header's segments read so far
-set, held while the main header stays cut short, whether or not `header` is
-called again. Each override of a component's coding keeps its parsed form: up to
-about 20 bytes for each byte of `COC`, `QCC` and `RGN` segments, plus under 1 KB
-and 4 bytes for each component, held with no override at all (66 KB at 16384
-components). The figure includes the spare room in the tables that hold the
-overrides, which grow by doubling. A one-step `QCC` on each of 129 components is
-near the most: 19.6 bytes for each byte in all, and 18.5 over that fixed part.
-Its component index is one byte, as in any file of at most 256 components, and
-at 129 entries the tables leave nearly half their room spare: 903 bytes of
-segments keep 17.7 KB. With two-byte indexes, the ratio in all is 17.0 at 257
-components and 16.8 at 4097. At 16384 components, a power of two, 128 KiB of
-one-step `QCC` segments keep 1.54 MB, about 12 bytes for each byte. A component
-holds at most one `COC`, one `QCC` and one `RGN`: a `COC` of precincts, a
-97-step `QCC` and an `RGN` for each of 16384 components, 4.2 MB of segments,
-keep 12.2 MB. `PPM` segments keep 24 to 48 bytes each, because their table grows
-by doubling (24.0 at 1024 segments, 48.0 at 1025); the rest (`POC`, of 32
-volumes at most, `CRG`, the `TLM` count) is small. The total is about 13 MB at
-most: those three segments on each of 16381 components, a `CRG`, a `POC` of 32
-volumes and 16385 `PPM` segments keep 13.07 MB
-(`tests/incremental_header_cache_alloc.rs`). That is within a few hundred bytes
-of the most under the 65536 segments a main header may have: the `PPM` segment
-past 16384 doubles their table (393 KB) and costs 3 components (about 2 KB).
-The header of a tile-part not yet fed in full, or of a last tile-part whose
-`Psot` is 0, is read again on each call. What it keeps for the tiles over a
-cap, about 140 bytes for each tile counted under its own header and up to 9
-bytes for each other tile: a byte for each tile of the grid, and 8 for each
-tile up to the last one the selection reads, where the walk notes where its
-first tile-part starts (about 576 KiB at 65535 tiles), is held until the
-options change, which drops it. It keeps no copy of the main header, only a key
-of it (two integers). A file whose tiles' sizes show them within the caps keeps
-nothing (`tests/incremental_header_cache_alloc.rs`: 0 bytes held after a call
-on a 16.8 MB main header of `PPM` data, where a copy of the parsed header held
-100 MB); any other keeps a few hundred bytes, plus the per-tile counts. The
-walk for the decode's error for the tile-parts is kept too, with its heap
-above, where it stood after the last tile-part it read whose `Psot` is not 0
-and whose end is followed by an `SOT`: every step before there read only bytes
-a longer input holds the same. Each call that refuses a tile, stops at a budget
-or meets a tile whose own header is at fault goes on from there, reading the
-tile-parts fed since and the one it was kept before. It checks each tile's own
-header as it reads the tile's first tile-part, and the tile's `POC` volumes as
-each later one adds to them, so a walk that stops on a fault is kept at the
-start of that tile-part and reads it again on the next call. The walk depends
-on no option but `strict`, which the header read always has off, so it is kept
-over a change of options. With tile 0 refused and `Region::Tile(0)`, calls
-after each 1 MiB fed of the 235 MB file took 21.5 s in all with a walk from the
-start on each, and take 170 ms. With tile 1's own header at fault as well they
-took 18 s and take 1.8 ms: the walk stops at that header and is kept there, so
-a call reads only the tile-part at fault. The fault is held, as more bytes
-raise the cap, and the count under the largest cap that decides so passes with
-no tile over a cap under the main header, so it runs once, not at each call. On
-a file of 65535 tiles of 4096 components and 255 tile-parts each (233 MB),
-whose count runs out of its budget and whose header reads, they took 6.9 s and
-take 410 ms, most of it the budget each call spends. These are in
-`tests/incremental_header_cost.rs`, which bounds each by 8 times one read of
-the whole file. With `strict` off, as `IncrementalDecoder::header` reads, the
-`TNsot` look-ahead is not taken: it would read past the tile-parts walked, and
-it changes no step and no error of that walk, as "tile N declares A tile-parts
-in one `SOT` and B in another" gives the counts the two `SOT`s state. In an
-`IncrementalDecoder` a refusal under the default or a `Raised` limit is a wait
-(`Waiting::SampleLimit`), as the caps grow with the bytes fed.
+(`header_after_each_feed_of_a_million_xml_boxes_costs_about_one_read`; all at
+1-minute loads of 3 to 9). So the cost of a call is the main header, the boxes
+before the codestream, and the child of such a `jp2h` that the input ends
+inside, plus the tile-parts, boxes and children fed since, up to the budgets.
+Fed 4 KiB at a time, a JP2 file of a million empty tile-parts and then a 4 MB
+`colr` of length 0 takes about 120 ms in all. One of a million 8-byte `free`
+or `uuid` boxes after its `EOC` takes 6 to 8 ms, and one of a million 15-byte
+`colr` boxes about 17 ms. One with a `jp2h` of length 0 there, of an `ihdr`
+and a million 8-byte `free` children, takes about 50 ms, about what one read
+of the whole file takes, and with 15-byte `colr` children about 60 ms; one
+with a `pclr` of length 0 of 1024 entries of 255 columns, then 8 MiB more,
+takes about 5 ms. None of these keeps anything between calls past the walks.
+One of a million 8-byte `xml ` boxes there takes 37 to 75 ms, as above, and
+keeps 25.8 MB between calls, 3.1 bytes for each byte of those boxes, in the
+lists the headers share. A main header of megabytes of `PPM` data is parsed on
+every call from then on. Before that, while the bytes fed end inside the main
+header or before a JP2 file's `jp2c`, each call goes on from the last whole
+marker segment or box, so the calls read them about once in all (a 256 KiB
+`PPM` main header fed 256 bytes at a time: 506 times over before, once now).
+One case is read from the start on each call: a box of length 0 before the
+codestream, which runs to the end of the bytes fed. Where a `jp2c` box ends
+inside its own main header, the walk of the segment and tile-part lengths
+after it, which finds where the codestream ends, also goes on from where the
+last call left it, so a large `Psot` that puts that end gigabytes away costs
+each call only the bytes fed since (a 33 KB codestream cut inside its main
+header, then a `Psot` of 16 MiB, fed 256 bytes at a time: about 79 KB walked a
+call before, a few bytes now). Where the bytes after the box are not marker
+segments, the codestream is the box's payload whatever follows, and the calls
+give the error kept from the first read that finds that, holding under 4 KB.
+To go on from where it stopped, the decoder keeps what the main header's
+segments read so far set, held while the main header stays cut short, whether
+or not `header` is called again. Each override of a component's coding keeps
+its parsed form: up to about 20 bytes for each byte of `COC`, `QCC` and `RGN`
+segments, plus under 1 KB and 4 bytes for each component, held with no
+override at all (66 KB at 16384 components). The figure includes the spare
+room in the tables that hold the overrides, which grow by doubling. A one-step
+`QCC` on each of 129 components is near the most: 19.6 bytes for each byte in
+all, and 18.5 over that fixed part. Its component index is one byte, as in any
+file of at most 256 components, and at 129 entries the tables leave nearly
+half their room spare: 903 bytes of segments keep 17.7 KB. With two-byte
+indexes, the ratio in all is 17.0 at 257 components and 16.8 at 4097. At 16384
+components, a power of two, 128 KiB of one-step `QCC` segments keep 1.54 MB,
+about 12 bytes for each byte. A component holds at most one `COC`, one `QCC`
+and one `RGN`: a `COC` of precincts, a 97-step `QCC` and an `RGN` for each of
+16384 components, 4.2 MB of segments, keep 12.2 MB. `PPM` segments keep 24 to
+48 bytes each, because their table grows by doubling (24.0 at 1024 segments,
+48.0 at 1025); the rest (`POC`, of 32 volumes at most, `CRG`, the `TLM` count)
+is small. The total is about 13 MB at most: those three segments on each of
+16381 components, a `CRG`, a `POC` of 32 volumes and 16385 `PPM` segments keep
+13.07 MB (`tests/incremental_header_cache_alloc.rs`). That is within a few
+hundred bytes of the most under the 65536 segments a main header may have: the
+`PPM` segment past 16384 doubles their table (393 KB) and costs 3 components
+(about 2 KB). The header of a tile-part not yet fed in full, or of a last
+tile-part whose `Psot` is 0, is read again on each call. What it keeps for the
+tiles over a cap, about 140 bytes for each tile counted under its own header
+and up to 9 bytes for each other tile: a byte for each tile of the grid, and 8
+for each tile up to the last one the selection reads, where the walk notes
+where its first tile-part starts (about 576 KiB at 65535 tiles), is held until
+the options change, which drops it. It keeps no copy of the main header, only
+a key of it (two integers). A file whose tiles' sizes show them within the
+caps keeps nothing (`tests/incremental_header_cache_alloc.rs`: 0 bytes held
+after a call on a 16.8 MB main header of `PPM` data, where a copy of the
+parsed header held 100 MB); any other keeps a few hundred bytes, plus the
+per-tile counts. The walk for the decode's error for the tile-parts is kept
+too, with its heap above, where it stood after the last tile-part it read
+whose `Psot` is not 0 and whose end is followed by an `SOT`: every step before
+there read only bytes a longer input holds the same. Each call that refuses a
+tile, stops at a budget or meets a tile whose own header is at fault goes on
+from there, reading the tile-parts fed since and the one it was kept before.
+It checks each tile's own header as it reads the tile's first tile-part, and
+the tile's `POC` volumes as each later one adds to them, so a walk that stops
+on a fault is kept at the start of that tile-part and reads it again on the
+next call. The walk depends on no option but `strict`, which the header read
+always has off, so it is kept over a change of options. With tile 0 refused
+and `Region::Tile(0)`, calls after each 1 MiB fed of the 235 MB file took 21.5
+s in all with a walk from the start on each, and take 170 ms. With tile 1's
+own header at fault as well they took 18 s and take 1.8 ms: the walk stops at
+that header and is kept there, so a call reads only the tile-part at fault.
+The fault is held, as more bytes raise the cap, and the count under the
+largest cap that decides so passes with no tile over a cap under the main
+header, so it runs once, not at each call. On a file of 65535 tiles of 4096
+components and 255 tile-parts each (233 MB), whose count runs out of its
+budget and whose header reads, they took 6.9 s and take 410 ms, most of it the
+budget each call spends. These are in `tests/incremental_header_cost.rs`,
+which bounds each by 8 times one read of the whole file. With `strict` off, as
+`IncrementalDecoder::header` reads, the `TNsot` look-ahead is not taken: it
+would read past the tile-parts walked, and it changes no step and no error of
+that walk, as "tile N declares A tile-parts in one `SOT` and B in another"
+gives the counts the two `SOT`s state. In an `IncrementalDecoder` a refusal
+under the default or a `Raised` limit is a wait (`Waiting::SampleLimit`), as
+the caps grow with the bytes fed.
 
 A refusal names the `SampleLimit::Raised` factor of `sample_limit` that admits
 both the tile's precincts and its code-blocks, or twice the factor it ran

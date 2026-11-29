@@ -18,6 +18,10 @@ use super::list::MetadataList;
 /// at the cost of its lists, not of its boxes. Equality, hashing and the
 /// `Debug` text are those of the bytes.
 ///
+/// A payload that shares an allocation keeps all of it alive while it is
+/// held: the payloads read with it and, for a `colr` box, the ICC profile.
+/// To keep one payload without the rest, copy it out with `to_vec()`.
+///
 /// ```
 /// use rust_j2k::read_header;
 ///
@@ -54,6 +58,11 @@ use super::list::MetadataList;
 /// assert_eq!(shared.as_ptr(), payload.as_ptr());
 /// let owned: Vec<u8> = payload.to_vec();
 /// assert_eq!(owned, &payload[..]);
+/// assert_eq!(*payload, owned);
+/// assert_eq!(*payload, *b"<note>hello</note>");
+/// assert_eq!(Vec::from(payload.clone()), owned);
+/// let set: std::collections::HashSet<_> = jp2.xml.iter().map(|xml| xml.payload.clone()).collect();
+/// assert!(set.contains(&b"<note>hello</note>"[..]));
 /// # Ok(())
 /// # }
 /// ```
@@ -184,6 +193,33 @@ impl PartialEq<[u8]> for Payload {
 impl PartialEq<&[u8]> for Payload {
     fn eq(&self, other: &&[u8]) -> bool {
         self.bytes() == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[u8; N]> for Payload {
+    fn eq(&self, other: &[u8; N]) -> bool {
+        self.bytes() == other
+    }
+}
+
+impl PartialEq<Vec<u8>> for Payload {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.bytes() == other.as_slice()
+    }
+}
+
+/// The bytes: a payload hashes and compares as its bytes do, so a set or
+/// map of payloads can be looked up by a `&[u8]`.
+impl core::borrow::Borrow<[u8]> for Payload {
+    fn borrow(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+/// A copy of the bytes, of their own.
+impl From<Payload> for Vec<u8> {
+    fn from(payload: Payload) -> Vec<u8> {
+        payload.bytes().to_vec()
     }
 }
 

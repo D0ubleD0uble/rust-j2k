@@ -474,12 +474,11 @@ impl<'a> BoxList<'a> {
         self.last
     }
 
-    /// The type of the last box.
+    /// The type of the last box walked, when it has length 0. The records
+    /// do not tell the last box: the walk lets go of those the metadata
+    /// holds.
     pub(crate) fn last_kind(&self) -> Option<[u8; 4]> {
-        match self.last {
-            Some(last) => Some(last.kind),
-            None => self.records.last().map(|&(kind, ..)| kind),
-        }
+        self.last.map(|last| last.kind)
     }
 
     /// The box at `index`.
@@ -700,6 +699,6 @@ mod tests {
             matches!(&boxes[1], Err(Error::Inconsistent(_))),
             "{boxes:?}"
         );
-        assert_eq!(list.last_kind(), Some(*b"xml "));
+        assert_eq!(list.last_kind(), None);
     }
 }

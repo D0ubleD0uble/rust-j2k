@@ -81,18 +81,38 @@ impl<'a> Copier<'a> {
         let Copier::Measure(slices) = measure else {
             unreachable!("a measuring copier stays one");
         };
-        let mut left: usize = slices.iter().map(|slice| slice.len()).sum();
-        let mut chunks = Vec::new();
-        let mut chunk = Vec::with_capacity(left.min(CHUNK));
-        for slice in slices {
-            if chunk.len() + slice.len() > CHUNK {
-                chunks.push(Arc::from(core::mem::take(&mut chunk)));
-                chunk = Vec::with_capacity(left.min(CHUNK));
+        // The chunks' sizes first, filled in order up to `CHUNK`, so each is
+        // allocated once at its size and filled in place.
+        let mut sizes = Vec::new();
+        let mut size = 0;
+        for slice in &slices {
+            if size + slice.len() > CHUNK {
+                sizes.push(size);
+                size = 0;
             }
-            chunk.extend_from_slice(slice);
-            left -= slice.len();
+            size += slice.len();
         }
-        chunks.push(Arc::from(chunk));
+        if size > 0 {
+            sizes.push(size);
+        }
+        let mut slices = slices.into_iter();
+        let chunks = sizes
+            .into_iter()
+            .map(|size| {
+                let mut chunk: Arc<[u8]> = core::iter::repeat_n(0, size).collect();
+                if let Some(bytes) = Arc::get_mut(&mut chunk) {
+                    let mut at = 0;
+                    while at < size {
+                        let Some(slice) = slices.next() else { break };
+                        bytes[at..at + slice.len()].copy_from_slice(slice);
+                        at += slice.len();
+                    }
+                } else {
+                    debug_assert!(false, "a new chunk is shared");
+                }
+                chunk
+            })
+            .collect();
         read(&mut Copier::Emit {
             chunks,
             at: 0,
