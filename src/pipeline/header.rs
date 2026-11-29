@@ -777,6 +777,7 @@ impl Over {
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
+/// | `jp2::Payloads` (in [`jp2::Walks`]) | each payload's absolute start and end in the input `==`, in the order the metadata asks for them; dropped with the walks, and cut at the end of each metadata build to what it asked for | The bytes fed only grow, so the bytes at the same place are the same bytes. A box of length 0 runs to the end of the input, so the header leaves it out and its bytes are never asked for there. A debug build checks each payload it shares against the input. |
 ///
 /// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
 /// the prefix it was kept for in a debug build, but neither makes a cache
@@ -797,11 +798,15 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 752 bytes and up to four error messages, and 24 to 48
+/// - [`jp2::Walks`]: 776 bytes and up to four error messages, and 24 to 48
 ///   bytes for each box after the codestream that the metadata reports. Of
 ///   any other box it holds nothing but, for a last box of length 0, a
 ///   fixed record of where its read stopped (`jp2::after::OpenRead`), 152
-///   of those 752 bytes.
+///   of those 776 bytes;
+/// - `jp2::Payloads` (in [`jp2::Walks`]): each nonempty payload the last
+///   header reported, its bytes and a 16-byte header, and a record of 32 to
+///   64 bytes, so at most the bytes fed and 80 bytes a payload. A million
+///   9-byte `xml ` boxes of one byte each keep 92 MB.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.

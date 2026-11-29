@@ -372,23 +372,25 @@ codestream are skipped without a record. The records are let go before any
 tile is read.
 
 The image's metadata keeps an entry for each `xml `, `uuid`, `jp2i`, `uinf`
-and `colr` box, through the decode and after it, with a copy of its payload:
-24 bytes for an `xml ` or `jp2i` box, 32 for a `colr`, 40 for a `uuid` and 56
-for a `uinf`. A payload of no bytes takes no heap. A payload of 1 to 24 bytes
+and `colr` box, through the decode and after it, with a copy of its payload
+(a `Payload`, which holds its bytes behind a 16-byte header of counts): 16
+bytes for an `xml ` or `jp2i` box, 24 for a `colr`, 32 for a `uuid` and 48
+for a `uinf`. A payload of no bytes takes no heap. A payload of 1 to 8 bytes
 takes a whole 32-byte heap block (on glibc), so the smallest box with a
 payload costs the most for its size. A 9-byte `xml ` or `jp2i` box (one byte
-of payload) holds 24 + 32 = 56 bytes in the metadata, about 6.2 bytes for each
-byte of the box, and 80 with its walk record while the boxes are read, about
-8.9. A 12-byte `colr` (one byte past its three header fields) gives about 5.3
-and 8.7, a `uuid` or `uinf` under 4. So the metadata holds up to about 6.5
-bytes for each byte of metadata boxes.
+of payload) holds 16 + 32 = 48 bytes in the metadata, about 5.3 bytes for each
+byte of the box, and 72 with its walk record while the boxes are read, about
+8.0. A 12-byte `colr` (one byte past its three header fields) gives about 4.7
+and 8.0, a `uuid` or `uinf` under 4. So the metadata holds up to about 5.5
+bytes for each byte of metadata boxes. An ICC profile is held once, by the
+`colr` entry and the color space that share it.
 
-The walk holds up to about 9 while the boxes are read, unless a `jp2c` box
+The walk holds up to about 8 while the boxes are read, unless a `jp2c` box
 longer than its codestream holds a whole box after its `EOC`. Then the walk
 from the codestream's end steps through that box and on past the `jp2c`
 box, and the walk from the box's end records the same boxes again: 24 more
-bytes for each, about 11.6 bytes for each byte of 9-byte boxes. So the walk
-holds up to about 12 bytes for each byte of metadata boxes, and about 9
+bytes for each, about 10.7 bytes for each byte of 9-byte boxes. So the walk
+holds up to about 11 bytes for each byte of metadata boxes, and about 8
 unless a `jp2c` box longer than its codestream makes the boxes after it
 walked twice.
 
@@ -397,30 +399,35 @@ boxes added, all of one shape. Each file was decoded once by a release program
 that reads it and calls `decode`. The peak is `/usr/bin/time -v`'s peak
 resident set. "Held" is the program's resident set after `decode` returns,
 less its resident set before, so it leaves out the input, which the peak
-includes. The zeros row is the baseline. All figures are in MiB.
+includes. The zeros row is the baseline. "Before #769" is the same program
+built on the parent commit, when each payload was a `Vec<u8>` (24 bytes) and
+the color space held its own copy of an ICC profile; the 1-minute load was
+about 2. All figures are in MiB.
 
-| Padding (box size) | Peak before #678 | Peak now | Held now |
-| ------------------ | ---------------- | -------- | -------- |
-| zeros after the `jp2c` box | 18.5 | 18.5 | 0.5 |
-| `xml ` after `jp2c` (8 bytes, empty) | 162.6 | 114.5 | 48.6 |
-| `xml ` after `jp2c` (9 bytes) | 203.4 | 160.7 | 100.1 |
-| `xml ` after a `jp2c` holding an 8-byte box after `EOC` (9 bytes) | 203.3 | 203.3 | 100.1 |
-| `xml ` before `jp2c` (8 bytes, empty) | 114.6 | 114.5 | |
-| `xml ` before `jp2c` (9 bytes) | 160.7 | 160.7 | 100.1 |
-| `jp2i` before `jp2c` (9 bytes) | 160.7 | 160.7 | 100.1 |
-| `uuid` before `jp2c` (25 bytes) | | 79.9 | 46.8 |
-| unknown before `jp2c` (8 bytes) | 66.5 | 18.5 | |
-| unknown inside `jp2h` (8 bytes) | 66.6 | 18.5 | |
-| `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | |
-| `colr` inside `jp2h` (12 bytes) | 157.2 | 157.1 | 85.9 |
-| unknown after `jp2c` (8 bytes) | 114.4 | 66.5 | |
+| Padding (box size) | Peak before #678 | Peak before #769 | Peak now | Held before #769 | Held now |
+| ------------------ | ---------------- | ---------------- | -------- | ---------------- | -------- |
+| zeros after the `jp2c` box | 18.5 | 18.6 | 18.6 | 0.6 | 0.7 |
+| `xml ` after `jp2c` (8 bytes, empty) | 162.6 | 114.6 | 98.5 | 48.8 | 32.8 |
+| `xml ` after `jp2c` (9 bytes) | 203.4 | 160.6 | 146.5 | 100.1 | 85.9 |
+| `xml ` after a `jp2c` holding an 8-byte box after `EOC` (9 bytes) | 203.3 | 160.7 | 146.5 | 100.2 | 86.0 |
+| `xml ` before `jp2c` (8 bytes, empty) | 114.6 | 114.6 | 98.4 | 48.8 | 32.8 |
+| `xml ` before `jp2c` (9 bytes) | 160.7 | 160.6 | 146.5 | 100.1 | 86.0 |
+| `jp2i` before `jp2c` (9 bytes) | 160.7 | 160.5 | 146.4 | 100.1 | 85.9 |
+| `uuid` before `jp2c` (25 bytes) | | 79.8 | 74.7 | 46.7 | 41.8 |
+| unknown before `jp2c` (8 bytes) | 66.5 | 18.5 | 18.6 | 0.5 | 0.7 |
+| unknown inside `jp2h` (8 bytes) | 66.6 | 18.5 | 18.6 | 0.5 | 0.7 |
+| `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | 111.7 | 47.2 | 35.7 |
+| `colr` inside `jp2h` (12 bytes) | 157.2 | 157.0 | 146.5 | 85.9 | 75.3 |
+| unknown after `jp2c` (8 bytes) | 114.4 | 18.6 | 18.6 | 0.6 | 0.7 |
 
-Over the baseline, the 9-byte `xml ` boxes peak at 8.9 bytes for each byte of
-them (11.6 after the padded `jp2c`) and hold 6.3 after the decode, as the
-arithmetic above gives. A decode whose peak is its samples reaches that peak
-after the walk, so the walk's term does not add to it, but the metadata's
-does. Before #678, the boxes after the codestream were held twice, and every
-skipped box had a record.
+Over the baseline, the 9-byte `xml ` boxes peak at 8.0 bytes for each byte of
+them and hold 5.3 after the decode, as the arithmetic above gives. A decode
+whose peak is its samples reaches that peak after the walk, so the walk's term
+does not add to it, but the metadata's does. Before #678, the boxes after the
+codestream were held twice, and every skipped box had a record. On the
+parent commit too, the padded `jp2c` row peaks as the unpadded one, and the
+unknown boxes after the `jp2c` at the baseline, so neither the double walk
+nor a record for each box after the codestream shows in this measurement.
 
 ### Segment records
 
@@ -673,23 +680,28 @@ checks) are read once, as the walk reaches them, and nothing is kept of
 them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
 a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
 bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for
-as long as the decoder lives, and each call copies those boxes into the
-header it returns. A last box of length 0 runs to the end of the bytes fed,
+as long as the decoder lives, and each call lists those boxes in the header
+it returns. Their payloads are copied once, by the first call that reads the
+box whole, and each later header shares them (`jp2::Payloads`: each nonempty
+payload's bytes, a 16-byte header and a record of 32 to 64 bytes). A last box of length 0 runs to the end of the bytes fed,
 so each call reads it, but only as far as it has not been read: a `jp2h`
 there is read on from its last whole child, so each child is read once in
 all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again,
 as more bytes do not change its pass. Any other type there, and one of
 those four that has not passed, is checked on its first 258 bytes at most.
-That bounds the check, not the copy: such a box of a type the metadata
-reports is copied whole into each header returned, so the calls after each
-feed cost about the square of its size. Fed 4 KiB at a time, 16 MiB of a
-last `xml ` box take 11 s over 4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s, at a
-1-minute load of about 15;
-`header_after_each_feed_of_a_reported_box_of_length_0_copies_it_each_call`
-in `tests/incremental_header_cost.rs`, which bounds each call by one read of
-the whole file). A caller who feeds such a file in small pieces can call
-`header` less often. So the cost of a call is the main header, the boxes
-before the codestream, the copy of those reported boxes, and the child of
+Such a box of a type the metadata reports is left out of the header, as
+more bytes can still change it; `finish` and `refine` report it. Fed 4 KiB at
+a time, 16 MiB of a last `xml ` box of length 0 take 6 to 7 ms over 4097
+calls, about one read of the file (`uuid` and `jp2i` the same), where they
+took 4.4 to 5.0 s when each call copied the box (both at a 1-minute load of
+about 3;
+`header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read`
+in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take
+about 7 s over 2049 calls, about 400 reads of the file, as each call lists
+them (`header_after_each_feed_of_a_million_xml_boxes`). A caller who feeds
+such a file in small pieces can call `header` less often. So the cost of a
+call is the main header, the boxes before the codestream, a list entry for
+each of those reported boxes, and the child of
 such a `jp2h` that the input ends inside, plus the tile-parts, boxes and
 children fed since, up to the budgets. Fed 4 KiB at a time, a JP2 file of a
 million empty tile-parts and then a 4 MB `colr` of length 0 takes about

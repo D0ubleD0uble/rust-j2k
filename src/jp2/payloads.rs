@@ -137,7 +137,9 @@ mod tests {
         copier.finish();
         // A read that stops before the metadata keeps them; one that asks
         // for less leaves only what it asked for.
-        drop(kept.copier(&input));
+        {
+            let _unfinished = kept.copier(&input);
+        }
         assert_eq!(kept.kept.len(), 2);
         kept.copier(&input).finish();
         assert!(kept.kept.is_empty());

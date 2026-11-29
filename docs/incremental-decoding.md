@@ -377,7 +377,7 @@ box there (`colr`, `jp2h` and the others OpenJPEG checks) once, as it reaches
 it, into what OpenJPEG's check of them gives so far, one for each setting of
 `raw_channels` (`jp2::after::fold`), and keeps no record of it. It keeps a
 record, of 24 bytes, of each box the metadata reports (`xml `, `jp2i`, `uinf`,
-a `uuid` of 16 bytes or more, the first `rreq`), which each call copies into
+a `uuid` of 16 bytes or more, the first `rreq`), which each call lists in
 the header's metadata, and nothing of any other box. Where the `jp2c` box is
 longer than its codestream, the metadata reads the boxes after the box, so
 only that walk keeps those records, and the walk after the codestream keeps
@@ -390,14 +390,19 @@ left, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read again, as
 each reads a head of the box that its first bytes fix and passes whatever
 follows. A `bpcc`, which must hold one byte for each component, and every
 other type are checked on their first 258 bytes at most. That bounds the
-check, not the copy: such a box of a type the metadata reports is copied whole
-into each header returned, so the calls after each feed cost about the square
-of its size. Fed 4 KiB at a time, 16 MiB of a last `xml ` box take 11 s over
-4097 calls (`uuid` 3.2 s, `jp2i` 2.5 s). A caller who feeds such a file in
-small pieces can call `header` less often. So a call costs the main header
-(`PPM` data included), the boxes before the codestream, the copy of the boxes
-after it that the metadata reports, and the child of a last `jp2h` of length 0
-that the input ends inside, plus the tile-parts, boxes and children fed since.
+check. Such a box of a type the metadata reports is left out of the header,
+as more bytes can still change it; `finish` and `refine` report it. The
+payloads the metadata reports (`Payload`) are copied once, by the first call
+that reads their box whole, into a list kept with the walks
+(`jp2::Payloads`), and each later header shares them. Fed 4 KiB at a time, a
+last `xml ` box of length 0 of 16 MiB takes 7 ms over 4097 calls, about one
+read of the file (4.4 to 5.0 s before, when each call copied it). So a call
+costs the main header (`PPM` data included), the boxes before the codestream,
+a list entry for each box after it that the metadata reports, and the child
+of a last `jp2h` of length 0 that the input ends inside, plus the tile-parts,
+boxes and children fed since. Fed 4 KiB at a time, a million 8-byte `xml `
+boxes take about 7 s over 2049 calls, about 400 reads of the file. A caller
+who feeds such a file in small pieces can call `header` less often.
 While the bytes fed end before the main header is whole, a call goes on from
 where the last one stopped instead, in `pipeline::header::KeptCut`: after the
 last whole box before a JP2 file's `jp2c`, and after the main header's last
@@ -439,11 +444,15 @@ finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
 over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
-decoder lives: 752 bytes (`size_of::<jp2::Walks>()`) and up to four error
+decoder lives: 776 bytes (`size_of::<jp2::Walks>()`) and up to four error
 messages, plus the records above, held in lists that grow by doubling, so up
 to 48 bytes for each box the metadata reports. A million 8-byte `xml ` boxes
-after the codestream keep 25 MB, three bytes for each byte of them, and each
-header returned holds a copy of each of those boxes as well.
+after the codestream keep 25 MB, three bytes for each byte of them. The
+payloads copied once are kept with them: each nonempty payload's bytes and a
+16-byte header, and a record of 32 bytes in a list that grows by doubling, so
+up to 64. A million 9-byte `xml ` boxes of one byte each keep 117 MB in all,
+twelve bytes for each byte of them. Each header returned shares those
+payloads, and holds a 16-byte entry for each box.
 
 ## Changing the options
 

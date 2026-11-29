@@ -328,7 +328,7 @@ mod readme_examples {}
 ///   and more for a tall, narrow tile or while a palette expands (see [the
 ///   sample limit][sample-limit]). A tile's code-block segment records can
 ///   add up to about 65 bytes per byte of input, and JP2 metadata boxes up to
-///   about 6.5 bytes for each byte of them. The limit also sets the
+///   about 5.5 bytes for each byte of them. The limit also sets the
 ///   code-blocks and precincts one tile may hold: one for each 512 and each
 ///   2048 samples it allows, and at least 2^20 and 2^18. This is for the
 ///   one-shot functions; an [`IncrementalDecoder`] keeps per-tile state and can
@@ -1459,7 +1459,7 @@ impl DecodeOptions {
     /// wide: about 4.1 GiB and 9.6 GiB for a file of 100 MB, input included.
     /// A file that spends its bytes on code-block segments can peak past 43
     /// with square tiles; about 102 bytes per byte is the bound for any
-    /// file, plus up to about 6.5 bytes for each byte of JP2 metadata boxes.
+    /// file, plus up to about 5.5 bytes for each byte of JP2 metadata boxes.
     ///
     /// Under a window or a tile ([`region`](Self::region)), the count
     /// is the samples of the tiles the decode reads, in every component, as
