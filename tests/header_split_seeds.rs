@@ -33,7 +33,7 @@ fn every_header_split_seed_passes_the_oracle() {
     seeds.sort();
     // The committed seeds, so that a lost glob does not pass on nothing.
     assert!(
-        seeds.len() >= 15,
+        seeds.len() >= 17,
         "{} seeds in {}",
         seeds.len(),
         dir.display()

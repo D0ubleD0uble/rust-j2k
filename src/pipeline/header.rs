@@ -1041,9 +1041,13 @@ struct KeptFault {
 /// that the cache holds two integers for it, not a copy of the parsed header
 /// (whose `PPM` chunks run to several times the input). It is sound because
 /// the bytes fed only grow (see [`HeaderCache`]), so a main header read
-/// whole stays the same, and because a change of options drops the cache.
-/// The hash is a cheap defense against a read of another input on the same
-/// cache, and probabilistic.
+/// whole stays the same. A change of options, which is of the reduction,
+/// the layer cap or the region, drops only what was kept for the selection
+/// and the reduction ([`HeaderCache::clear_selection`]): what it keeps
+/// (the fault walk, the end of the codestream, the JP2 walks and the cut
+/// main header) depends on none of those, and the header read always reads
+/// with `strict` off. The hash is a cheap defense against a read of
+/// another input on the same cache, and probabilistic.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MainKey {
     len: usize,
@@ -1711,6 +1715,7 @@ fn read_jp2_file<'a>(
                 // meets the same refusal. A check on the cap placed before
                 // one of those would need it: under a larger cap that check
                 // passes and another refusal comes, so the first must hold.
+                // It is kept for that, as `Hold::gives` says of its guards.
                 let largest = || {
                     let largest = samples::Cap {
                         allowed: samples::ADDRESSABLE_SAMPLES,

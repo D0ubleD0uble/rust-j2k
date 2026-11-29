@@ -34,6 +34,10 @@ const SHORT_COLR: [u8; 10] = [0, 0, 0, 10, b'c', b'o', b'l', b'r', 1, 0];
 
 /// The top-level types the decode checks after the codestream
 /// (`src/jp2/after.rs`). Each is at fault holding one byte.
+///
+/// A copy of the crate's `jp2::after::CHECKED`, which is private, as is
+/// the one in `held.rs`: a change there must be made in both, and a fault
+/// the copies share with it is not seen here.
 const CHECKED_AFTER: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];
@@ -65,6 +69,11 @@ fn codestream_start(bytes: &[u8]) -> Option<usize> {
 const MOST_PADDING: usize = 1 << 16;
 
 /// A suffix after which the decode meets a box fault after the codestream.
+///
+/// A stand-in for a suffix too long to build is read on both sides of the
+/// `header_split` oracle only where it is a real suffix or gives the errors
+/// one gives ([`replaces_a_given_error`]): otherwise it can bring a fault of
+/// its own, and a given error would fail on it though no suffix changes it.
 enum Completion {
     /// The input with that suffix.
     Bytes(Vec<u8>),
@@ -75,7 +84,15 @@ enum Completion {
     /// an `EOC` where it is a tile-part, then [`SHORT_COLR`]. The decode
     /// checks that box before the tile-parts, so an error read there too
     /// comes from before the bytes dropped, and no suffix replaces it.
+    ///
+    /// The box dropped follows an `EOC` that closed the codestream, and a
+    /// tile-part dropped follows another, so the read up to the bytes
+    /// dropped is that of the real suffix's input.
     Far(Vec<u8>),
+    /// [`Completion::Far`] for the first tile-part. With it dropped, the
+    /// main header runs into the `EOC`, a fault the real suffix never
+    /// brings, so only a hold takes this input as evidence.
+    FarFirstPart(Vec<u8>),
     /// The input ends inside a box of length 0 after the codestream, which
     /// OpenJPEG skips unread once 2^32 bytes or more follow its header
     /// ([`after_codestream`]). That suffix is not built: this holds the
@@ -89,12 +106,15 @@ enum Completion {
 
 impl Completion {
     /// Each input to read, and whether under the limit of the longest
-    /// suffix ([`grown`]).
-    fn inputs(self, out: &mut Vec<(Vec<u8>, bool)>) {
+    /// suffix ([`grown`]), leaving out a [`Completion::FarFirstPart`]
+    /// unless `first_part`.
+    fn inputs(self, first_part: bool, out: &mut Vec<(Vec<u8>, bool)>) {
         match self {
             Completion::Bytes(bytes) | Completion::Far(bytes) => out.push((bytes, false)),
+            Completion::FarFirstPart(bytes) if first_part => out.push((bytes, false)),
+            Completion::FarFirstPart(_) => {}
             Completion::Skipped(bytes) => out.push((bytes, true)),
-            Completion::Each(each) => each.into_iter().for_each(|c| c.inputs(out)),
+            Completion::Each(each) => each.into_iter().for_each(|c| c.inputs(first_part, out)),
         }
     }
 }
@@ -182,8 +202,14 @@ fn completed(prefix: &[u8]) -> Option<Completion> {
     let far = |end: usize| end.saturating_sub(codestream.len()) > MOST_PADDING;
     // The input up to the tile-part at `part`, then an `EOC` and
     // [`SHORT_COLR`].
+    let first = at;
     let dropped = |part: usize| {
-        Completion::Far([&prefix[..start + part], &[0xFF, 0xD9], &SHORT_COLR].concat())
+        let bytes = [&prefix[..start + part], &[0xFF, 0xD9], &SHORT_COLR].concat();
+        if part == first {
+            Completion::FarFirstPart(bytes)
+        } else {
+            Completion::Far(bytes)
+        }
     };
     // Where the last tile-part walked starts.
     let mut part = at;
@@ -235,6 +261,24 @@ fn completed(prefix: &[u8]) -> Option<Completion> {
 /// [`Completion::Skipped`]), the input it holds stands in for it, the
 /// latter under the sample limit of the longest such suffix ([`grown`]).
 pub fn replaceable(prefix: &[u8], options: &DecodeOptions) -> bool {
+    changes(prefix, options, true)
+}
+
+/// [`replaceable`] for an error `header` gives: every suffix it tries but
+/// the stand-in that drops the first tile-part
+/// ([`Completion::FarFirstPart`]). Each input read here is a real suffix's,
+/// or gives the errors one gives ([`Completion`]), so where it changes the
+/// answer, a real suffix does too. An oracle that allows a hold may take
+/// the stand-in left out as evidence; one that refuses a given error may
+/// not, as with that tile-part dropped the read meets an `EOC` before any
+/// tile-part, which the suffix it stands in for never brings.
+pub fn replaces_a_given_error(prefix: &[u8], options: &DecodeOptions) -> bool {
+    changes(prefix, options, false)
+}
+
+/// [`replaceable`], with the input of [`Completion::FarFirstPart`] tried
+/// where `first_part`.
+fn changes(prefix: &[u8], options: &DecodeOptions, first_part: bool) -> bool {
     let lenient = options.clone().with_strict(false);
     let answer = |bytes: &[u8], options: &DecodeOptions| checked(read_header_with(bytes, options));
     // Another answer: not the same error but for what a refusal of a limit
@@ -252,7 +296,7 @@ pub fn replaceable(prefix: &[u8], options: &DecodeOptions) -> bool {
     ];
     let mut inputs = Vec::new();
     if let Some(completion) = completed(prefix) {
-        completion.inputs(&mut inputs);
+        completion.inputs(first_part, &mut inputs);
     }
     for (bytes, skipped) in inputs {
         let options = if skipped {

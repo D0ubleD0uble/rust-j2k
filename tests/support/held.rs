@@ -75,6 +75,10 @@ pub fn grown(options: &DecodeOptions) -> DecodeOptions {
 /// Whether `a` and `b` are the same error, but for what a refusal of a
 /// limit says of the cap: the same `Debug` text, or a refusal of a limit
 /// of the same kind for the same tile.
+///
+/// A copy of the crate's `pipeline::hold::same_stop`, which is private and
+/// decides when `header` gives a stop: a fault the two share is not seen
+/// by an oracle that uses this.
 pub fn same_error(a: &Error, b: &Error) -> bool {
     match (a, b) {
         (Error::Limit(a), Error::Limit(b)) => {
@@ -186,6 +190,10 @@ fn jp2_closes(bytes: &[u8]) -> bool {
 
 /// The top-level types the decode checks after the codestream
 /// (`src/jp2/after.rs`); it takes every other type whatever it holds.
+///
+/// A copy of the crate's `jp2::after::CHECKED`, which is private, as is
+/// the one in `replaceable.rs`: a change there must be made in both, and a
+/// fault the copies share with it is not seen here.
 const CHECKED_AFTER: [&[u8; 4]; 8] = [
     b"jP  ", b"ftyp", b"jp2h", b"colr", b"bpcc", b"pclr", b"cmap", b"cdef",
 ];
@@ -200,6 +208,27 @@ const CHECKED_AFTER: [&[u8; 4]; 8] = [
 /// box of length 0 cut inside a type that starts none it checks. Anything
 /// else, a box of length 0 cut before its type included, is `false`.
 pub fn after_settles(bytes: &[u8]) -> bool {
+    walk_after_settles(bytes, true)
+}
+
+/// [`after_settles`], but `false` where the walk ends on a `colr` of length
+/// 0, which can still be read on (`jp2::AfterBoxes::Passing`). Where this
+/// is true, the decode takes the walk after the codestream as final
+/// (`jp2::AfterBoxes::Final`), and gives a size-limit refusal more bytes
+/// lift.
+pub fn after_final(bytes: &[u8]) -> bool {
+    walk_after_settles(bytes, false)
+}
+
+/// Whether the codestream of the JP2 file `bytes`, from the payload of its
+/// first top-level `jp2c` box, closes ([`codestream_end`]).
+pub fn jp2_codestream_closes(bytes: &[u8]) -> bool {
+    bytes.starts_with(&JP2_SIGNATURE)
+        && jp2c_payload(bytes).is_some_and(|start| codestream_end(&bytes[start..]).is_some())
+}
+
+/// [`after_settles`], or, where not `colr_passes`, [`after_final`].
+fn walk_after_settles(bytes: &[u8], colr_passes: bool) -> bool {
     if !bytes.starts_with(&JP2_SIGNATURE) {
         return false;
     }
@@ -217,7 +246,7 @@ pub fn after_settles(bytes: &[u8]) -> bool {
         let kind = &rest[4..rest.len().min(8)];
         if lbox == 0 {
             return match <&[u8; 4]>::try_from(kind) {
-                Ok(kind) => kind == b"colr" || !CHECKED_AFTER.contains(&kind),
+                Ok(kind) => (colr_passes && kind == b"colr") || !CHECKED_AFTER.contains(&kind),
                 Err(_) => !kind.is_empty() && !CHECKED_AFTER.iter().any(|c| c.starts_with(kind)),
             };
         }
