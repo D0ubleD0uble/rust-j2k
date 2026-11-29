@@ -238,12 +238,23 @@ fn without_last<T: core::fmt::Debug + Clone>(
 }
 
 /// Each whole box is copied once: a second call, and a call on more bytes,
-/// share the bytes the first call copied. The ICC profile shares its
+/// share the bytes the first call copied, for the payloads over 15 bytes,
+/// which are not held in their entries. The ICC profile shares its
 /// `colr` box's payload, in `header` and in `read_header_with`.
 #[test]
 fn header_shares_the_payloads_of_whole_boxes_across_calls() {
-    let bytes = file(300, &reported(b"before"), &reported(b"after"), None);
-    let more = [reported(b"later").concat(), synth::bx(b"xml ", b"<last/>")].concat();
+    // Each payload is over 15 bytes, so it is not held in the entry.
+    let bytes = file(
+        300,
+        &reported(b"before the codestream"),
+        &reported(b"after the codestream"),
+        None,
+    );
+    let more = [
+        reported(b"later, after the codestream").concat(),
+        synth::bx(b"xml ", b"<last>and longer</last>"),
+    ]
+    .concat();
     let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
     decoder.feed(&bytes);
     let first = header_of(&decoder).jp2.unwrap();

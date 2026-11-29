@@ -12,10 +12,10 @@ use rust_j2k::{
     AmountUnit, Association, ChannelDefinition, ChannelDefinitionEntry, ChannelMapping,
     ChannelType, ColorOutput, ColorSpace, ColorSpecification, Component, ComponentInfo,
     DecodeOptions, DecodeReport, Error, ErrorDetail, FileType, Header, Image, ImageHeader,
-    IncrementalDecoder, IprBox, Jp2Metadata, LimitDetail, LimitKind, MappingKind, Palette,
-    PaletteColumn, Payload, Raise, Ratio, ReaderRequirements, Refined, RefusedAt, Region,
-    ReportEntry, Res, Resolution, SampleLimit, StandardFeature, TileGrid, UuidBox, UuidInfo,
-    VendorFeature, Waiting, Window, WorkLimit, XmlBox,
+    IncrementalDecoder, IprBox, Jp2Metadata, LimitDetail, LimitKind, MappingKind, MetadataList,
+    MetadataListIter, Palette, PaletteColumn, Payload, Raise, Ratio, ReaderRequirements, Refined,
+    RefusedAt, Region, ReportEntry, Res, Resolution, SampleLimit, StandardFeature, TileGrid,
+    UuidBox, UuidInfo, VendorFeature, Waiting, Window, WorkLimit, XmlBox,
 };
 
 // Used only in `const _` blocks, which Rust 1.87 does not count as a use.
@@ -26,6 +26,8 @@ const _: () = {
     holds::<Image>();
     holds::<Component>();
     holds::<Header>();
+    holds::<MetadataList<XmlBox>>();
+    holds::<MetadataListIter<'static, XmlBox>>();
     holds::<ComponentInfo>();
     holds::<TileGrid>();
     holds::<Error>();
@@ -196,9 +198,11 @@ fn crate_names(dir: &std::path::Path, src: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Whether `this` has a live `holds::<name>()` line, not a commented one.
+/// Whether `this` has a live `holds::<name>()` line, or `holds::<name<..>>()`
+/// for a generic type, not a commented one.
 fn is_listed(this: &str, name: &str) -> bool {
-    strip_noise(this).contains(&format!("holds::<{name}>()"))
+    let this = strip_noise(this);
+    this.contains(&format!("holds::<{name}>()")) || this.contains(&format!("holds::<{name}<"))
 }
 
 #[test]

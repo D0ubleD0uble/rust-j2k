@@ -11,10 +11,12 @@ use super::list::MetadataList;
 ///
 /// It is immutable, and it derefs to `[u8]`, so the slice methods work on
 /// it: `payload.len()`, `&payload[..]`, `payload.to_vec()` for an owned
-/// copy. A clone shares the bytes and never copies them, so a `Header` or
-/// an [`Image`](crate::Image) can be cloned at the cost of its lists, not
-/// of its boxes. Equality, hashing and the `Debug` text are those of the
-/// bytes.
+/// copy. A payload of up to 15 bytes holds them itself; a longer one shares
+/// an allocation with the payloads read with it, up to 4 KiB each, or has
+/// one of its own. A clone of a longer one shares its bytes and never
+/// copies them, so a `Header` or an [`Image`](crate::Image) can be cloned
+/// at the cost of its lists, not of its boxes. Equality, hashing and the
+/// `Debug` text are those of the bytes.
 ///
 /// ```
 /// use rust_j2k::read_header;
@@ -56,98 +58,86 @@ use super::list::MetadataList;
 /// # }
 /// ```
 #[derive(Clone)]
-pub struct Payload {
-    /// The allocation the bytes are in, which the payloads of other boxes
-    /// read at the same time may share; `None` for no bytes, so an empty
-    /// payload allocates nothing.
-    chunk: Option<Arc<[u8]>>,
-    /// Where the bytes start in `chunk`, and how many there are, or
-    /// [`WHOLE`] for all of it.
-    start: u32,
-    len: u32,
+pub struct Payload(pub(super) Repr);
+
+/// The longest payload held in the [`Payload`] itself.
+pub(super) const INLINE: usize = 15;
+
+/// The longest payload copied into a chunk shared with the payloads read
+/// with it; a longer one has an allocation of its own.
+pub(super) const SHARED: usize = 4096;
+
+/// Where a [`Payload`]'s bytes are.
+#[derive(Clone)]
+pub(super) enum Repr {
+    /// In the payload itself: the first `len` of `bytes`.
+    Inline { len: u8, bytes: [u8; INLINE] },
+    /// In an allocation that the payloads of other boxes read at the same
+    /// time may share: `len` bytes from `start`, or [`WHOLE`] for all of
+    /// it.
+    Shared {
+        chunk: Arc<[u8]>,
+        start: u32,
+        len: u32,
+    },
 }
 
-/// The [`Payload::len`] of a payload that is the whole of its chunk.
-const WHOLE: u32 = u32::MAX;
+/// The `len` of a payload that is the whole of its chunk.
+pub(super) const WHOLE: u32 = u32::MAX;
 
 impl Payload {
     /// No bytes.
-    pub(crate) const EMPTY: Payload = Payload {
-        chunk: None,
-        start: 0,
+    pub(crate) const EMPTY: Payload = Payload(Repr::Inline {
         len: 0,
-    };
+        bytes: [0; INLINE],
+    });
 
-    /// A payload holding a copy of `bytes`, in an allocation of its own.
-    pub(crate) fn copy_of(bytes: &[u8]) -> Self {
-        Payload {
-            chunk: (!bytes.is_empty()).then(|| Arc::from(bytes)),
-            start: 0,
-            len: WHOLE,
-        }
+    /// `bytes` held in the payload, if there are at most [`INLINE`].
+    fn inline(bytes: &[u8]) -> Option<Self> {
+        let mut inline = [0; INLINE];
+        inline.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        Some(Payload(Repr::Inline {
+            len: bytes.len() as u8,
+            bytes: inline,
+        }))
     }
 
-    /// The payloads of `slices`, in order: one allocation holds the small
-    /// ones, and each large one has its own, so a payload holds at most
-    /// its own bytes, or a share of a chunk of bytes copied together.
-    pub(crate) fn copies_of(slices: &[&[u8]]) -> Vec<Payload> {
-        /// The largest payload copied into the shared chunk.
-        const SMALL: usize = 4096;
-        let small: usize = slices
-            .iter()
-            .map(|slice| slice.len())
-            .filter(|&len| len <= SMALL)
-            .sum();
-        let mut chunk = Vec::with_capacity(small.min(WHOLE as usize - 1));
-        let mut pending = Vec::new();
-        let mut out = Vec::with_capacity(slices.len());
-        // Each payload of the chunk is a placeholder until the chunk is
-        // full or done, then takes its place in it.
-        let flush = |chunk: &mut Vec<u8>, pending: &mut Vec<usize>, out: &mut Vec<Payload>| {
-            if chunk.is_empty() {
-                return;
-            }
-            let shared: Arc<[u8]> = Arc::from(core::mem::take(chunk));
-            for at in pending.drain(..) {
-                out[at].chunk = Some(Arc::clone(&shared));
-            }
-        };
-        for slice in slices {
-            if slice.is_empty() {
-                out.push(Payload::EMPTY);
-            } else if slice.len() > SMALL {
-                out.push(Payload::copy_of(slice));
-            } else {
-                if chunk.len() + slice.len() >= WHOLE as usize {
-                    flush(&mut chunk, &mut pending, &mut out);
-                }
-                // Under `WHOLE` by the check above.
-                let start = chunk.len() as u32;
-                chunk.extend_from_slice(slice);
-                pending.push(out.len());
-                out.push(Payload {
-                    chunk: None,
-                    start,
-                    len: slice.len() as u32,
-                });
-            }
-        }
-        flush(&mut chunk, &mut pending, &mut out);
-        out
+    /// Whether a payload of `len` bytes goes in a shared chunk.
+    pub(crate) fn shares(len: usize) -> bool {
+        (INLINE + 1..=SHARED).contains(&len)
+    }
+
+    /// A payload holding a copy of `bytes`: in itself if they are short,
+    /// otherwise in an allocation of its own.
+    pub(crate) fn copy_of(bytes: &[u8]) -> Self {
+        Self::inline(bytes).unwrap_or_else(|| {
+            Payload(Repr::Shared {
+                chunk: Arc::from(bytes),
+                start: 0,
+                len: WHOLE,
+            })
+        })
+    }
+
+    /// The `len` bytes of `chunk` from `start`, which must be in it.
+    pub(crate) fn share(chunk: &Arc<[u8]>, start: u32, len: u32) -> Self {
+        Payload(Repr::Shared {
+            chunk: Arc::clone(chunk),
+            start,
+            len,
+        })
     }
 
     /// The bytes.
     fn bytes(&self) -> &[u8] {
-        let Some(chunk) = self.chunk.as_deref() else {
-            return &[];
-        };
-        if self.len == WHOLE {
-            return chunk;
+        match &self.0 {
+            Repr::Inline { len, bytes } => &bytes[..usize::from(*len)],
+            Repr::Shared { chunk, len, .. } if *len == WHOLE => chunk,
+            Repr::Shared { chunk, start, len } => {
+                let start = *start as usize;
+                chunk.get(start..start + *len as usize).unwrap_or_default()
+            }
         }
-        let start = self.start as usize;
-        chunk
-            .get(start..start + self.len as usize)
-            .unwrap_or_default()
     }
 }
 

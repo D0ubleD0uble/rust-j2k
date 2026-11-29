@@ -134,22 +134,11 @@ impl<T: Clone> MetadataList<T> {
         if items.peek().is_none() {
             return;
         }
-        let mut tail: Vec<T> = self
-            .tail
-            .take()
-            .map(|tail| tail.to_vec())
-            .unwrap_or_default();
-        tail.reserve(BLOCK - tail.len());
+        let mut extender = Extender::of(core::mem::take(self));
         for item in items {
-            tail.push(item);
-            if tail.len() == BLOCK {
-                self.push_block(Arc::from(std::mem::replace(
-                    &mut tail,
-                    Vec::with_capacity(BLOCK),
-                )));
-            }
+            extender.push(item);
         }
-        self.tail = (!tail.is_empty()).then(|| Arc::from(tail));
+        *self = extender.finish();
     }
 
     /// Add a full block after this list's.
@@ -187,6 +176,52 @@ impl<T: Clone> MetadataList<T> {
             .collect();
         self.blocks = Some(table);
         self.full += 1;
+    }
+}
+
+/// A [`MetadataList`] being extended an item at a time, at the cost of the
+/// item: its tail is held as a `Vec` until [`finish`](Self::finish).
+pub(crate) struct Extender<T> {
+    list: MetadataList<T>,
+    tail: Vec<T>,
+}
+
+impl<T> Default for Extender<T> {
+    fn default() -> Self {
+        Extender {
+            list: MetadataList::default(),
+            tail: Vec::new(),
+        }
+    }
+}
+
+impl<T: Clone> Extender<T> {
+    /// `list`, to extend. Its tail, under [`BLOCK`] items, is copied.
+    pub(crate) fn of(mut list: MetadataList<T>) -> Self {
+        let tail = list
+            .tail
+            .take()
+            .map(|tail| tail.to_vec())
+            .unwrap_or_default();
+        Extender { list, tail }
+    }
+
+    /// Add `item` after the others.
+    pub(crate) fn push(&mut self, item: T) {
+        if self.tail.capacity() == 0 {
+            self.tail.reserve_exact(BLOCK);
+        }
+        self.tail.push(item);
+        if self.tail.len() == BLOCK {
+            let block = core::mem::take(&mut self.tail);
+            self.list.push_block(Arc::from(block));
+        }
+    }
+
+    /// The list with the items pushed.
+    pub(crate) fn finish(mut self) -> MetadataList<T> {
+        self.list.tail = (!self.tail.is_empty()).then(|| Arc::from(self.tail));
+        self.list
     }
 }
 

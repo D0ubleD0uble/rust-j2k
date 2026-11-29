@@ -79,6 +79,7 @@ mod srgb_tests;
 pub(crate) mod tests;
 
 pub(crate) use after::check as check_after_codestream;
+use list::Extender;
 pub use list::{MetadataList, MetadataListIter};
 pub use metadata::{
     Association, ChannelDefinition, ChannelDefinitionEntry, ChannelType, ColorSpace,
@@ -1048,19 +1049,23 @@ pub(crate) fn metadata(
         &[]
     };
     let open = after.open_last().filter(|_| open_last);
-    let (done, read_colr, rreq_seen) = (kept.records, kept.colr.is_none(), kept.rreq.is_some());
+    let (done, read_colr) = (kept.records, kept.colr.is_none());
     let built = Copier::twice(|copier| {
         let colr = read_colr
             .then(|| color_specifications(file, copier))
             .transpose()?;
-        let whole = passthrough(
+        let mut whole = Passthrough::of(kept);
+        passthrough(
             other.iter().copied().map(Ok).chain(after.whole_from(done)?),
-            rreq_seen,
             copier,
+            &mut whole,
         )?;
-        let seen = rreq_seen || whole.rreq.is_some();
-        let open = passthrough(open.into_iter().map(Ok), seen, copier)?;
-        Ok::<_, Error>((colr, whole, open))
+        let mut open_boxes = Passthrough {
+            rreq: whole.rreq.clone(),
+            ..Passthrough::default()
+        };
+        passthrough(open.into_iter().map(Ok), copier, &mut open_boxes)?;
+        Ok::<_, Error>((colr, whole, open_boxes))
     })?;
     let (colr, whole, open) = built;
     if let Some(colr) = colr {
@@ -1068,13 +1073,11 @@ pub(crate) fn metadata(
     }
     kept.other = Some(file.other.len());
     kept.records = after.recorded();
-    kept.xml.extend(whole.xml);
-    kept.uuid.extend(whole.uuid);
-    kept.ipr.extend(whole.ipr);
-    kept.uuid_info.extend(whole.uuid_info);
-    if let Some(rreq) = whole.rreq {
-        kept.rreq.get_or_insert(rreq);
-    }
+    kept.xml = whole.xml.finish();
+    kept.uuid = whole.uuid.finish();
+    kept.ipr = whole.ipr.finish();
+    kept.uuid_info = whole.uuid_info.finish();
+    kept.rreq = whole.rreq;
     let (color_specifications, icc) = kept
         .colr
         .clone()
@@ -1109,75 +1112,96 @@ pub(crate) fn metadata(
         },
         color_specifications,
         file_type: file.file_type.clone(),
-        reader_requirements: kept.rreq.clone().or(open.rreq).flatten(),
+        reader_requirements: open.rreq.flatten(),
     };
     plans.palette.describe(&mut metadata);
     plans.channels.describe(&mut metadata);
     Ok(metadata)
 }
 
-/// `list` with `open` after its items, sharing them.
-fn with_open<T: Clone>(list: &MetadataList<T>, open: Vec<T>) -> MetadataList<T> {
+/// `list` with the items of `open` after its own, sharing them.
+fn with_open<T: Clone>(list: &MetadataList<T>, open: Extender<T>) -> MetadataList<T> {
     let mut list = list.clone();
-    list.extend(open);
+    list.extend(open.finish().iter().cloned());
     list
 }
 
-/// The metadata boxes [`passthrough`] collects.
+/// The metadata boxes [`passthrough`] collects, after those of the lists
+/// it starts from.
 #[derive(Default)]
 struct Passthrough {
-    xml: Vec<XmlBox>,
-    uuid: Vec<UuidBox>,
-    ipr: Vec<IprBox>,
-    uuid_info: Vec<UuidInfo>,
-    /// The first `rreq` among the boxes, if one is: `None` inside for one
+    xml: Extender<XmlBox>,
+    uuid: Extender<UuidBox>,
+    ipr: Extender<IprBox>,
+    uuid_info: Extender<UuidInfo>,
+    /// The first `rreq` among the boxes, once one is: `None` inside for one
     /// that does not parse.
     rreq: Option<Option<ReaderRequirements>>,
 }
 
-/// The `xml `, `uuid`, `jp2i` and `uinf` boxes of `items`, each kind in
-/// file order, and the first `rreq` unless `rreq_seen`. The metadata reads
-/// them over the top-level boxes before the codestream, then those after
-/// it. A `uuid` box too short for its 16-byte identifier is skipped, and so
-/// is a malformed `uinf` (see [`uuid_info`]); a malformed first `rreq`
-/// gives `None` (see [`rreq`]). Every copy is of bytes in the input, so
-/// together they are bounded by its length.
+impl Passthrough {
+    /// The lists `kept` holds, to collect more after them.
+    fn of(kept: &Lists) -> Self {
+        Passthrough {
+            xml: Extender::of(kept.xml.clone()),
+            uuid: Extender::of(kept.uuid.clone()),
+            ipr: Extender::of(kept.ipr.clone()),
+            uuid_info: Extender::of(kept.uuid_info.clone()),
+            rreq: kept.rreq.clone(),
+        }
+    }
+}
+
+/// Collect into `out` the `xml `, `uuid`, `jp2i` and `uinf` boxes of
+/// `items`, each kind in file order, and the first `rreq` unless `out`
+/// has one. The metadata reads them over the top-level boxes before the
+/// codestream, then those after it. A `uuid` box too short for its 16-byte
+/// identifier is skipped, and so is a malformed `uinf` (see [`uuid_info`]);
+/// a malformed first `rreq` gives `None` (see [`rreq`]). Every copy is of
+/// bytes in the input, so together they are bounded by its length. While
+/// `copier` only measures, nothing is collected.
 fn passthrough<'a>(
     items: impl Iterator<Item = Result<Jp2Box<'a>>>,
-    mut rreq_seen: bool,
     copier: &mut Copier<'a>,
-) -> Result<Passthrough> {
-    let mut out = Passthrough::default();
+    out: &mut Passthrough,
+) -> Result<()> {
+    let keeps = copier.keeps();
     for item in items {
         let item = item?;
         match &item.kind {
-            b"xml " => out.xml.push(XmlBox {
-                payload: copier.copy(item.payload),
-            }),
-            b"uuid" => {
-                if let Some((id, payload)) = item.payload.split_first_chunk::<16>() {
-                    out.uuid.push(UuidBox {
-                        id: *id,
-                        payload: copier.copy(payload),
-                    });
+            b"xml " => {
+                let payload = copier.copy(item.payload);
+                if keeps {
+                    out.xml.push(XmlBox { payload });
                 }
             }
-            b"jp2i" => out.ipr.push(IprBox {
-                payload: copier.copy(item.payload),
-            }),
-            b"uinf" => out
-                .uuid_info
-                .extend(uuid_info::parse(item.payload, |location| {
-                    copier.copy(location)
-                })),
-            b"rreq" if !rreq_seen => {
-                rreq_seen = true;
+            b"uuid" => {
+                if let Some((id, payload)) = item.payload.split_first_chunk::<16>() {
+                    let payload = copier.copy(payload);
+                    if keeps {
+                        out.uuid.push(UuidBox { id: *id, payload });
+                    }
+                }
+            }
+            b"jp2i" => {
+                let payload = copier.copy(item.payload);
+                if keeps {
+                    out.ipr.push(IprBox { payload });
+                }
+            }
+            b"uinf" => {
+                let info = uuid_info::parse(item.payload, |location| copier.copy(location));
+                if let Some(info) = info.filter(|_| keeps) {
+                    out.uuid_info.push(info);
+                }
+            }
+            b"rreq" if out.rreq.is_none() => {
                 out.rreq = Some(rreq::parse(item.payload));
             }
             _ => {}
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Every `colr` the header holds, in read order, split into its three header
@@ -1190,29 +1214,28 @@ fn color_specifications<'a>(
     copier: &mut Copier<'a>,
 ) -> Result<(Vec<ColorSpecification>, Option<usize>)> {
     let mut icc = None;
-    let specifications: Vec<_> = file
-        .header
-        .colr()
-        .into_iter()
-        .filter_map(|body| {
-            let (&[method, precedence, approximation], rest) = body.split_first_chunk()?;
-            Some((method, precedence, approximation, rest))
-        })
-        .enumerate()
-        .map(|(at, (method, precedence, approximation, rest))| {
-            if let color::Declared::Icc(profile) = file.color {
-                if icc.is_none() && core::ptr::eq(profile, rest) {
-                    icc = Some(at);
-                }
+    let mut specifications = Vec::new();
+    let bodies = file.header.colr().into_iter().filter_map(|body| {
+        let (&[method, precedence, approximation], rest) = body.split_first_chunk()?;
+        Some((method, precedence, approximation, rest))
+    });
+    for (at, (method, precedence, approximation, rest)) in bodies.enumerate() {
+        if let color::Declared::Icc(profile) = file.color {
+            if icc.is_none() && core::ptr::eq(profile, rest) {
+                icc = Some(at);
             }
-            ColorSpecification {
+        }
+        let payload = copier.copy(rest);
+        // While measuring, only the copies count.
+        if copier.keeps() {
+            specifications.push(ColorSpecification {
                 method,
                 precedence,
                 approximation,
-                payload: copier.copy(rest),
-            }
-        })
-        .collect();
+                payload,
+            });
+        }
+    }
     Ok((specifications, icc))
 }
 

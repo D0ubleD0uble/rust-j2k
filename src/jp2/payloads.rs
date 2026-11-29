@@ -3,37 +3,72 @@
 //! [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
 //! ([`Lists`]).
 
+use std::sync::Arc;
+
 use super::list::MetadataList;
 use super::metadata::{
-    ColorSpecification, IprBox, Payload, ReaderRequirements, UuidBox, UuidInfo, XmlBox,
+    ColorSpecification, IprBox, Payload, ReaderRequirements, UuidBox, UuidInfo, WHOLE, XmlBox,
 };
 
 /// What a read builds the metadata's [`Payload`]s with. The read runs twice
-/// over the same boxes: first to note the slices it asks for, then to take
-/// their payloads, copied together ([`Payload::copies_of`]), in the same
-/// order.
+/// over the same boxes: first to note the slices it asks for that go in a
+/// shared chunk ([`Payload::shares`]), then, with those copied into chunks
+/// of the exact size, to take their payloads in the same order. The first
+/// pass builds nothing ([`keeps`](Self::keeps)).
 pub(crate) enum Copier<'a> {
-    /// The slices asked for so far.
+    /// The slices asked for so far that go in a chunk.
     Measure(Vec<&'a [u8]>),
-    /// The payloads of those slices, still to hand out.
-    Emit(std::vec::IntoIter<Payload>),
+    /// The chunks those slices were copied into, in order, and where the
+    /// next payload starts: in which chunk, and where in it.
+    Emit {
+        chunks: Vec<Arc<[u8]>>,
+        at: usize,
+        offset: usize,
+    },
 }
+
+/// The most bytes in one chunk: a [`Payload`] counts them in a `u32`.
+const CHUNK: usize = WHOLE as usize - 1;
 
 impl<'a> Copier<'a> {
     /// The payload of `bytes`, a slice of the input: an empty one while
     /// measuring.
     pub(crate) fn copy(&mut self, bytes: &'a [u8]) -> Payload {
+        let shares = Payload::shares(bytes.len());
         match self {
             Copier::Measure(slices) => {
-                slices.push(bytes);
+                if shares {
+                    slices.push(bytes);
+                }
                 Payload::EMPTY
             }
-            Copier::Emit(payloads) => {
-                let payload = payloads.next().unwrap_or(Payload::EMPTY);
+            Copier::Emit { .. } if !shares => Payload::copy_of(bytes),
+            Copier::Emit { chunks, at, offset } => {
+                // A slice that does not fit went in the next chunk, as
+                // `twice` fills them.
+                if chunks
+                    .get(*at)
+                    .is_some_and(|chunk| *offset + bytes.len() > chunk.len())
+                {
+                    *at += 1;
+                    *offset = 0;
+                }
+                let Some(chunk) = chunks.get(*at) else {
+                    debug_assert!(false, "a payload not measured");
+                    return Payload::copy_of(bytes);
+                };
+                // Under `WHOLE`: a chunk holds at most `CHUNK` bytes.
+                let payload = Payload::share(chunk, *offset as u32, bytes.len() as u32);
+                *offset += bytes.len();
                 debug_assert!(*payload == *bytes, "a payload of other bytes");
                 payload
             }
         }
+    }
+
+    /// Whether this pass keeps what it builds: the first only measures.
+    pub(crate) fn keeps(&self) -> bool {
+        matches!(self, Copier::Emit { .. })
     }
 
     /// Run `read` to measure, then again with the payloads of what it
@@ -46,7 +81,23 @@ impl<'a> Copier<'a> {
         let Copier::Measure(slices) = measure else {
             unreachable!("a measuring copier stays one");
         };
-        read(&mut Copier::Emit(Payload::copies_of(&slices).into_iter()))
+        let mut left: usize = slices.iter().map(|slice| slice.len()).sum();
+        let mut chunks = Vec::new();
+        let mut chunk = Vec::with_capacity(left.min(CHUNK));
+        for slice in slices {
+            if chunk.len() + slice.len() > CHUNK {
+                chunks.push(Arc::from(core::mem::take(&mut chunk)));
+                chunk = Vec::with_capacity(left.min(CHUNK));
+            }
+            chunk.extend_from_slice(slice);
+            left -= slice.len();
+        }
+        chunks.push(Arc::from(chunk));
+        read(&mut Copier::Emit {
+            chunks,
+            at: 0,
+            offset: 0,
+        })
     }
 }
 
@@ -84,26 +135,44 @@ pub(crate) struct Lists {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jp2::metadata::Repr;
 
     /// The second pass gets the payloads of the slices the first asked for,
-    /// in order, the small ones in one allocation.
+    /// in order: the short ones held in themselves, the others up to 4 KiB
+    /// in one allocation, and a longer one in its own.
     #[test]
     fn the_second_pass_gets_the_payloads_the_first_asked_for() {
-        let input = b"abcdefghij".to_vec();
+        let input: Vec<u8> = (0..=255).cycle().take(10_000).collect();
+        let ranges = [
+            0..16,
+            5..5,
+            20..35,
+            40..60,
+            100..4196,
+            4200..8297,
+            9000..9017,
+        ];
         let mut passes = 0;
         let payloads = Copier::twice(|copier| {
             passes += 1;
-            let a = copier.copy(&input[0..2]);
-            let empty = copier.copy(&input[5..5]);
-            let b = copier.copy(&input[4..8]);
-            Ok::<_, ()>((a, empty, b))
+            Ok::<_, ()>(ranges.clone().map(|range| copier.copy(&input[range])))
         })
         .unwrap();
         assert_eq!(passes, 2);
-        assert_eq!(&payloads.0[..], b"ab");
-        assert!(payloads.1.is_empty());
-        assert_eq!(&payloads.2[..], b"efgh");
-        // One allocation: the second starts where the first ends.
-        assert_eq!(payloads.0.as_ptr().wrapping_add(2), payloads.2.as_ptr());
+        for (payload, range) in payloads.iter().zip(ranges) {
+            assert_eq!(&payload[..], &input[range]);
+        }
+        // One allocation for 16 to 4096 bytes: each starts where the last
+        // of them ends.
+        let [a, _, short, b, c, large, d] = &payloads;
+        assert_eq!(a.as_ptr().wrapping_add(16), b.as_ptr());
+        assert_eq!(b.as_ptr().wrapping_add(20), c.as_ptr());
+        assert_eq!(c.as_ptr().wrapping_add(4096), d.as_ptr());
+        // 15 bytes are held in the payload, so a clone copies them.
+        assert!(matches!(short.0, Repr::Inline { len: 15, .. }));
+        assert_ne!(short.clone().as_ptr(), short.as_ptr());
+        assert!(matches!(large.0, Repr::Shared { len: WHOLE, .. }));
+        assert_eq!(large.clone().as_ptr(), large.as_ptr());
+        assert_eq!(size_of::<Payload>(), 24);
     }
 }
