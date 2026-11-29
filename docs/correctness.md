@@ -67,6 +67,11 @@ where the two could give different answers is decided in this order
 
 The other pages cite these as rule 1, rule 2 and rule 3.
 
+The oracle version moves only with a release that adopts the newer
+OpenJPEG behavior. Whether that release can be a patch depends on why
+OpenJPEG changed; [the stability page](stability.md#decoded-output) states
+the rule.
+
 Rule 1 applies only with proof, so this decoder matches OpenJPEG unless both of
 two things hold. The first is proof from a documented official source: the
 ISO/IEC 15444 text, or the 15444-4 conformance reference images. Arithmetic
