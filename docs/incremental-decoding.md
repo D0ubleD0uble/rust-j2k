@@ -416,7 +416,10 @@ goes on from the same kept walk and counts, as nothing kept depends on the
 cap, and its answer is kept for where the codestream ends: at its `EOC`, or,
 with no end found yet, at the end of the bytes fed. The count reads nothing
 past the `EOC`, so bytes after it, in a raw codestream or a JP2 file, reuse
-the answer; a codestream that grows counts again. The walk that finds where
+the answer; a codestream that grows counts again. A count that passes with no
+tile read over a cap under the main header reads no tile-part, so its answer
+holds whatever follows the main header: it is kept for any end, and the calls
+after it neither count again nor walk to the codestream's end. The walk that finds where
 it ends is kept with it (`HeaderCache::end`), a few dozen bytes, over a
 change of options. What it keeps of the tiles is for one selected area and
 reduction, and a change of options drops it. The JP2 walks are kept from

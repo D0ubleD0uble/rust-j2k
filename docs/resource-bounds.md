@@ -746,8 +746,10 @@ tile-part and reads it again on the next call. The walk depends on no option but
 options. With tile 0 refused and `Region::Tile(0)`, calls after each 1 MiB fed
 of the 235 MB file took 21.5 s in all with a walk from the start on each, and
 take 170 ms. With tile 1's own header at fault as well they took 18 s and take
-1.3 ms: the walk stops at that header and is kept there, so a call reads only
-the tile-part at fault. On a file of 65535 tiles of 4096 components and 255
+1.8 ms: the walk stops at that header and is kept there, so a call reads only
+the tile-part at fault. The fault is held, as more bytes raise the cap, and the
+count under the largest cap that decides so passes with no tile over a cap
+under the main header, so it runs once, not at each call. On a file of 65535 tiles of 4096 components and 255
 tile-parts each (233 MB), whose count runs out of its budget and whose header
 reads, they took 6.9 s and take 410 ms, most of it the budget each call spends.
 These are in `tests/incremental_header_cost.rs`, which bounds each by 8 times
