@@ -378,20 +378,20 @@ unknown boxes after the `jp2c` peaks at the baseline. The records are let go
 before any tile is read.
 
 The image's metadata keeps an entry for each `xml `, `uuid`, `jp2i`, `uinf`
-and `colr` box, through the decode and after it, with a copy of its payload
-(a `Payload`): 24 bytes for an `xml ` or `jp2i` box, 32 for a `colr`, 40 for a
+and `colr` box, through the decode and after it, with a copy of its payload (a
+`Payload`): 24 bytes for an `xml ` or `jp2i` box, 32 for a `colr`, 40 for a
 `uuid` and 56 for a `uinf`, in lists of blocks of 64 entries. A payload of up
 to 15 bytes is held in the entry. The longer ones up to 4 KiB that a read
-copies go in one allocation, behind one 16-byte header (8 on a 32-bit
-target), and a longer one has its own. So a box costs its entry and the bytes of its payload past 15, and
-the smallest box costs the most for its size: an 8-byte `xml ` box (no
-payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one 2.7,
-an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid` 1.6.
-With the lists' blocks, the metadata holds up to about 3.2 bytes for each byte
-of these boxes. An ICC profile is held once, by the `colr` entry and the
-color space that share it. These sizes are those of a 64-bit target. On a
-32-bit one a `Payload` and an `xml ` or `jp2i` entry are 20 bytes, a `colr`
-24, and a `uuid` or `uinf` 36, so a box costs as much or less.
+copies go in one allocation, behind one 16-byte header (8 on a 32-bit target),
+and a longer one has its own. So a box costs its entry and the bytes of its
+payload past 15, and the smallest box costs the most for its size: an 8-byte
+`xml ` box (no payload) holds 24 bytes, 3.0 bytes for each byte of the box, a
+9-byte one 2.7, an 11-byte `colr` (its three header fields alone) 2.9, a
+25-byte `uuid` 1.6. With the lists' blocks, the metadata holds up to about 3.2
+bytes for each byte of these boxes. An ICC profile is held once, by the `colr`
+entry and the color space that share it. These sizes are those of a 64-bit
+target. On a 32-bit one a `Payload` and an `xml ` or `jp2i` entry are 20
+bytes, a `colr` 24, and a `uuid` or `uinf` 36, so a box costs as much or less.
 
 The first `rreq` is the one box that can cost more for its size. Its masks
 are `Payload`s, held as the payloads above, and its features are entries in
@@ -613,165 +613,150 @@ their count up to the samples / 16, and small precincts one a sample. So a
 tile may hold at most max(2^20, the samples the sample limit allows / 512)
 code-blocks and max(2^18, those samples / 2048) precincts, counted across its
 components and resolutions at full resolution, whatever the reduction or the
-region. The decode counts each tile under its own header (a tile-part
-`COD` or `COC` resolved over the main header's) before it builds the tile's
-geometry. `read_header_with` counts each tile the decode reads under the
-main header, reading nothing past the first `SOT`, and refuses a tile over
-a cap there when the decode refuses it too, with the decode's error. A tile
-whose size shows it within both caps is not counted. Only for a tile over a
-cap under the main header does it read further. It follows the tile-parts
-by their `Psot`, reading only their `SOT`s, as far as the first tile-part of
-the tile it counts, and notes where it passed the first tile-part of each
-later tile it reads, so the tile-parts are walked once in all and no further
-than the last tile it counts (to the end where that tile has no
-tile-part). It reads each such tile's first tile-part header at that
-offset, within its `Psot` (no tile data, no `PPM`, nothing joined), in index
-order, so one tile's coding parameters are held at a time. The decode counts
-each tile under its own header in index order, so a tile-part `COD` or `COC`
-can take a lower tile over a cap, which the decode then refuses first. So
-before such a tile is counted, each lower tile read since the last one
-counted whose size does not rule that out (at 33 resolutions a component,
-the most a header gives) is counted under its own header too. Under a
-reduction every lower tile read is, whatever its size, as a tile-part `COD`
-or `COC` can give fewer levels than the reduction takes, which the decode
-checks before the caps. A lower tile whose first tile-part has no `COD` or
-`COC` is coded as the main header has it, which passed both checks, so it
-is skipped without reading its header or charging the budget; finding that
-steps over the header's marker segments by their lengths. The first tile
-refused is then the lowest, as in the decode. With `strict` on the tiles
-read up to the one over a cap are looked up before the lower tiles are
-counted, and where one has no tile-part the read gives the decode's error
-for the tile-parts, as the decode refuses such a file before it counts any
-tile. A tile-part `COD` that takes a tile over
-a cap with no tile over a cap under the main header after it is left to
-the decode, so a file with no tile over a cap under the main header is
-still read no further than the first `SOT`. A
-tile-part `COD` or `COC` that brings the tile within the caps admits it,
-and so does `strict` off when the tile has no tile-part, as the decode then
-leaves it out. The decode parses every tile-part before it counts a tile,
-whatever the selection, so it refuses a file where a tile-part is at
-fault, or with `strict` on where a tile has no tile-part, with its error
-for the tile-parts: the first fault its parse finds, or the missing tile.
-So where the count refuses a tile, stops at a budget (below), or with
-`strict` on finds a tile with no tile-part, the header read looks for
-that error too, with a walk of its own (`codestream::tile_parts_fault`).
-It follows the parse step for step, reading every `SOT` and every
-tile-part header that holds more than `SOD`, but keeps 6 bytes a tile in
-place of the decode's tile records (up to about 52 times the input plus
-128 KiB, above), and, once any tile's first tile-part has its own coding,
-4 more for every tile (8 on an input of 4 GiB or more). Where a later
-tile-part restates a coding value of the tile's first tile-part, it reads
-that header again, at most twice a tile. The first time, it notes where
-the restating header lies, 4 more bytes for every tile (8 on an input of
-4 GiB or more), and a later header of the same bytes is not checked
-again. The second time, at a restating header of other bytes, the coding
-it reads is kept for the tile's later restatements: about 370 bytes of
-heap for each such tile, about 6 times the bytes of the smallest such
-tile, and more for each `COC` or `QCC`, up to about 13 times the bytes of
-those tiles' tile-parts. So the walk's work stays
-within a small multiple of the input: on a 12.5 MB file of 2048 tiles
-whose first tile-part headers of 143 `QCC`s each 254 later tile-parts
-restate, the refusal takes about 135 ms in release, as long as the
-decode takes to refuse it.
-It checks each tile's own header as it reads the tile's first tile-part,
-from the header in hand, as the parse does. It reads the main header in
-place and keeps no tile record, so it copies no `PPM`
-data. The decode's own parse holds the `PPM` chunks in its tile records, as
-the heap bound above counts. Where the read
-refuses no tile, a tile-part header the decode finds at fault is left to
-the decode. A differential test over every committed codestream, cut and
-with its `SOT`s changed, and the `header` fuzz target keep that walk's
-error the same as the parse's. The count has a budget of 2^22 steps under the
-main header, a step for each resolution of each tile-component, and as many
-under the tiles' own headers, where reading a header that copies the main
-header's coding parameters costs 11 steps a component. It leaves any tile
-past a budget to the decode, so only a header of many large tiles of many
-components and levels gets that far, and past it `read_header_with` can
-return a header for a file the decode refuses. The walk takes no step of a
-budget, as it reads one `SOT` a tile-part. So the time is one walk of the
-tile-parts at most plus the budgets, and the heap one tile's header, a byte
-a tile for the tiles the selection reads, and 8 bytes a tile for the
-offsets, except where the count refuses a tile, stops at a budget, or with
-`strict` on finds a tile with no tile-part: that costs the walk for the
-decode's error too: one more pass over the tile-parts, each restated
-tile's first header read at most twice more, and up to 14 bytes a tile
-(22 on an input of 4 GiB or more) plus the coding kept for the tiles
-restated with headers that differ. Where each of
-254 later tile-parts
-restates a `COD` over a first tile-part header of 2^18 empty `COM`s, a
-refusal takes 3.4 ms on a 1 MB file of one such tile and 10 ms on 4 MB of
-four. Measured in release on
-65535 tiles of 1024 x 1024, each over the
-precinct cap under the main header and brought within by its first
-tile-part's `COD`, with 255 tile-parts a tile (16.7 million tile-parts,
-235 MB), reading a window of 1530 tiles: 45 ms where each tile's
-tile-parts come together and the window is the last rows, so the walk runs
-to the end; 1.8 ms where the first tile-parts all come first; and under a
-millisecond with nothing over a cap. With 16 tile-parts a tile (15.7 MB)
-the same reads, under `Raised(3)` (the default refuses 1.6 G samples there,
-over 2^29), take 4.4 ms and 1.9 ms. With the last tile left out and
-`Region::Tile` of it, the refusal takes 240 ms and 704 KiB of heap at 255
-tile-parts a tile, with `strict` on or off, where the decode's own parse
-takes 1.7 s and 290 MiB (`tests/tile_parts_fault_cost.rs`). With one
+region. The decode counts each tile under its own header (a tile-part `COD` or
+`COC` resolved over the main header's) before it builds the tile's geometry.
+`read_header_with` counts each tile the decode reads under the main header,
+reading nothing past the first `SOT`, and refuses a tile over a cap there when
+the decode refuses it too, with the decode's error. A tile whose size shows it
+within both caps is not counted. Only for a tile over a cap under the main
+header does it read further. It follows the tile-parts by their `Psot`,
+reading only their `SOT`s, as far as the first tile-part of the tile it
+counts, and notes where it passed the first tile-part of each later tile it
+reads, so the tile-parts are walked once in all and no further than the last
+tile it counts (to the end where that tile has no tile-part). It reads each
+such tile's first tile-part header at that offset, within its `Psot` (no tile
+data, no `PPM`, nothing joined), in index order, so one tile's coding
+parameters are held at a time. The decode counts each tile under its own
+header in index order, so a tile-part `COD` or `COC` can take a lower tile
+over a cap, which the decode then refuses first. So before such a tile is
+counted, each lower tile read since the last one counted whose size does not
+rule that out (at 33 resolutions a component, the most a header gives) is
+counted under its own header too. Under a reduction every lower tile read is,
+whatever its size, as a tile-part `COD` or `COC` can give fewer levels than
+the reduction takes, which the decode checks before the caps. A lower tile
+whose first tile-part has no `COD` or `COC` is coded as the main header has
+it, which passed both checks, so it is skipped without reading its header or
+charging the budget; finding that steps over the header's marker segments by
+their lengths. The first tile refused is then the lowest, as in the decode.
+With `strict` on the tiles read up to the one over a cap are looked up before
+the lower tiles are counted, and where one has no tile-part the read gives the
+decode's error for the tile-parts, as the decode refuses such a file before it
+counts any tile. A tile-part `COD` that takes a tile over a cap with no tile
+over a cap under the main header after it is left to the decode, so a file
+with no tile over a cap under the main header is still read no further than
+the first `SOT`. A tile-part `COD` or `COC` that brings the tile within the
+caps admits it, and so does `strict` off when the tile has no tile-part, as
+the decode then leaves it out. The decode parses every tile-part before it
+counts a tile, whatever the selection, so it refuses a file where a tile-part
+is at fault, or with `strict` on where a tile has no tile-part, with its error
+for the tile-parts: the first fault its parse finds, or the missing tile. So
+where the count refuses a tile, stops at a budget (below), or with `strict` on
+finds a tile with no tile-part, the header read looks for that error too, with
+a walk of its own (`codestream::tile_parts_fault`). It follows the parse step
+for step, reading every `SOT` and every tile-part header that holds more than
+`SOD`, but keeps 6 bytes a tile in place of the decode's tile records (up to
+about 52 times the input plus 128 KiB, above), and, once any tile's first
+tile-part has its own coding, 4 more for every tile (8 on an input of 4 GiB or
+more). Where a later tile-part restates a coding value of the tile's first
+tile-part, it reads that header again, at most twice a tile. The first time,
+it notes where the restating header lies, 4 more bytes for every tile (8 on an
+input of 4 GiB or more), and a later header of the same bytes is not checked
+again. The second time, at a restating header of other bytes, the coding it
+reads is kept for the tile's later restatements: about 370 bytes of heap for
+each such tile, about 6 times the bytes of the smallest such tile, and more
+for each `COC` or `QCC`, up to about 13 times the bytes of those tiles'
+tile-parts. So the walk's work stays within a small multiple of the input: on
+a 12.5 MB file of 2048 tiles whose first tile-part headers of 143 `QCC`s each
+254 later tile-parts restate, the refusal takes about 135 ms in release, as
+long as the decode takes to refuse it. It checks each tile's own header as it
+reads the tile's first tile-part, from the header in hand, as the parse does.
+It reads the main header in place and keeps no tile record, so it copies no
+`PPM` data. The decode's own parse holds the `PPM` chunks in its tile records,
+as the heap bound above counts. Where the read refuses no tile, a tile-part
+header the decode finds at fault is left to the decode. A differential test
+over every committed codestream, cut and with its `SOT`s changed, and the
+`header` fuzz target keep that walk's error the same as the parse's. The count
+has a budget of 2^22 steps under the main header, a step for each resolution
+of each tile-component, and as many under the tiles' own headers, where
+reading a header that copies the main header's coding parameters costs 11
+steps a component. It leaves any tile past a budget to the decode, so only a
+header of many large tiles of many components and levels gets that far, and
+past it `read_header_with` can return a header for a file the decode refuses.
+The walk takes no step of a budget, as it reads one `SOT` a tile-part. So the
+time is one walk of the tile-parts at most plus the budgets, and the heap one
+tile's header, a byte a tile for the tiles the selection reads, and 8 bytes a
+tile for the offsets, except where the count refuses a tile, stops at a
+budget, or with `strict` on finds a tile with no tile-part: that costs the
+walk for the decode's error too: one more pass over the tile-parts, each
+restated tile's first header read at most twice more, and up to 14 bytes a
+tile (22 on an input of 4 GiB or more) plus the coding kept for the tiles
+restated with headers that differ. Where each of 254 later tile-parts restates
+a `COD` over a first tile-part header of 2^18 empty `COM`s, a refusal takes
+3.4 ms on a 1 MB file of one such tile and 10 ms on 4 MB of four. Measured in
+release on 65535 tiles of 1024 x 1024, each over the precinct cap under the
+main header and brought within by its first tile-part's `COD`, with 255
+tile-parts a tile (16.7 million tile-parts, 235 MB), reading a window of 1530
+tiles: 45 ms where each tile's tile-parts come together and the window is the
+last rows, so the walk runs to the end; 1.8 ms where the first tile-parts all
+come first; and under a millisecond with nothing over a cap. With 16
+tile-parts a tile (15.7 MB) the same reads, under `Raised(3)` (the default
+refuses 1.6 G samples there, over 2^29), take 4.4 ms and 1.9 ms. With the last
+tile left out and `Region::Tile` of it, the refusal takes 240 ms and 704 KiB
+of heap at 255 tile-parts a tile, with `strict` on or off, where the decode's
+own parse takes 1.7 s and 290 MiB (`tests/tile_parts_fault_cost.rs`). With one
 tile-part a tile and the last tile refused (0.9 MB), the heap is 641 KiB.
-Measured in
-`tests/tile_geometry_header_alloc.rs` and the tests of
-`tests/tile_geometry_cap.rs`: 300 bytes of heap within the caps and 968 B
-for a tile rescued; 704 KiB, one header, for 4096 components whether 4 or
-256 tiles are rescued; 575 KiB for a column of 257 of 65535 tiles rescued,
-almost all of it the offsets of tiles 0 to 65280; 63 ms for 1000 tiles of
-4096 components each with a tile-part `COD`; and under a millisecond for
-1024 tiles whose `Psot` ends inside a `COM` that holds the next tile-part,
-followed by 4 MiB of `COM`.
-`tests/header_tile_parts_fault.rs` shows a tile refused behind a fault in
-the tile-parts, with `strict` on and off. The decode can also refuse
-the file before it gets to the tile refused, for what only decoding finds,
-and so name another tile, kind or factor, or give another error: a fault or
-a work bound in the packets or code-blocks of a lower tile (with `strict`
-on, data that ends early or runs on past the last packet), or, with
-`strict` off, the charge of a step
-for each tile-component of the tiles read that have no tile-part, past the
-packet work bound. The header read decodes no packet, so it does not
-follow the decode there; `tests/tile_geometry_cap.rs` shows a case of the
-first and of the last.
-The main header is parsed into memory, and its `PPM` data is held as one
-`Vec` for each `Nppm` record, 24 bytes of header each however short the
-record. A main header of 16.8 MB of `PPM` markers holding 4.19 million
-empty records is 100 MB parsed, and `read_header_with` peaks at 168 MB on
-it, about 10 times the input. The decode holds the same parse.
-`IncrementalDecoder::header` keeps the walk and the counts of the tiles'
-own headers between calls, and goes on from where the last call stopped.
-Calls after each feed walk the tile-parts about once in all, and each call
-is charged the budgets as a read from the start is: after each 256 KiB fed
-of the 235 MB file above, 66 ms in all. Once the main header is whole,
-each call also parses it again, and in a JP2 file reads the boxes before
-the codestream again. The walk that finds where the codestream ends and the
-walk of the boxes after it go on from where the last call left them. The
-header boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG
-checks) are read once, as the walk reaches them, and nothing is kept of
-them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
-a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
-bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for as
-long as the decoder lives, and each call lists those boxes in the header it
-returns. Their payloads are copied once, by the first call that reads the box
-whole, and each later header shares them and the lists of the boxes
-(`jp2::Lists`, kept with the walk, which lets go of the records the lists
-hold: an entry of 24 to 56 bytes a box, 20 to 36 on a 32-bit target, and a
-payload of over 15 bytes in an allocation shared with those read in the same
-call, behind a 16-byte header (8 on a 32-bit target); about 3 bytes at most
-for each byte of the boxes fed, and about 4.6 MiB more for the first `rreq`). A
-last box of length 0 runs to the end of the bytes fed, so each call reads it,
-but only as far as it has not been read: a `jp2h` there is read on from its
-last whole child, so each child is read once in all, and a `colr`, `pclr`,
-`cmap` or `cdef` that passed is not read again, as more bytes do not change its
-pass. Any other type there, and one of those four that has not
-passed, is checked on its first 258 bytes at most. Such a box of a type the
-metadata reports is left out of the header, as more bytes can still change it;
-`finish` and `refine` report it. Fed 4 KiB at a time, 16 MiB of a last `xml `,
-`uuid` or `jp2i` box of length 0 take 6 to 14 ms over 4097 calls, where they
-took 4.4 to 5.0 s when each call copied the box. One read of each file takes
-1.5 to 10 ms, so that is one to a few reads, and most of it is the calls' own
-cost of about 2 µs each
+Measured in `tests/tile_geometry_header_alloc.rs` and the tests of
+`tests/tile_geometry_cap.rs`: 300 bytes of heap within the caps and 968 B for
+a tile rescued; 704 KiB, one header, for 4096 components whether 4 or 256
+tiles are rescued; 575 KiB for a column of 257 of 65535 tiles rescued, almost
+all of it the offsets of tiles 0 to 65280; 63 ms for 1000 tiles of 4096
+components each with a tile-part `COD`; and under a millisecond for 1024 tiles
+whose `Psot` ends inside a `COM` that holds the next tile-part, followed by 4
+MiB of `COM`. `tests/header_tile_parts_fault.rs` shows a tile refused behind a
+fault in the tile-parts, with `strict` on and off. The decode can also refuse
+the file before it gets to the tile refused, for what only decoding finds, and
+so name another tile, kind or factor, or give another error: a fault or a work
+bound in the packets or code-blocks of a lower tile (with `strict` on, data
+that ends early or runs on past the last packet), or, with `strict` off, the
+charge of a step for each tile-component of the tiles read that have no
+tile-part, past the packet work bound. The header read decodes no packet, so
+it does not follow the decode there; `tests/tile_geometry_cap.rs` shows a case
+of the first and of the last. The main header is parsed into memory, and its
+`PPM` data is held as one `Vec` for each `Nppm` record, 24 bytes of header
+each however short the record. A main header of 16.8 MB of `PPM` markers
+holding 4.19 million empty records is 100 MB parsed, and `read_header_with`
+peaks at 168 MB on it, about 10 times the input. The decode holds the same
+parse. `IncrementalDecoder::header` keeps the walk and the counts of the
+tiles' own headers between calls, and goes on from where the last call
+stopped. Calls after each feed walk the tile-parts about once in all, and each
+call is charged the budgets as a read from the start is: after each 256 KiB
+fed of the 235 MB file above, 66 ms in all. Once the main header is whole,
+each call also parses it again, and in a JP2 file reads the boxes before the
+codestream again. The walk that finds where the codestream ends and the walk
+of the boxes after it go on from where the last call left them. The header
+boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG checks) are
+read once, as the walk reaches them, and nothing is kept of them. Each box
+after it that the metadata reports (`xml `, `jp2i`, `uinf`, a `uuid` of 16
+bytes or more, the first `rreq`) is kept as a 24-byte record until the lists
+hold it, and each call lists those boxes in the header it returns. Their
+payloads are copied once, by the first call that reads the box whole, and each
+later header shares them and the lists of the boxes (`jp2::Lists`, kept with
+the walk, which lets go of the records the lists hold: an entry of 24 to 56
+bytes a box, 20 to 36 on a 32-bit target, and a payload of over 15 bytes in an
+allocation shared with those read in the same call, behind a 16-byte header (8
+on a 32-bit target); about 3 bytes at most for each byte of the boxes fed, and
+about 4.6 MiB more for the first `rreq`). A last box of length 0 runs to the
+end of the bytes fed, so each call reads it, but only as far as it has not
+been read: a `jp2h` there is read on from its last whole child, so each child
+is read once in all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not
+read again, as more bytes do not change its pass. Any other type there, and
+one of those four that has not passed, is checked on its first 258 bytes at
+most. Such a box of a type the metadata reports is left out of the header, as
+more bytes can still change it; `finish` and `refine` report it. Fed 4 KiB at
+a time, 16 MiB of a last `xml `, `uuid` or `jp2i` box of length 0 take 6 to 14
+ms over 4097 calls, where they took 4.4 to 5.0 s when each call copied the
+box. One read of each file takes 1.5 to 10 ms, so that is one to a few reads,
+and most of it is the calls' own cost of about 2 µs each
 (`header_after_each_feed_of_a_reported_box_of_length_0_costs_about_one_read`
 in `tests/incremental_header_cost.rs`). A million 8-byte `xml ` boxes take 37
 to 75 ms over 2049 calls, under one read of the file, where they took about 7
