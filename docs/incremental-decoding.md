@@ -412,12 +412,15 @@ boxes before the codestream left them, with the `ftyp`, the palette and the
 starts at the same place, so the walk after the codestream, which starts
 again on each call while the codestream's end is not yet fed, starts from
 them and reads only the boxes after it. The walk of the boxes before the
-codestream runs on each call to check them, about 9 ns a box at the top
-level with nothing allocated for them, and a 24-byte record for each child
-of a `jp2h` for the length of the call. Under `ColorOutput::Srgb` the
-decoder also keeps what the plan read of an ICC profile and the transform it
-built (`jp2::IccMemo`), at most three transforms of 50 to 400 KB, until a
-call plans another profile. `docs/resource-bounds.md` gives the figures. While the bytes fed
+codestream runs on each call to check them, with nothing allocated for
+them: about 9 ns a box at the top level and 11 to 13 ns a header box. The
+first call keeps a 24-byte record for each header box (`bpcc`, `colr`,
+`pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it
+(`jp2::Walks::header`), which later calls share. Under `ColorOutput::Srgb`
+the decoder also keeps what the plan read of an ICC profile and the
+transform it built (`jp2::IccMemo`), at most three transforms of 50 to
+400 KB, until a call plans another profile. `docs/resource-bounds.md`
+gives the figures. While the bytes fed
 end before the main header is whole, a call goes on from where the last one
 stopped instead, in `pipeline::header::KeptCut`: after the last whole box
 before a JP2 file's `jp2c`, and after the main header's last whole marker
@@ -459,8 +462,9 @@ finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
 over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
-decoder lives: 2448 bytes (`size_of::<jp2::Walks>()`) and up to four error
-messages, plus the reported boxes in `jp2::Lists`. The walk lets go of the
+decoder lives: 2480 bytes (`size_of::<jp2::Walks>()`) and up to four error
+messages, the records of the header boxes (at most 3 bytes for each byte of
+those boxes), plus the reported boxes in `jp2::Lists`. The walk lets go of the
 record of a box once the lists hold it. Each box is an entry of 24 bytes (40
 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36 for both), a
 payload of up to 15 bytes inside it, and a longer payload's bytes in an
@@ -470,15 +474,16 @@ features, 32 bytes for a standard one and 40 for a vendor one (24 and 36 on a
 32-bit target), with its masks held as payloads are, so it keeps at most about
 4.6 MiB more. The lists also keep the `ftyp` codes (4 bytes each), the
 `cdef` entries (10 bytes each) and the palette (4 bytes for each entry of a
-column, at most about 1 MiB more), read once by the first call that finds the
-`jp2c` box, as the boxes before it are then fixed. So the lists keep at most about 3 bytes for each byte of the
-other boxes fed, whatever the pieces: a million 8-byte `xml ` boxes after the
-codestream keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9
-bytes 2.7, fed 4 KiB or one box at a time; a million 24-byte `xml ` boxes keep
-1.7 fed 4 KiB at a time and 2.4 fed one box at a time (counted by a test
-allocator over the bytes fed, release build, at a 1-minute load of about 9).
+column, at most about 1 MiB more), read once by the first call that finds
+the `jp2c` box, as the boxes before it are then fixed. So the lists keep at
+most about 3 bytes for each byte of the other boxes fed, whatever the pieces: a
+million 8-byte `xml ` boxes after the codestream keep 25.8 MB, 3.1 bytes for
+each byte of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a time;
+a million 24-byte `xml ` boxes keep 1.7 fed 4 KiB at a time and 2.4 fed one box
+at a time (counted by a test allocator over the bytes fed, release build, at a
+1-minute load of about 9).
 Each header returned shares the lists, and holds 44 bytes of its own for them.
-A call with nothing new fed peaks at 688 bytes allocated, with 2^17 + 319
+A call with nothing new fed peaks at 592 bytes allocated, with 2^17 + 319
 boxes of each type kept, so that every list has blocks and a tail
 (`tests/incremental_header_list_alloc.rs`).
 

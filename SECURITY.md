@@ -47,11 +47,11 @@ never panic, read out of bounds or hang, and they allocate at most what the
 limits allow. For the one-shot functions that is about 6.4 GiB at peak for an
 input of up to 64 MiB, and about 102 bytes per byte of input past that, plus
 up to about 3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB
-more for the first `rreq` and about 1 MiB more for a palette (step 1 of [Running a decode
-service](#running-a-decode-service)). An `IncrementalDecoder` holds
-one decode's peak plus the packet walks it keeps, at most twice the image's
-samples plus twice the walk of the largest tile walked so far, plus up to
-twice the bytes fed. If the machine can't supply that, the process aborts, as
+more for the first `rreq` and about 1 MiB more for a palette (step 1 of
+[Running a decode service](#running-a-decode-service)). An `IncrementalDecoder`
+holds one decode's peak plus the packet walks it keeps, at most twice the
+image's samples plus twice the walk of the largest tile walked so far, plus up
+to twice the bytes fed. If the machine can't supply that, the process aborts, as
 any Rust program does; that is not a bug. If a panic, an out-of-bounds read,
 a hang or a larger allocation from any other input happens, report it as
 above.
@@ -69,21 +69,21 @@ that spends its bytes on code-block segments peaks past 43 with square
 tiles too: a 96 MB file of one such tile after 39 tiles of samples peaked
 at about 77 bytes per byte. About 102 is the bound for any file, plus up to
 about 3.2 for each byte of JP2 metadata boxes, about 4.6 MiB more for
-the first `rreq` and about 1 MiB more for a palette. Padding counts as input, even in
-a conformant file (`COM` segments, a JP2 `xml ` box, bytes after `EOC`), and it
-compresses well: 67 MB of zeros gzips to 65 KB. Bound the input's size (step 1
-of [Running a decode service](#running-a-decode-service)).
+the first `rreq` and about 1 MiB more for a palette. Padding counts as input,
+even in a conformant file (`COM` segments, a JP2 `xml ` box, bytes after `EOC`),
+and it compresses well: 67 MB of zeros gzips to 65 KB. Bound the input's size
+(step 1 of [Running a decode service](#running-a-decode-service)).
 Past 64 MiB the worst-case peak is about 102 times that size, plus up to about
 3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB more for the first
-`rreq`, about 1 MiB more for a palette, and, for an `IncrementalDecoder`, one decode's peak plus the packet
-walks it keeps and the bytes fed (see below). A one-tile 1 x 2^30 image
-followed by 128 MiB of zeros after `EOC` (134,283,241 bytes) decodes at the
-defaults (`strict` on) in 23.5 s with a peak RSS of 8.30 GiB, measured. The
-sample limit also sets how many code-blocks and precincts one tile may hold:
-one for each 512 and each 2048 samples it allows, and at least 2^20 and 2^18.
-Their bookkeeping comes to at most about a third of the output the same limit
-allows past the 2^29 floor, the same share at every size (see "Code-blocks
-and precincts per tile" in
+`rreq`, about 1 MiB more for a palette, and, for an `IncrementalDecoder`, one
+decode's peak plus the packet walks it keeps and the bytes fed (see below). A
+one-tile 1 x 2^30 image followed by 128 MiB of zeros after `EOC` (134,283,241
+bytes) decodes at the defaults (`strict` on) in 23.5 s with a peak RSS of 8.30
+GiB, measured. The sample limit also sets how many code-blocks and precincts one
+tile may hold: one for each 512 and each 2048 samples it allows, and at least
+2^20 and 2^18. Their bookkeeping comes to at most about a third of the output
+the same limit allows past the 2^29 floor, the same share at every size (see
+"Code-blocks and precincts per tile" in
 [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 For a ceiling that does not grow with the input, and the other limits to put
 around a decode, see [Running a decode service](#running-a-decode-service). A
@@ -105,11 +105,15 @@ its calls, `header` also holds:
 - once a call has walked the tile-parts for the decode's error, that walk's
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
-- in a JP2 file, the walks past the boxes before the codestream, 2448 bytes
+- in a JP2 file, the walks past the boxes before the codestream, 2480 bytes
   and up to four error messages. Of a box after the codestream it holds
   nothing but, for a last box of length 0, a fixed record of where its read
-  stopped, 152 of those 2448 bytes, and, for a box the metadata reports, a
+  stopped, 152 of those 2480 bytes, and, for a box the metadata reports, a
   24-byte record until the box is in the lists below;
+- in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header
+  box (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before
+  the codestream, and for each `res ` in it, made once and shared by every
+  later call: at most 3 bytes for each byte of those boxes;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
   header: an entry of 24 to 56 bytes (20 to 36 on a 32-bit target) and, for a
