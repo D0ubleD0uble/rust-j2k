@@ -491,6 +491,18 @@ impl<T> core::iter::FusedIterator for MetadataListIter<'_, T> {}
 mod tests {
     use super::*;
 
+    /// A list's blocks are its own, not those a clone extended past it
+    /// set in the table they share.
+    #[test]
+    fn the_blocks_of_a_list_stop_where_its_items_do() {
+        let mut list = MetadataList::default();
+        list.extend(0..64);
+        let mut longer = list.clone();
+        longer.extend(64..200);
+        assert!(list.blocks().flatten().copied().eq(0..64));
+        assert!(longer.blocks().flatten().copied().eq(0..200));
+    }
+
     /// A list extended in pieces holds every item in order, across blocks,
     /// and a clone taken before an extension keeps what it had.
     #[test]
