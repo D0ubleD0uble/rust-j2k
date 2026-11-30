@@ -452,7 +452,7 @@ fn walk_before<'a>(
         records_kept: walks.header.is_some(),
         ..Kept::default()
     };
-    let (mut item, mut at) = walk_to_codestream(&mut boxes, &mut kept)?;
+    let mut item = walk_to_codestream(&mut boxes, &mut kept)?;
     let start = |boxes: &Boxes<'_>, item: &Jp2Box<'_>| {
         bytes
             .len()
@@ -463,8 +463,10 @@ fn walk_before<'a>(
     {
         (boxes, _) = read_file_type(bytes)?;
         kept = Kept::default();
-        (item, at) = walk_to_codestream(&mut boxes, &mut kept)?;
+        item = walk_to_codestream(&mut boxes, &mut kept)?;
     }
+    // Where the `jp2c` box's header starts.
+    let at = boxes.last_start();
     // The walks are kept for this `jp2c` start now. The boxes before it are
     // the same in a longer input, so what the walk read of them, or the
     // fault it found in them, is kept for a later read to take.
@@ -700,8 +702,8 @@ impl<'a> BeforeCodestream<'a> for FirstIhdr {
 }
 
 /// Walk the top-level boxes after the `ftyp` to the first `jp2c`, which it
-/// returns, whole or running to the end of the input, with where its header
-/// starts in the input. With
+/// returns, whole or running to the end of the input; its header starts at
+/// [`Boxes::last_start`]. With
 /// [`read_file_type`] before it, it holds every rule [`parse_boxes`] applies
 /// before a `jp2c` is found, so that a [`BoxesCut`] applies the same ones:
 /// what fails, what is [`Error::Incomplete`], and which faults are open. The
@@ -711,18 +713,13 @@ impl<'a> BeforeCodestream<'a> for FirstIhdr {
 fn walk_to_codestream<'a>(
     boxes: &mut Boxes<'a>,
     kept: &mut impl BeforeCodestream<'a>,
-) -> std::result::Result<(Jp2Box<'a>, usize), BoxFault> {
+) -> std::result::Result<Jp2Box<'a>, BoxFault> {
     // Whether a box with length 0 ("to the end of the file") was read, for the
     // message when it swallowed the boxes meant to follow it, and whether it
     // was the `ftyp` or a `jp2h`, whose contents more bytes can still fault.
     let mut open_ended = boxes.last_was_open_ended();
     let mut open_read = open_ended;
-    loop {
-        // Where the next box's header starts.
-        let here = boxes.pos();
-        let Some(item) = boxes.next() else {
-            break;
-        };
+    while let Some(item) = boxes.next() {
         let item = match item {
             // A `jp2c` cut inside its 16-byte header still needs a `jp2h`
             // before it.
@@ -741,7 +738,7 @@ fn walk_to_codestream<'a>(
                     open: fault.open && boxes.last_was_open_ended(),
                     ..fault
                 })?,
-            b"jp2c" => return Ok((item, here)),
+            b"jp2c" => return Ok(item),
             _ => kept.other(item, at),
         }
     }

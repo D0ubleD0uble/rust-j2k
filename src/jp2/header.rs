@@ -428,6 +428,11 @@ impl<'a> Jp2Header<'a> {
     /// jp2h"), so it is recorded the same way; a misplaced `ihdr` is ignored
     /// like any later one. Returns `false` for a box that is not a `jp2h`
     /// child type, which the caller keeps as a top-level box.
+    ///
+    /// Inlined: the walk before the codestream calls it for each top-level
+    /// box, and as a call it made a box such as `free` cost about 1.6 times
+    /// as much to walk.
+    #[inline]
     pub(crate) fn add_misplaced(&mut self, item: Jp2Box<'a>, at: usize) -> bool {
         match &item.kind {
             b"ihdr" => true,
@@ -441,6 +446,10 @@ impl<'a> Jp2Header<'a> {
 
     /// Take `item`, whose contents start at `at` of the input: read it if it
     /// is a `colr`, and record it if this header records its kind.
+    ///
+    /// Kept out of line, so that [`add_misplaced`](Self::add_misplaced),
+    /// inlined in the walk, stays small for the boxes it does not take.
+    #[inline(never)]
     fn push(&mut self, item: Jp2Box<'a>, at: usize) {
         let child = Child {
             kind: item.kind,
