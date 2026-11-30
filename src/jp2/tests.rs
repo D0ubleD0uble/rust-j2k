@@ -1636,8 +1636,10 @@ fn the_walks_keep_the_header_box_records_once() {
     // it reads of them is the same.
     assert!(walks.before.is_none());
     let kept = walks.reported(&first);
-    let fault = kept.layout_fault.expect("the walks keep what the walk read");
-    super::box_layout(&first, kept.lists, kept.before, fault).expect("the layout passes");
+    let fault = kept
+        .layout_fault
+        .expect("the walks keep what the walk read");
+    super::box_layout(&first, kept.lists, kept.before, fault, true).expect("the layout passes");
     walks.give_back(first);
     assert!(
         walks

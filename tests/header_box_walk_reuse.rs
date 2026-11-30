@@ -245,3 +245,50 @@ fn header_after_each_byte_of_hostile_boxes_is_a_read_from_the_start() {
         }
     }
 }
+
+/// A call that ends in a final error lets go of the lists of the boxes
+/// before the codestream, and a later call that passes, under other options,
+/// lists every box as a new decoder does: those before the codestream, read
+/// again, and those after it.
+#[test]
+fn a_call_that_passes_after_a_final_error_lists_every_box() {
+    let cs = codestream();
+    let header = [
+        synth::ihdr_for(&cs),
+        synth::bx(b"colr", &synth::colr_enum(16)),
+    ];
+    let mut between = vec![synth::bx(b"xml ", b"<a/>"); 3];
+    between.push(synth::bx(b"uuid", &[7; 20]));
+    let bytes = file(
+        &[&header],
+        &between,
+        &synth::bx(b"jp2c", &cs),
+        &[synth::bx(b"xml ", b"<b/>")],
+    );
+    let options = DecodeOptions::default();
+    let want = {
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&bytes);
+        format!("{:?}", decoder.header())
+    };
+    assert!(want.starts_with("Ok(Some("), "{want}");
+    // At each cut from inside the `jp2c` box's header on, and the whole file.
+    let jp2c = bytes.len() - cs.len() - 8 - 12;
+    for end in jp2c..=bytes.len() {
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&bytes[..end]);
+        let first = format!("{:?}", decoder.header());
+        decoder.set_resolution_reduction(30).unwrap();
+        let refused = format!("{:?}", decoder.header());
+        decoder.set_resolution_reduction(0).unwrap();
+        let again = format!("{:?}", decoder.header());
+        assert_eq!(again, first, "{end} bytes, after {refused}");
+        if end == bytes.len() {
+            assert!(
+                refused.starts_with("Err(") && !refused.starts_with("Err(Incomplete"),
+                "{refused}"
+            );
+            assert_eq!(again, want);
+        }
+    }
+}

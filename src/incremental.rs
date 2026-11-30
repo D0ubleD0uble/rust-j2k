@@ -543,7 +543,7 @@ impl IncrementalDecoder {
     /// plus the counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
     /// for as long as the decoder lives: 2512 bytes and up to five error
-    /// messages, 184 bytes for what the walk read of the boxes before the
+    /// messages, 192 bytes for what the walk read of the boxes before the
     /// codestream, the 24-byte records of the header boxes above (at most 3.2
     /// bytes for each byte of those boxes, plus 128 bytes), and the boxes the
     /// metadata reports. Each such box is read once, by the first call that

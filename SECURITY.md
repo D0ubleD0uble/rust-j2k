@@ -110,11 +110,13 @@ its calls, `header` also holds:
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
 - in a JP2 file, the walks past the boxes before the codestream, 2512 bytes
-  and up to five error messages, and 184 bytes for what the walk read of the
+  and up to five error messages, and 192 bytes for what the walk read of the
   boxes before the codestream. Of a box after the codestream it holds
   nothing but, for a last box of length 0, a fixed record of where its read
   stopped, 152 of those 2512 bytes, and, for a box the metadata reports, a
-  24-byte record until the box is in the lists below;
+  24-byte record until the box is in the lists below. After an error that
+  more bytes cannot lift, found before the metadata is read, it keeps no
+  list of the boxes before the codestream unless boxes after it are listed;
 - in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header box
   (`bpcc`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before the
   codestream, and for each `res ` in it, made once and shared by every later

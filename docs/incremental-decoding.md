@@ -416,14 +416,19 @@ of length 0 that the input ends inside, plus the tile-parts, boxes and
 children fed since. The lists as the boxes before the codestream left them,
 with the `ftyp`, the `colr` list, the palette and the `cdef`, are kept apart
 (`jp2::Walks::before`) for as long as the `jp2c` box starts at the same
-place, so the walk after the codestream, which starts
-again on each call while the codestream's end is not yet fed, starts from
-them and reads only the boxes after it. They are built once the palette,
-`cmap` and `cdef` pass, so a file at fault there keeps none of them. The walk
-of the boxes before the codestream allocates nothing for them and takes about
-8 ns a box at the top level. The first call keeps a 24-byte record for each
-header box (`bpcc`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each
-`res ` in it (`jp2::Walks::header`), which later calls share. A `colr` gets no record
+place, so the walk after the codestream, which starts again on each call
+while the codestream's end is not yet fed, starts from them and reads only
+the boxes after it. They are built once the palette, `cmap` and `cdef` pass.
+A call that ends in an error more bytes cannot lift, before it reads the
+metadata, lets go of them, and a later call that gets as far as the metadata
+builds them again. So a file at fault there, in the main header or in a box
+after the codestream keeps none of them. They stay kept after a fault found
+once the metadata is read, or once boxes after the codestream are in the
+lists, as a later call reads on from them. The walk of the boxes before the
+codestream allocates nothing for them and takes about 8 ns a box at the top
+level. The first call keeps a 24-byte record for each header box (`bpcc`,
+`pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it
+(`jp2::Walks::header`), which later calls share. A `colr` gets no record
 there: the walk reads each one as it meets it, and the `colr` list kept in
 `jp2::Walks::before` is all that holds them. Under `ColorOutput::Srgb`
 the decoder also keeps what the plan read of an ICC profile and the
@@ -479,7 +484,7 @@ over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
 decoder lives: 2512 bytes (`size_of::<jp2::Walks>()`) and up to five error
-messages, 184 bytes for what the walk read of the boxes before the codestream
+messages, 192 bytes for what the walk read of the boxes before the codestream
 (`jp2::Walks::walked`), the records of the header boxes (in blocks of 64:
 at most 3.2 bytes for each byte of those boxes, plus 128 bytes), plus the
 reported boxes in `jp2::Lists`. The walk lets go of the record of a box once the

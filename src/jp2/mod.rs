@@ -925,8 +925,9 @@ pub(crate) struct Walks {
     /// the codestream that starts again (its start moves with each feed
     /// while the codestream's end is not found) starts from a clone of
     /// these and reads only the boxes after the codestream. They are built
-    /// once the palette, `cmap` and `cdef` pass ([`box_layout`]), so a file
-    /// at fault there keeps none of them.
+    /// once the palette, `cmap` and `cdef` pass ([`box_layout`]), and a read
+    /// that ends in a final error before the metadata lets go of them
+    /// ([`Walks::release_lists`]); [`metadata`] builds them again.
     before: Option<Lists>,
     /// The records of the header boxes the walk before the codestream
     /// made: those in each `jp2h` and those misplaced after the first. The
@@ -961,6 +962,11 @@ struct Walked {
     /// which are among those boxes, so a later read gives it again without
     /// reading them.
     layout_fault: Option<Error>,
+    /// Whether a read that ended in a final error let go of the metadata's
+    /// lists of the boxes before the codestream ([`Walks::release_lists`]).
+    /// A later read then takes what the walk read without them, and builds
+    /// them again only where it reaches the metadata.
+    released: bool,
 }
 
 impl Walked {
@@ -972,6 +978,7 @@ impl Walked {
             sample: crate::pipeline::header::sample_hash(bytes.get(..at).unwrap_or_default()),
             read,
             layout_fault: None,
+            released: false,
         }
     }
 }
@@ -1084,7 +1091,9 @@ impl Walks {
         // The lists are built only once the palette, `cmap` and `cdef`
         // pass. Where they faulted, [`box_layout`] gives that fault again
         // before anything reads the lists, so the read goes on without them.
-        if walked.layout_fault.is_none() {
+        // Where a read let them go, the metadata builds them again if a read
+        // reaches it ([`metadata`]).
+        if walked.layout_fault.is_none() && !walked.released {
             self.before.as_ref()?;
         }
         let records = self.header.as_ref()?;
@@ -1107,6 +1116,32 @@ impl Walks {
             boxes,
             item,
         }))
+    }
+
+    /// Let go of the metadata's lists of the boxes before the codestream,
+    /// after a read that ended in a final error before it reached the
+    /// metadata ([`metadata`]): a later read that gives the same error needs
+    /// none of them. The palette, `cmap` and `cdef` are kept, as they
+    /// passed. Lists that hold records of the boxes after the codestream are
+    /// kept whole, as the walk after it let go of those records.
+    /// Only walks that keep what the walk read let go of them, as a later
+    /// read takes that in place of the walk.
+    pub(crate) fn release_lists(&mut self) {
+        let Some(walked) = self.walked.as_mut() else {
+            return;
+        };
+        if self.after.reported.records != 0 || self.after_box.reported.records != 0 {
+            return;
+        }
+        for lists in [&mut self.after.reported, &mut self.after_box.reported] {
+            *lists = Lists {
+                layout: lists.layout.take(),
+                ..Lists::default()
+            };
+        }
+        if self.before.take().is_some() {
+            walked.released = true;
+        }
     }
 
     /// Whether [`fit`](Self::fit) keeps the walks.
@@ -1314,6 +1349,7 @@ pub(crate) fn box_layout(
     kept: &mut Lists,
     before: &mut Option<Lists>,
     fault: &mut Option<Error>,
+    keep: bool,
 ) -> Result<BoxLayout> {
     if let Some(layout) = &kept.layout {
         return Ok(layout.clone());
@@ -1329,12 +1365,14 @@ pub(crate) fn box_layout(
     if let Some(before) = before.as_mut().filter(|before| before.layout.is_none()) {
         before.layout = Some(layout.clone());
     }
-    // The boxes before the codestream pass, so what the metadata reports of
-    // them is read now, once, and `before` keeps it for a later read, which
-    // walks none of them ([`Walks::walked_for`]). That read needs nothing
-    // from the codestream, and fails only on an internal inconsistency,
-    // which the metadata then meets itself.
-    if before.is_none() && kept.other.is_none() && read_before(file, kept).is_ok() {
+    // The boxes before the codestream pass, so where the lists are `keep`
+    // for later reads, what the metadata reports of them is read now, once,
+    // and `before` keeps it for a later read, which walks none of them
+    // ([`Walks::walked_for`]). A read that keeps nothing leaves this to the
+    // metadata, which a later fault spares it. That read needs nothing from
+    // the codestream, and fails only on an internal inconsistency, or where
+    // the walk only counted the boxes, which the metadata then meets itself.
+    if keep && before.is_none() && kept.other.is_none() && read_before(file, kept).is_ok() {
         *before = Some(kept.clone());
     }
     Ok(layout)
@@ -1423,6 +1461,7 @@ impl ChannelPlans {
 /// contents grow with the input, is left out; with it on, it is reported
 /// after the kept lists, and not kept.
 pub(crate) fn metadata(
+    bytes: &[u8],
     file: &Jp2File<'_>,
     plans: &ChannelPlans,
     siz: &Siz,
@@ -1437,7 +1476,24 @@ pub(crate) fn metadata(
         ));
     }
     if kept.other.is_none() {
-        read_before(file, kept)?;
+        if file.other.len() == file.other_count && file.header.colr_recorded() {
+            read_before(file, kept)?;
+        } else {
+            // The walk took what an earlier walk read, and a read that ended
+            // in a final error let go of the lists ([`Walks::release_lists`]).
+            // This read passes where that one failed, as more bytes or other
+            // options lifted the error, so the boxes are walked once more.
+            let walked =
+                walk_before(bytes, &mut Walks::default(), false).map_err(|fault| fault.error)?;
+            read_boxes_before(
+                &walked.file_type,
+                &walked.header,
+                &walked.color,
+                &walked.other,
+                walked.other_count,
+                kept,
+            )?;
+        }
         *before = Some(kept.clone());
     }
     let open = after.open_last().filter(|_| open_last);

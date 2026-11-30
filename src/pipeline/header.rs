@@ -790,7 +790,7 @@ impl Over {
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
 /// | `jp2::Lists` (in `jp2::AfterWalk`) | dropped with the walk; how many boxes before the codestream and how many of the walk's records it holds `==` | The bytes fed only grow and the walk is kept for one start, so a longer input holds the same boxes before the codestream, the same header and the same boxes after it up to where the walk stood. Each call reads the records the walk made since, and the walk lets go of those the lists hold. A box of length 0 runs to the end of the input, so the header leaves it out and it is never kept. A debug build checks each payload it copies against the input. |
-/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. The first read whose palette, `cmap` and `cdef` pass builds them (`jp2::box_layout`), so a file at fault there keeps none. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them, and reads each `colr` as it meets it without a record (`jp2::color::ColrScan`), so the `colr` list here is the one copy kept; one that finds the `jp2c` box at another start reads them again. |
+/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. The first read whose palette, `cmap` and `cdef` pass builds them (`jp2::box_layout`), so a file at fault there keeps none. A read that ends in an error more bytes cannot lift, before the metadata, lets go of them (`jp2::Walks::release_lists`), unless boxes after the codestream are in the lists, and marks what the walk read as taken without them; the metadata builds them again for a later read that reaches it, from the walk's records or, where it kept none, from a walk of the boxes once more. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them, and reads each `colr` as it meets it without a record (`jp2::color::ColrScan`), so the `colr` list here is the one copy kept; one that finds the `jp2c` box at another start reads them again. |
 /// | `jp2::Walks::walked` (in [`jp2::Walks`]) | offset of the `jp2c` box header `==`, with a `jp2c` box there; start of its contents `==`; length `<=`; a sample hash of the bytes before the box `==`; dropped with the walks | The bytes before the `jp2c` box are fixed once it is found, so what the walk read of them (the `ftyp` and `ihdr` fields, the `colr` scan, how many boxes the metadata reports) or the fault it found there is kept, and a later call takes it in place of walking those boxes again. It is taken with the records of `jp2::Walks::header` and the lists of `jp2::Walks::before`, only while both are held, and the checks after the walk run on it as on a walk, in the same order. A fault of the palette, `cmap` or `cdef` the first read of the layout found (`layout_fault`) is kept with it, and is taken without the lists, which such a fault never builds: the read gives that fault again before anything needs them. What the walk read depends only on the bytes before the box and on the `jp2c` box there, which the type and the sample cover; the offset, start and length checks are defense in depth, as for `KeptMain`, which the bytes only growing makes unreachable. The sample catches another input of the same layout in a test, not a hostile one: like every part here, it relies on the bytes only growing. |
 /// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes other than `colr` in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later walk checks them and shares these records in place of making new ones. Records past the end of the input are refused as `Error::Inconsistent`. |
 /// | `jp2::IccMemo` (in [`jp2::Walks`]) | the ICC profile's bytes `==`; the form read (gray or RGB) and the transform's format `==` | Reading a profile's curves and building a transform depend on the profile and the format alone. The checks that depend on the options run on each plan. A plan of another profile drops what is held. |
@@ -821,7 +821,7 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 2512 bytes and up to five error messages, a 184-byte
+/// - [`jp2::Walks`]: 2512 bytes and up to five error messages, a 192-byte
 ///   record of the walk before the codestream (`jp2::Walks::walked`), and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
@@ -1839,20 +1839,50 @@ pub(super) fn read_jp2_prefix<'a>(
     };
     match walks {
         Some(walks) => {
-            let file = jp2::parse_boxes_kept(bytes, work, walks).map_err(open)?;
+            // A read that ends in a final error before the metadata needs no
+            // list of the boxes before the codestream, nor does a later read
+            // that gives the same error, so the walks let go of them.
+            let ends =
+                |fault: &jp2::BoxFault| !fault.open && !matches!(fault.error, Error::Incomplete(_));
+            let file = match jp2::parse_boxes_kept(bytes, work, walks).map_err(open) {
+                Ok(file) => file,
+                Err(fault) => {
+                    if ends(&fault) {
+                        walks.release_lists();
+                    }
+                    return Err(fault);
+                }
+            };
             let reported = Some(walks.reported(&file));
-            let prefix = read_jp2_file(bytes, options, streamed, cut, &file, reported, open_last);
+            let mut listed = false;
+            let prefix = read_jp2_file(
+                bytes,
+                options,
+                streamed,
+                cut,
+                &file,
+                reported,
+                open_last,
+                &mut listed,
+            );
             walks.give_back(file);
+            if prefix.as_ref().is_err_and(|fault| !listed && ends(fault)) {
+                walks.release_lists();
+            }
             prefix
         }
         None => {
             let file = jp2::parse_boxes(bytes, work).map_err(open)?;
-            read_jp2_file(bytes, options, streamed, cut, &file, None, open_last)
+            read_jp2_file(
+                bytes, options, streamed, cut, &file, None, open_last, &mut false,
+            )
         }
     }
 }
 
-/// [`read_jp2_prefix`] past the parse of the boxes, `file`.
+/// [`read_jp2_prefix`] past the parse of the boxes, `file`. `listed` is set
+/// once the read builds the metadata.
+#[allow(clippy::too_many_arguments)]
 fn read_jp2_file<'a>(
     bytes: &'a [u8],
     options: &DecodeOptions,
@@ -1861,7 +1891,10 @@ fn read_jp2_file<'a>(
     file: &jp2::Jp2File<'a>,
     reported: Option<jp2::KeptLists<'_>>,
     open_last: bool,
+    listed: &mut bool,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
+    // Whether the lists are kept for later reads.
+    let keep = reported.is_some();
     // A one-shot read keeps what it reads for itself alone.
     let (mut fresh, mut fresh_before) = (jp2::Lists::default(), None);
     let mut fresh_icc = jp2::IccMemo::default();
@@ -1877,7 +1910,13 @@ fn read_jp2_file<'a>(
         icc: &mut fresh_icc,
         layout_fault: None,
     });
-    let layout = jp2::box_layout(file, kept, before, layout_fault.unwrap_or(&mut fresh_fault))?;
+    let layout = jp2::box_layout(
+        file,
+        kept,
+        before,
+        layout_fault.unwrap_or(&mut fresh_fault),
+        keep,
+    )?;
     let parsed = match cut {
         Some(cut) => {
             // The boxes before the codestream are read and pass, and more
@@ -1958,7 +1997,10 @@ fn read_jp2_file<'a>(
             None
         }
     };
-    let mut metadata = jp2::metadata(file, &plans, siz, kept, before, open_last)?;
+    // From here on the read has built the metadata's lists, so a later
+    // fault does not let them go ([`jp2::Walks::release_lists`]).
+    *listed = true;
+    let mut metadata = jp2::metadata(bytes, file, &plans, siz, kept, before, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }

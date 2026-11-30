@@ -553,7 +553,7 @@ is not yet fed, the walk of the boxes after it starts again on each call,
 as the bytes it last read as boxes are now codestream; it starts from these
 lists, which it shares, and reads only the boxes after the codestream. The
 first call that finds the `jp2c` box walks the boxes before it, and the walks
-keep what it read of them, or the fault it found there, in 184 bytes
+keep what it read of them, or the fault it found there, in 192 bytes
 (`jp2::Walks::walked`): the `ftyp` and `ihdr` fields, what it read of the
 `colr` boxes and how many boxes the metadata reports. A later call takes that
 and walks none of those boxes again. The first call also keeps a 24-byte
@@ -690,13 +690,32 @@ again the same way: with a 1024-entry `pclr`, a `cmap` too short for it and
 100000 empty `xml ` boxes, a repeat call fed 8 to 70 bytes into the `jp2c`
 box allocated 6.3 MB before #794, as it walked the boxes, and 328 bytes after
 (`tests/header_box_fault_repeat_alloc.rs`). To keep this, `jp2::Walks`
-grows by 8 bytes, to 2512, and holds a 184-byte record once a call has found
+grows by 8 bytes, to 2512, and holds a 192-byte record once a call has found
 the `jp2c` box, with one more error message when the first read of the
 palette, `cmap` or `cdef` found a fault. The lists of the boxes the metadata
-reports before the codestream are built only once those three pass, so such
-a fault keeps none of them: fed the whole file with 100000 19-byte `xml `
-boxes, the decoder keeps 2984 bytes after the call, against 2728 before #794
-(`tests/header_box_fault_kept_alloc.rs`).
+reports before the codestream are built only once those three pass, and a
+call that ends in an error more bytes cannot lift, before it reads the
+metadata, lets go of them: a later call gives that error from what the walk
+read, and one that gets as far as the metadata, under other options, builds
+them again. With 100000 19-byte `xml ` boxes before the codestream, the
+decoder keeps after such an error
+(`tests/header_box_fault_kept_alloc.rs`):
+
+| Fault | Before #794 | Now |
+| ----- | ----------- | --- |
+| A `cmap` too short for its palette | 2568 bytes | 2832 bytes |
+| A `SIZ` of no component | 2630 bytes | 2830 bytes |
+| A 2-byte `colr` after the codestream | 3160 bytes | 3360 bytes |
+| The same, fed after a call on the bytes before it | 2,477,408 bytes | 3360 bytes |
+| A `bpcc` of the wrong length after the codestream, fed the same way | 2,477,392 bytes | 3344 bytes |
+
+A repeat call allocates 180 to 564 bytes for these, where it walked the boxes
+again before #794 (6.3 MB). A one-shot `read_header_with` builds the lists
+only when it reads the metadata, so one that fails before it allocates what it
+did before #794: 6.3 MB for the file with a `SIZ` of no component. The lists
+stay kept after a fault found once the metadata is read, such as one of the
+tile-parts or a limit checked after it, and after a fault once boxes after
+the codestream are in the lists, as a later call reads on from them.
 
 ### Segment records
 
