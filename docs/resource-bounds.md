@@ -642,10 +642,12 @@ the first table, as the main header was parsed again on each call. Since
 #788 the decoder keeps the main header whole, and a call allocates only the
 entries for the channels, in the header and the plans (0.41 ms and 655 KB,
 in the second table). The 320 KiB a header holds are its entries for the
-channels. That is for a file with no `cdef`. With a `cdef` of 16384 entries a
-call allocates 1.59 MB under the default `AsCoded` color output, 2.18 MB under
-`Srgb` and 655 KB with raw channels, the most for such a file (`Srgb` with no
-`cdef`: 852 KB).
+channels. With 16384 output channels a call allocates at most 2.18 MB (a `cdef`
+of 16384 entries under `Srgb`); 1.59 MB under the default `AsCoded` color
+output and 655 KB with raw channels. Under `Srgb` with a `cdef` that labels all
+16384 channels as color, each call, the first and every later one, takes about
+87 ms (1.3 ms when only 3 are color), as it looks up each color number among
+the channels.
 
 ### Segment records
 
@@ -1001,11 +1003,11 @@ for each tile up to the last one the selection reads, where the walk notes
 where its first tile-part starts (about 576 KiB at 65535 tiles), is held until
 the options change, which drops it. Once the main header is whole, it keeps
 the parse of it: 16 bytes for each `PPM` segment and none of the `PPM` data
-(4576 bytes after a call on a 16.8 MB main header of `PPM` data, where a copy
-of the parsed header held 100 MB), and 8.7 MB at most, for 16384 components
-each with a `COC`, a `QCC` and an `RGN`. The counts of the tiles' own headers
-are keyed on the `MainKey` taken from that parse. A file whose tiles' sizes
-show them within the caps keeps only that parse
+(4576 bytes after a call on a 16.8 MB main header of `PPM` data), and 8.7 MB
+at most, for 16384 components each with a `COC`, a `QCC` and an `RGN`.
+The counts of the tiles' own headers are keyed on the `MainKey` taken from
+that parse. A file whose tiles' sizes show them within the caps keeps only that
+parse
 (`tests/incremental_header_cache_alloc.rs`); any other keeps a few hundred
 bytes more, plus the per-tile counts. The walk for the decode's error for the
 tile-parts is kept too, with its heap above, where it stood after the last

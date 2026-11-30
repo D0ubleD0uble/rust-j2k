@@ -473,11 +473,12 @@ impl IncrementalDecoder {
     /// `components`, `channels` and `channel_mapping`, which the header holds,
     /// 20 to 26 bytes a channel. There are at most 16384 output channels, one
     /// for each component without a palette: such a header holds 320 KiB, and
-    /// a call allocates 655 KB with no `cdef`, or with raw channels. With a
-    /// `cdef` of 16384 entries, a call allocates 1.59 MB under the default
-    /// `AsCoded` color output and 2.18 MB under `Srgb`, the most for such a
-    /// file (852 KB for `Srgb` with no `cdef`). A palette's 255 columns take
-    /// 6.5 KB. The walk
+    /// a call allocates 655 KB with raw channels. With a `cdef` of 16384
+    /// entries a call allocates at most 2.18 MB (under `Srgb`; 1.59 MB under
+    /// the default `AsCoded`). Under `Srgb` with a `cdef` that labels all
+    /// 16384 channels as color, each call also takes about 87 ms, as it
+    /// looks up each color number among the channels. A palette's 255 columns
+    /// take 6.5 KB. The walk
     /// that finds where the codestream ends and the walk of the boxes after
     /// it go on from where the last call left them, and the header boxes
     /// after the codestream (`colr`, `jp2h` and the like) are read once, as
