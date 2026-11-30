@@ -42,7 +42,7 @@ impl FileTypeBox<'_> {
     }
 
     /// The box's fields, as the metadata reports them.
-    pub(crate) fn to_metadata(&self) -> FileType {
+    pub(crate) fn to_metadata(self) -> FileType {
         let mut compatibility = Extender::default();
         for code in self.codes() {
             compatibility.push(code);
