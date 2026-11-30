@@ -48,6 +48,7 @@ exclude = [
     "/docs/roadmap*.md",
     "/tests/fuzz_seed_outcomes.rs",
     "/tests/fuzz_partial_oracle.rs",
+    "/tests/fuzz_seed_corpus.rs",
 ]
 
 # docs.rs builds: enable the `docsrs` cfg so `#[doc(cfg(...))]` annotations render

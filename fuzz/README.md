@@ -547,6 +547,20 @@ cargo +nightly fuzz run decode_partial -- -dict=fuzz/j2k.dict -max_total_time=30
 python3 scripts/gen-jp2-fuzz-seeds.py
 cargo +nightly fuzz run jp2_boxes -- -dict=fuzz/jp2.dict -max_total_time=300
 
+# Committed seeds for `jp2_boxes` (and `incremental_decode`, below), in
+# `fuzz/seeds/<target>/`: the synthetic JP2 and codestream fixtures, and
+# hostile box shapes (a `cmap` too short for a 1024-entry `pclr`, a short `colr`
+# after the codestream, an `XLBox`, a length-0 and a second `jp2c`, a bad
+# `bpcc`, `Csiz` 0, 300 `xml ` boxes). Name them after the corpus directory,
+# which a run grows and git ignores, so the seeds stay as committed:
+mkdir -p fuzz/corpus/jp2_boxes
+cargo +nightly fuzz run jp2_boxes fuzz/corpus/jp2_boxes fuzz/seeds/jp2_boxes -- \
+  -dict=fuzz/jp2.dict -max_total_time=60
+# `fuzz/seeds` is written by `tests/fuzz_seed_corpus.rs`, which also fails when
+# the committed files differ from what it builds. After a change to it or to a
+# fixture it reads, rewrite them:
+cargo test --test fuzz_seed_corpus -- --ignored write_seeds
+
 # The header target, seeded with the small synthetic codestreams and JP2 files,
 # the header seeds of tile-part and refusal shapes, and the `PPM` and `PPT`
 # files, whose prefixes reach the tile-part walks' handling of a cut.
@@ -585,6 +599,15 @@ for f in $(find tests/fixtures -maxdepth 1 -size -3073c \( -name '*.j2k' -o -nam
 done
 find tests/fixtures/incremental -type f -size -4097c -exec cp {} fuzz/corpus/incremental_decode/ \;
 cargo +nightly fuzz run incremental_decode -- -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=300 -rss_limit_mb=4096
+
+# Or from the committed seeds, which hold the same synthetic fixtures (not the
+# packet-order sweeps, which take seconds each) and the hostile JP2 shapes
+# above, each plain and behind the option-changing control bytes. Of 60 s
+# runs from an empty corpus, the first reached cov 1393 ft 4655, the second
+# (seeded) cov 12856 ft 61139.
+mkdir -p fuzz/corpus/incremental_decode
+cargo +nightly fuzz run incremental_decode fuzz/corpus/incremental_decode fuzz/seeds/incremental_decode -- \
+  -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=60 -rss_limit_mb=4096
 
 # The window target, seeded as decode plus the window, JPH and small JP2 files
 # (as the CI smoke does; it copies the `decode` corpus as it stands).
