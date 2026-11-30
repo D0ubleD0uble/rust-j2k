@@ -76,9 +76,10 @@ use crate::{LimitKind, Raise};
 /// comes to about 1.5 MiB for the 65535 tiles a file can have (up to twice that
 /// in capacity as the table grows). What [`header`](Self::header) keeps between
 /// its calls comes to about 140 bytes for each tile counted under its own
-/// header and up to 9 bytes for each other tile, plus a key of the main header,
-/// its length and a hash, and while the main header is cut short, what its
-/// segments read so far set (about 13 MB at most).
+/// header and up to 9 bytes for each other tile, plus the parse of the main
+/// header once it is whole (16 bytes for each `PPM` segment and none of the
+/// `PPM` data; 8.7 MB at most), and while the main header is cut short, what
+/// its segments read so far set (about 13 MB at most).
 /// Each refine also holds what [`decode_with`] holds for the
 /// same bytes, so the decoder holds at most one decode's peak plus the walks
 /// kept (twice the image's samples plus twice the walk of the largest tile
@@ -472,7 +473,11 @@ impl IncrementalDecoder {
     /// `components`, `channels` and `channel_mapping`, which the header holds,
     /// 20 to 26 bytes a channel. There are at most 16384 output channels, one
     /// for each component without a palette: such a header holds 320 KiB, and
-    /// a call allocates 655 KB. A palette's 255 columns take 6.5 KB. The walk
+    /// a call allocates 655 KB with no `cdef`, or with raw channels. With a
+    /// `cdef` of 16384 entries, a call allocates 1.59 MB under the default
+    /// `AsCoded` color output and 2.18 MB under `Srgb`, the most for such a
+    /// file (852 KB for `Srgb` with no `cdef`). A palette's 255 columns take
+    /// 6.5 KB. The walk
     /// that finds where the codestream ends and the walk of the boxes after
     /// it go on from where the last call left them, and the header boxes
     /// after the codestream (`colr`, `jp2h` and the like) are read once, as
@@ -513,10 +518,11 @@ impl IncrementalDecoder {
     /// and up to 9 bytes for each other tile: a byte for each tile of the grid,
     /// and 8 for each tile up to the last one the selection reads, where the
     /// walk notes where its first tile-part starts (about 576 KiB at 65535
-    /// tiles), plus a key of the main header (not a copy of it), are kept until
-    /// the options change, which drops them, as they depend on the selection
-    /// and the reduction. Where a call checks a stop against the count under
-    /// the largest cap, that count goes on from the same kept walk and counts,
+    /// tiles), are kept until the options change, which drops them, as they
+    /// depend on the selection and the reduction. They are keyed on the
+    /// `MainKey` of the main header's kept parse, which no call hashes again.
+    /// Where a call checks a stop against the count under the largest cap,
+    /// that count goes on from the same kept walk and counts,
     /// and its answer is kept until the options change, for where the
     /// codestream ends (its `EOC`, or with no end found yet the end of the
     /// bytes fed), so bytes after the `EOC` do not count it again. A count that
@@ -680,6 +686,11 @@ impl IncrementalDecoder {
     /// charge for missing tiles or the bound on the walks done again refused
     /// the decode. [`Refined::image`] gives the image or `None`, for a
     /// caller who does not need the reason.
+    ///
+    /// A refine parses the main header again. On a main header of 16.8 MB of
+    /// `PPM` data (4.19 million empty records), a refine that decodes takes
+    /// about 64 ms and allocates about 64 KB (31 KB peak). One that only
+    /// waits for the bytes to double allocates nothing and takes under 1 µs.
     ///
     /// Any error is the one `decode_with` gives on those bytes, and more
     /// bytes will not clear it: each later call returns it again, until a

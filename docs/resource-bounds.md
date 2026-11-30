@@ -642,7 +642,10 @@ the first table, as the main header was parsed again on each call. Since
 #788 the decoder keeps the main header whole, and a call allocates only the
 entries for the channels, in the header and the plans (0.41 ms and 655 KB,
 in the second table). The 320 KiB a header holds are its entries for the
-channels.
+channels. That is for a file with no `cdef`. With a `cdef` of 16384 entries a
+call allocates 1.59 MB under the default `AsCoded` color output, 2.18 MB under
+`Srgb` and 655 KB with raw channels, the most for such a file (`Srgb` with no
+`cdef`: 852 KB).
 
 ### Segment records
 
@@ -871,7 +874,9 @@ holds 16 bytes for each `PPM` segment, at most 256. On a main header of
 `read_header_with` peaks at 31 KB (168 MB before) and takes 63 ms (105 ms
 before), and on the same 16.8 MB as one record 31 KB (34 MB) in 29 µs (27
 ms). The decode builds each tile's packet headers from the `PPM` data as it
-walks the tile-parts.
+walks the tile-parts. On a main header of 65000 one-byte `COM` segments (455
+KB), `read_header` allocates 4.19 MB with a 3.1 MB peak (9.2 bytes for each
+byte) and keeps nothing. The limit of 65536 marker segments caps it.
 
 `IncrementalDecoder::header` keeps the walk and the counts of the tiles' own
 headers between calls, and goes on from where the last call stopped. Calls
@@ -994,17 +999,21 @@ tiles over a cap, about 140 bytes for each tile counted under its own header
 and up to 9 bytes for each other tile: a byte for each tile of the grid, and 8
 for each tile up to the last one the selection reads, where the walk notes
 where its first tile-part starts (about 576 KiB at 65535 tiles), is held until
-the options change, which drops it. It keeps no copy of the main header, only
-a key of it (two integers). A file whose tiles' sizes show them within the
-caps keeps nothing (`tests/incremental_header_cache_alloc.rs`: 0 bytes held
-after a call on a 16.8 MB main header of `PPM` data, where a copy of the
-parsed header held 100 MB); any other keeps a few hundred bytes, plus the
-per-tile counts. The walk for the decode's error for the tile-parts is kept
-too, with its heap above, where it stood after the last tile-part it read
-whose `Psot` is not 0 and whose end is followed by an `SOT`: every step before
-there read only bytes a longer input holds the same. Each call that refuses a
-tile, stops at a budget or meets a tile whose own header is at fault goes on
-from there, reading the tile-parts fed since and the one it was kept before.
+the options change, which drops it. Once the main header is whole, it keeps
+the parse of it: 16 bytes for each `PPM` segment and none of the `PPM` data
+(4576 bytes after a call on a 16.8 MB main header of `PPM` data, where a copy
+of the parsed header held 100 MB), and 8.7 MB at most, for 16384 components
+each with a `COC`, a `QCC` and an `RGN`. The counts of the tiles' own headers
+are keyed on the `MainKey` taken from that parse. A file whose tiles' sizes
+show them within the caps keeps only that parse
+(`tests/incremental_header_cache_alloc.rs`); any other keeps a few hundred
+bytes more, plus the per-tile counts. The walk for the decode's error for the
+tile-parts is kept too, with its heap above, where it stood after the last
+tile-part it read whose `Psot` is not 0 and whose end is followed by an `SOT`:
+every step before there read only bytes a longer input holds the same. Each
+call that refuses a tile, stops at a budget or meets a tile whose own header is
+at fault goes on from there, reading the tile-parts fed since and the one it
+was kept before.
 It checks each tile's own header as it reads the tile's first tile-part, and
 the tile's `POC` volumes as each later one adds to them, so a walk that stops
 on a fault is kept at the start of that tile-part and reads it again on the
