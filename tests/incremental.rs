@@ -1352,9 +1352,158 @@ fn a_refine_refused_for_what_was_spent_waits_where_a_later_tile_fails() {
     check_later_tiles_wait(&bytes, &options, error);
 }
 
+/// The cleanup segment of a one-sample HT block that decodes (at `Mb` 8).
+const HT_ONE_SAMPLE: [u8; 2] = [0x62, 0x00];
+
+/// An HTJ2K codestream of 8-bit components of one sample each, in tiles of
+/// one sample, no wavelet level and one layer, whose `COD` signals `EPH`.
+/// `width` x `height` tiles; `cleanup(tile, component)` is the cleanup
+/// segment of that tile's block of that component, and `eph(tile,
+/// component)` whether its packet header is followed by the `EPH` its `COD`
+/// signals.
+fn ht_one_sample_tiles(
+    width: u32,
+    height: u32,
+    components: usize,
+    cleanup: impl Fn(u16, usize) -> Vec<u8>,
+    eph: impl Fn(u16, usize) -> bool,
+) -> Vec<u8> {
+    let siz = synth::siz_body(
+        [width, height, 0, 0, 1, 1, 0, 0],
+        &vec![[7, 1, 1]; components],
+    );
+    let mut cs = vec![0xFF, 0x4F];
+    cs.extend(synth::seg(0xFF51, &siz));
+    // CAP: Part 15 only, a magnitude bound of 8 bits.
+    cs.extend(synth::seg(0xFF50, &[0, 2, 0, 0, 0, 4]));
+    // COD: `EPH` (Scod bit 2), 64 x 64 HT code-blocks (style 0x40).
+    let mut cod = synth::cod_body(1, 0, 4, 0x40);
+    cod[0] = 0x04;
+    cs.extend(synth::seg(0xFF52, &cod));
+    // QCD: 2 guard bits and an exponent of 7, so `Mb` is 8 (E-2).
+    cs.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[7])));
+    for tile in 0..u16::try_from(width * height).unwrap() {
+        let mut data = Vec::new();
+        // LRCP, one layer and one resolution: a packet per component.
+        for component in 0..components {
+            let segment = cleanup(tile, component);
+            let mut bits = synth::Bits::new();
+            bits.put(1); // a non-empty packet
+            bits.put(1); // the block is included in layer 0
+            bits.put(1); // no zero bit-plane (a tag tree of one node)
+            bits.put(0); // one coding pass
+            bits.put(0); // Lblock stays 3
+            bits.put_int(u32::try_from(segment.len()).unwrap(), 3);
+            data.extend(bits.finish());
+            if eph(tile, component) {
+                data.extend_from_slice(&[0xFF, 0x92]);
+            }
+            data.extend(segment);
+        }
+        cs.extend(synth::tile_part(tile, 0, 1, &[], &data));
+    }
+    cs.extend_from_slice(&[0xFF, 0xD9]);
+    cs
+}
+
+/// The `incremental/spent_bound_tier1_then_eph*.j2k` files: HT codestreams
+/// whose `decode_with` fails in the block decoding of one tile (an HT suffix
+/// length `Scup` out of range), and where a later tile's packet lacks the
+/// `EPH` its `COD` signals. Every other block decodes.
+///
+/// - `spent_bound_tier1_then_eph.j2k`: one component in 3 x 1 tiles; tile
+///   1's `Scup` is 4, over its `Lcup` of 3, and tile 2 lacks the `EPH`.
+/// - `spent_bound_tier1_then_eph_2.j2k`: three components in 3 x 3 tiles;
+///   tile 4's block of component 1 has `Scup` 1, under 2, and tile 7's
+///   packet of component 2 lacks the `EPH`.
+fn spent_bound_tier1_then_eph() -> [(&'static str, Vec<u8>); 2] {
+    let one = ht_one_sample_tiles(
+        3,
+        1,
+        1,
+        |tile, _| match tile {
+            1 => vec![0x00, 0x04, 0x00],
+            _ => HT_ONE_SAMPLE.to_vec(),
+        },
+        |tile, _| tile != 2,
+    );
+    let two = ht_one_sample_tiles(
+        3,
+        3,
+        3,
+        |tile, component| match (tile, component) {
+            (4, 1) => vec![0x00, 0x01, 0x00],
+            _ => HT_ONE_SAMPLE.to_vec(),
+        },
+        |tile, component| (tile, component) != (7, 2),
+    );
+    [
+        ("spent_bound_tier1_then_eph.j2k", one),
+        ("spent_bound_tier1_then_eph_2.j2k", two),
+    ]
+}
+
+/// The committed `incremental/spent_bound_tier1_then_eph*.j2k` files are
+/// the ones [`spent_bound_tier1_then_eph`] builds.
+/// `J2K_BLESS_SPENT_BOUND_FIXTURES=1` writes them.
+#[test]
+fn the_committed_spent_bound_files_are_the_generated_ones() {
+    let dir = fixtures().join("incremental");
+    let bless = std::env::var_os("J2K_BLESS_SPENT_BOUND_FIXTURES").is_some_and(|v| v == "1");
+    for (name, bytes) in spent_bound_tier1_then_eph() {
+        let path = dir.join(name);
+        if bless {
+            std::fs::write(&path, &bytes).expect("write the file");
+        }
+        let committed = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(committed, bytes, "{name}");
+    }
+}
+
+/// Without the faults, the files of [`spent_bound_tier1_then_eph`] decode,
+/// so each fails only where it is meant to.
+#[test]
+fn the_spent_bound_files_decode_without_their_faults() {
+    let one = ht_one_sample_tiles(3, 1, 1, |_, _| HT_ONE_SAMPLE.to_vec(), |_, _| true);
+    let two = ht_one_sample_tiles(3, 3, 3, |_, _| HT_ONE_SAMPLE.to_vec(), |_, _| true);
+    for bytes in [one, two] {
+        let image = decode_with(&bytes, &DecodeOptions::default()).unwrap();
+        assert!(image.components.iter().all(|c| c.width == 3));
+    }
+    // With only the `Scup` fault, the decode fails on it; with only the
+    // missing `EPH`, on that.
+    for (rows, components, bad) in [(1, 1, (1, 0)), (3, 3, (4, 1))] {
+        let scup = ht_one_sample_tiles(
+            3,
+            rows,
+            components,
+            |tile, component| {
+                if (tile, component) == bad {
+                    vec![0x00, 0x04, 0x00]
+                } else {
+                    HT_ONE_SAMPLE.to_vec()
+                }
+            },
+            |_, _| true,
+        );
+        let error = decode_with(&scup, &DecodeOptions::default()).unwrap_err();
+        assert!(error.to_string().contains("Scup"), "{error}");
+        let eph = ht_one_sample_tiles(
+            3,
+            rows,
+            components,
+            |_, _| HT_ONE_SAMPLE.to_vec(),
+            |tile, component| (tile, component) != bad,
+        );
+        let error = decode_with(&eph, &DecodeOptions::default()).unwrap_err();
+        assert!(error.to_string().contains("EPH"), "{error}");
+    }
+}
+
 #[cfg(feature = "__fuzz")]
-/// The `incremental/spent_bound_tier1_then_eph*.j2k` files, HT files the
-/// `incremental_decode` fuzz target found (#485): `decode_with` fails in
+/// The `incremental/spent_bound_tier1_then_eph*.j2k` files, HT files built
+/// by [`spent_bound_tier1_then_eph`] for what the `incremental_decode` fuzz
+/// target found (#485): `decode_with` fails in
 /// the block decoding of one tile (an HT suffix length `Scup` out of
 /// range), and a later tile's packets lack the `EPH` its `COD` signals. A
 /// refine refused for what earlier refines spent skips the block decoding

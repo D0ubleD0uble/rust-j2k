@@ -300,7 +300,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   found there, and gives the same answer. With 2 million empty `free` boxes
   there, a later call took 15.4 ms and now takes about 2.4 µs; with a `cmap`
   too short for its palette and 100000 `xml ` boxes, a repeat call allocated
-  6.3 MB to give the error again, and now 328 bytes. The decoder holds 192
+  6.3 MB to give the error again, and now 328 bytes. The decoder holds 184
   bytes more for it, the walks 8, and one more error message where the
   palette, `cmap` or `cdef` is at fault. A call that ends in an error more
   bytes cannot lift, other than a refusal of the options or a limit, before it

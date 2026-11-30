@@ -139,10 +139,11 @@ pub(crate) struct Jp2File<'a> {
     /// the first `rreq` ([`Reported`]). The rest (header boxes misplaced
     /// before `jp2h`, which OpenJPEG ignores, the JPX boxes and unknown ones)
     /// are skipped without a record, so padding of such boxes holds no
-    /// memory. Empty where the walks kept hold the lists of these boxes
-    /// ([`Walks`]), which `other_count` is then all that is checked of.
+    /// memory. Empty where the read took what an earlier walk read of these
+    /// boxes ([`Walks::walked_for`]), and the walks hold their lists.
     pub(crate) other: Vec<Jp2Box<'a>>,
-    /// How many boxes `other` holds, or would.
+    /// How many of these boxes the file holds before the codestream: as many
+    /// as `other` holds, unless the read took an earlier walk's result.
     pub(crate) other_count: usize,
     /// The boxes after the codestream, from just after its last
     /// tile-part, as far as OpenJPEG's walk there follows them (see
@@ -441,15 +442,11 @@ fn walk_before<'a>(
     keep_records: bool,
 ) -> std::result::Result<Before<'a>, BoxFault> {
     let (mut boxes, file_type) = read_file_type(bytes)?;
-    // Where the walks hold the metadata's lists of the boxes before the
-    // codestream, only their count is checked, so none is kept: a call
-    // allocates nothing for them. A walk whose `jp2c` start the walks were
-    // not kept for reads them again, keeping them.
-    // The same holds for the records of the header boxes: where the walks
-    // hold them, the header boxes are walked and checked, and the records
-    // kept are taken in place of new ones.
+    // Where the walks hold the records of the header boxes, the header
+    // boxes are walked and checked, and the records kept are taken in place
+    // of new ones. A walk whose `jp2c` start the walks were not kept for
+    // reads them again, recording them.
     let mut kept = Kept {
-        count_only: walks.before.is_some(),
         records_kept: walks.header.is_some(),
         ..Kept::default()
     };
@@ -459,7 +456,7 @@ fn walk_before<'a>(
             .len()
             .checked_sub(boxes.rest().len() + item.payload.len())
     };
-    if (kept.count_only || kept.records_kept)
+    if kept.records_kept
         && !start(&boxes, &item).is_some_and(|start| walks.keeps_for(start, bytes.len()))
     {
         (boxes, _) = read_file_type(bytes)?;
@@ -483,10 +480,10 @@ fn walk_before<'a>(
     let Kept {
         header,
         other,
-        count,
         records_kept,
         ..
     } = kept;
+    let count = other.len();
     let Some(mut header) = header else {
         keep(walks, Err(no_jp2h()));
         return Err(no_jp2h().into());
@@ -612,13 +609,9 @@ trait BeforeCodestream<'a> {
 struct Kept<'a> {
     header: Option<Jp2Header<'a>>,
     other: Vec<Jp2Box<'a>>,
-    /// Whether `other` is left empty, the boxes only counted.
-    count_only: bool,
     /// Whether the header boxes are walked and checked but not recorded,
     /// as the walks hold the records of them ([`Walks::header`]).
     records_kept: bool,
-    /// How many boxes `other` holds, or would.
-    count: usize,
     reported: Reported,
 }
 
@@ -634,15 +627,16 @@ impl<'a> BeforeCodestream<'a> for Kept<'a> {
         payload: &'a [u8],
     ) -> std::result::Result<(), BoxFault> {
         let merged = match self.header.take() {
-            // The `colr` boxes are recorded where the metadata has not yet
-            // built its list of them, as the other boxes it reports are.
+            // The `colr` boxes are recorded for the metadata's list of them,
+            // as the other boxes it reports are: a walk runs only where the
+            // walks hold no such list, or for another `jp2c` start.
             None => Jp2Header::parse(
                 input,
                 at,
                 payload,
                 Record {
                     children: !self.records_kept,
-                    colr: !self.count_only,
+                    colr: true,
                 },
             ),
             Some(first) => first.merge(at, payload),
@@ -657,10 +651,7 @@ impl<'a> BeforeCodestream<'a> for Kept<'a> {
             .as_mut()
             .is_some_and(|header| header.add_misplaced(item, at));
         if !taken && self.reported.keeps(item.kind) {
-            self.count += 1;
-            if !self.count_only {
-                self.other.push(item);
-            }
+            self.other.push(item);
         }
     }
 }
@@ -895,8 +886,15 @@ fn locate_codestream<'a>(
 /// read from the start gives. That rests on the bytes fed only growing:
 /// what is kept is for a `jp2c` box whose contents start at one offset of
 /// the input, and is dropped for another, or for an input shorter than the
-/// one it was kept on, but nothing here checks that the bytes before are
-/// the same.
+/// one it was kept on. Only what the walk of the boxes before the codestream
+/// read ([`Walks::walked`]) checks the bytes before: a hash of a sample of
+/// them, a tripwire, not a proof. Nothing checks the bytes the other walks
+/// read.
+///
+/// It also keeps what the walk before the codestream read of the boxes
+/// there, the records of their header boxes, and the metadata's lists of
+/// them ([`Walks::walked`], [`Walks::header`], [`Walks::before`]), so a
+/// later read walks none of those boxes.
 #[derive(Debug, Default)]
 pub(crate) struct Walks {
     /// Where the `jp2c` box's contents start in the input.
@@ -928,12 +926,14 @@ pub(crate) struct Walks {
     /// once the palette, `cmap` and `cdef` pass ([`box_layout`]), and a read
     /// that ends in a final error before the metadata, other than a refusal
     /// of the options or a limit, lets go of them
-    /// ([`Walks::release_lists`]); [`metadata`] builds them again.
+    /// ([`Walks::release_lists`]): every later read gives that error again
+    /// before it needs them.
     before: Option<Lists>,
     /// The records of the header boxes the walk before the codestream
     /// made: those in each `jp2h` and those misplaced after the first. The
-    /// boxes are the same for as long as the walks are kept, so a later walk
-    /// checks them and takes these in place of new records
+    /// boxes are the same for as long as the walks are kept, so a later read
+    /// takes these with what the walk read ([`Walks::walked`]), and a walk
+    /// of those boxes checks them and takes these in place of new records
     /// ([`Jp2Header::adopt`]).
     header: Option<header::Records>,
     /// What the walk before the codestream read of the boxes there, or the
@@ -963,11 +963,6 @@ struct Walked {
     /// which are among those boxes, so a later read gives it again without
     /// reading them.
     layout_fault: Option<Error>,
-    /// Whether a read that ended in a final error let go of the metadata's
-    /// lists of the boxes before the codestream ([`Walks::release_lists`]).
-    /// A later read then takes what the walk read without them, and builds
-    /// them again only where it reaches the metadata.
-    released: bool,
 }
 
 impl Walked {
@@ -979,7 +974,6 @@ impl Walked {
             sample: crate::pipeline::header::sample_hash(bytes.get(..at).unwrap_or_default()),
             read,
             layout_fault: None,
-            released: false,
         }
     }
 }
@@ -1059,9 +1053,16 @@ impl Walks {
     ///   holds the same boxes before the `jp2c` box, and a walk of them gives
     ///   what it gave. The sample is a cheap defense against a read of
     ///   another input on the same walks, not a proof.
-    /// - what the read needs of the boxes: the lists of those the metadata
-    ///   reports there, which the walk that kept the records built
-    ///   ([`Walks::before`]), and those records ([`Walks::header`]).
+    /// - the records of the header boxes ([`Walks::header`]), kept with it.
+    ///
+    /// It is taken whether or not the walks hold the metadata's lists of
+    /// those boxes ([`Walks::before`]). The read that kept it builds them
+    /// once the palette, `cmap` and `cdef` pass ([`box_layout`]). Where they
+    /// faulted, `box_layout` gives that fault again before anything reads
+    /// the lists. Where a read let them go, after an error every later read
+    /// gives again before the metadata ([`Walks::release_lists`]), none
+    /// needs them. The metadata refuses a read without them as
+    /// [`Error::Inconsistent`] ([`read_before`]).
     fn walked_for<'a>(&self, bytes: &'a [u8]) -> Option<std::result::Result<Before<'a>, BoxFault>> {
         let walked = self.walked.as_ref()?;
         // What the walk read depends only on `bytes[..walked.at]` and on the
@@ -1089,14 +1090,6 @@ impl Walks {
             Ok(read) => read,
             Err(error) => return Some(Err(error.clone().into())),
         };
-        // The lists are built only once the palette, `cmap` and `cdef`
-        // pass. Where they faulted, [`box_layout`] gives that fault again
-        // before anything reads the lists, so the read goes on without them.
-        // Where a read let them go, the metadata builds them again if a read
-        // reaches it ([`metadata`]).
-        if walked.layout_fault.is_none() && !walked.released {
-            self.before.as_ref()?;
-        }
         let records = self.header.as_ref()?;
         let file_type = FileTypeBox::of_kept(&read.file_type, bytes)?;
         let scan = color::ColrScan::of_kept(&read.color, bytes)?;
@@ -1121,16 +1114,18 @@ impl Walks {
 
     /// Let go of the metadata's lists of the boxes before the codestream,
     /// after a read that ended in a final error before it reached the
-    /// metadata ([`metadata`]): a later read that gives the same error needs
-    /// none of them. The palette, `cmap` and `cdef` are kept, as they
+    /// metadata ([`metadata`]). The caller lets go of them only after an
+    /// error that more bytes and other options do not lift, and that comes
+    /// before the metadata in every read, so every later read gives it again
+    /// and none needs them. The palette, `cmap` and `cdef` are kept, as they
     /// passed. Lists that hold records of the boxes after the codestream are
     /// kept whole, as the walk after it let go of those records.
     /// Only walks that keep what the walk read let go of them, as a later
-    /// read takes that in place of the walk.
+    /// read takes that in place of the walk ([`Walks::walked_for`]).
     pub(crate) fn release_lists(&mut self) {
-        let Some(walked) = self.walked.as_mut() else {
+        if self.walked.is_none() {
             return;
-        };
+        }
         if self.after.reported.records != 0 || self.after_box.reported.records != 0 {
             return;
         }
@@ -1140,9 +1135,7 @@ impl Walks {
                 ..Lists::default()
             };
         }
-        if self.before.take().is_some() {
-            walked.released = true;
-        }
+        self.before = None;
     }
 
     /// Whether [`fit`](Self::fit) keeps the walks.
@@ -1372,7 +1365,8 @@ pub(crate) fn box_layout(
     // ([`Walks::walked_for`]). A read that keeps nothing leaves this to the
     // metadata, which a later fault spares it. That read needs nothing from
     // the codestream, and fails only on an internal inconsistency, or where
-    // the walk only counted the boxes, which the metadata then meets itself.
+    // the read took what an earlier walk read and holds no box to read,
+    // which the metadata then meets itself.
     if keep && before.is_none() && kept.other.is_none() && read_before(file, kept).is_ok() {
         *before = Some(kept.clone());
     }
@@ -1462,7 +1456,6 @@ impl ChannelPlans {
 /// contents grow with the input, is left out; with it on, it is reported
 /// after the kept lists, and not kept.
 pub(crate) fn metadata(
-    bytes: &[u8],
     file: &Jp2File<'_>,
     plans: &ChannelPlans,
     siz: &Siz,
@@ -1477,24 +1470,11 @@ pub(crate) fn metadata(
         ));
     }
     if kept.other.is_none() {
-        if file.other.len() == file.other_count && file.header.colr_recorded() {
-            read_before(file, kept)?;
-        } else {
-            // The walk took what an earlier walk read, and a read that ended
-            // in a final error let go of the lists ([`Walks::release_lists`]).
-            // This read passes where that one failed, as more bytes or other
-            // options lifted the error, so the boxes are walked once more.
-            let walked =
-                walk_before(bytes, &mut Walks::default(), false).map_err(|fault| fault.error)?;
-            read_boxes_before(
-                &walked.file_type,
-                &walked.header,
-                &walked.color,
-                &walked.other,
-                walked.other_count,
-                kept,
-            )?;
-        }
+        // A read that took what an earlier walk read has no box here to
+        // read, and `read_before` refuses it. The walks hold the lists for
+        // such a read: only an error that every later read gives again,
+        // before it gets here, lets go of them ([`Walks::release_lists`]).
+        read_before(file, kept)?;
         *before = Some(kept.clone());
     }
     let open = after.open_last().filter(|_| open_last);
@@ -1569,31 +1549,22 @@ pub(crate) fn metadata(
 /// the codestream: the `ftyp`, the `colr` boxes, and the top-level boxes
 /// [`passthrough`] collects.
 fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
-    read_boxes_before(
-        &file.file_type,
-        &file.header,
-        &file.color,
-        &file.other,
-        file.other_count,
-        kept,
-    )
-}
-
-/// [`read_before`] of what the walk of the boxes before the codestream read
-/// of them: the `ftyp`, the header and the color space it declares, and the
-/// `other_count` boxes the metadata reports there, `other`.
-fn read_boxes_before<'a>(
-    file_type: &FileTypeBox<'a>,
-    header: &Jp2Header<'a>,
-    color: &color::Declared<'a>,
-    other: &[Jp2Box<'a>],
-    other_count: usize,
-    kept: &mut Lists,
-) -> Result<()> {
-    // A walk that only counted these boxes holds none to read.
+    let Jp2File {
+        file_type,
+        header,
+        color,
+        other,
+        other_count,
+        ..
+    } = file;
+    let other_count = *other_count;
+    // A header taken from what an earlier walk read holds none of these
+    // boxes to read ([`Walks::walked_for`]). Both halves are needed: a
+    // `jp2h` with no `colr` records none either way, so only the count tells
+    // such a read from one of a file with none of these boxes.
     if other.len() != other_count || !header.colr_recorded() {
         return Err(Error::inconsistent(
-            "the boxes before the codestream were counted, not kept",
+            "the boxes before the codestream were walked, not kept",
         ));
     }
     let (colr, whole) = Copier::twice(|copier| {
