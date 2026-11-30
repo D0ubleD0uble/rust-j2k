@@ -369,3 +369,91 @@ fn header_calls_on_reported_boxes_give_what_a_new_decoder_gives() {
     }
     assert!(given > 100, "{given}");
 }
+
+/// An `rreq` payload with masks of `ml` bytes and `count` standard and
+/// vendor features each.
+fn rreq_of(ml: u8, count: u16) -> Vec<u8> {
+    let mask = vec![0x5A; usize::from(ml)];
+    let mut out = vec![ml];
+    out.extend([&mask[..], &mask[..]].concat());
+    out.extend(count.to_be_bytes());
+    for feature in 0..count {
+        out.extend(feature.to_be_bytes());
+        out.extend(&mask);
+    }
+    out.extend(count.to_be_bytes());
+    for feature in 0..count {
+        out.extend([feature as u8; 16]);
+        out.extend(&mask);
+    }
+    out
+}
+
+/// The first `rreq` is read once: a later call, and a call on more bytes,
+/// share its masks and its features' entries, before the codestream and
+/// after it, with masks held in the payload (`ML` 1) and in a shared
+/// allocation (`ML` 16), over more than one block of features.
+#[test]
+fn header_shares_the_rreq_across_calls() {
+    for (ml, after) in [(1, false), (16, false), (16, true)] {
+        let at = format!("ML {ml}, after the codestream: {after}");
+        let rreq = vec![synth::bx(b"rreq", &rreq_of(ml, 70))];
+        let (before, after) = if after {
+            (Vec::new(), rreq)
+        } else {
+            (rreq, Vec::new())
+        };
+        let bytes = file(40, &before, &after, None);
+        let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+        decoder.feed(&bytes);
+        let first = header_of(&decoder).jp2.unwrap();
+        let again = header_of(&decoder).jp2.unwrap();
+        decoder.feed(&reported(b"more").concat());
+        let longer = header_of(&decoder).jp2.unwrap();
+        assert_eq!(longer.xml.len(), 1, "{at}");
+        let addresses = |jp2: &Jp2Metadata| {
+            let rreq = jp2.reader_requirements.as_ref().expect("an rreq");
+            let mut out: Vec<*const u8> = vec![
+                rreq.fully_understand.as_ptr(),
+                rreq.decode_completely.as_ptr(),
+            ];
+            for feature in &rreq.standard_features {
+                out.push(core::ptr::from_ref(feature).cast());
+                out.push(feature.mask.as_ptr());
+            }
+            for feature in &rreq.vendor_features {
+                out.push(core::ptr::from_ref(feature).cast());
+                out.push(feature.mask.as_ptr());
+            }
+            out
+        };
+        let entries = |jp2: &Jp2Metadata| -> Vec<*const u8> {
+            addresses(jp2)
+                .into_iter()
+                .skip(2)
+                .step_by(2)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(entries(&first).len(), 140, "{at}");
+        assert_eq!(entries(&again), entries(&first), "{at}");
+        assert_eq!(entries(&longer), entries(&first), "{at}");
+        if ml > 15 {
+            // Masks over 15 bytes are not held in their entries.
+            assert_eq!(addresses(&again), addresses(&first), "{at}");
+            assert_eq!(addresses(&longer), addresses(&first), "{at}");
+        }
+        let rreq = first.reader_requirements.as_ref().unwrap();
+        assert_eq!(rreq.standard_features[69].feature, 69, "{at}");
+        assert_eq!(rreq.vendor_features[69].id, [69; 16], "{at}");
+        assert_eq!(rreq.vendor_features[69].mask, vec![0x5A; usize::from(ml)]);
+        assert_eq!(again, first, "{at}");
+        assert_eq!(
+            read_header_with(&bytes, &DecodeOptions::default())
+                .unwrap()
+                .jp2
+                .unwrap(),
+            first,
+            "{at}"
+        );
+    }
+}

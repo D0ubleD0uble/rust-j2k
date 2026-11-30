@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::list::MetadataList;
 
 /// Bytes a box holds, as the file stores them: the contents of an `xml `,
-/// `jp2i` or `uuid` box, a `uinf` box's URL, and a `colr` box's bytes after
-/// its header fields, the ICC profile among them.
+/// `jp2i` or `uuid` box, a `uinf` box's URL, a `colr` box's bytes after its
+/// header fields, the ICC profile among them, and an `rreq` box's masks.
 ///
 /// It is immutable, and it derefs to `[u8]`, so the slice methods work on
 /// it: `payload.len()`, `&payload[..]`, `payload.to_vec()` for an owned
@@ -494,9 +494,11 @@ pub struct FileType {
 /// a reader must support to use the file, each with a mask saying which of
 /// the file's requirement expressions it belongs to.
 ///
-/// Every mask is `ML` bytes, as stored (big-endian). A box is reported when it
-/// holds exactly the fields its counts give: `ML`, the two masks, `NSF` and
-/// its standard features, `NVF` and its vendor features, and nothing after.
+/// Every mask is `ML` bytes, as stored (big-endian), in a [`Payload`]. The
+/// features are in [`MetadataList`]s, so a clone shares them and copies no
+/// mask over 15 bytes. A box is reported when it holds exactly the fields its
+/// counts give: `ML`, the two masks, `NSF` and its standard features, `NVF`
+/// and its vendor features, and nothing after.
 /// One that is cut short or has bytes left over is malformed: it is left out
 /// of [`Jp2Metadata::reader_requirements`] and never fails a decode, as
 /// OpenJPEG skips the box. The values are not checked (ISO/IEC 15444-2 allows
@@ -507,13 +509,13 @@ pub struct ReaderRequirements {
     /// `ML`: the length of each mask in bytes.
     pub mask_length: u8,
     /// `FUAM`: the fully-understand-aspects mask.
-    pub fully_understand: Vec<u8>,
+    pub fully_understand: Payload,
     /// `DCM`: the decode-completely mask.
-    pub decode_completely: Vec<u8>,
+    pub decode_completely: Payload,
     /// The `NSF` standard features (`SF` and `SM`), in box order.
-    pub standard_features: Vec<StandardFeature>,
+    pub standard_features: MetadataList<StandardFeature>,
     /// The `NVF` vendor features (`VF` and `VM`), in box order.
-    pub vendor_features: Vec<VendorFeature>,
+    pub vendor_features: MetadataList<VendorFeature>,
 }
 
 /// One standard feature of a Reader Requirements box: `SF` and its `SM`.
@@ -523,7 +525,7 @@ pub struct StandardFeature {
     /// `SF`: the feature, numbered as in ISO/IEC 15444-2.
     pub feature: u16,
     /// `SM`: the feature's mask.
-    pub mask: Vec<u8>,
+    pub mask: Payload,
 }
 
 /// One vendor feature of a Reader Requirements box: `VF` and its `VM`.
@@ -533,7 +535,7 @@ pub struct VendorFeature {
     /// `VF`: the feature's UUID.
     pub id: [u8; 16],
     /// `VM`: the feature's mask.
-    pub mask: Vec<u8>,
+    pub mask: Payload,
 }
 
 use super::palette::{ChannelMapping, Palette};

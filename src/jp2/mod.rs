@@ -1061,7 +1061,7 @@ pub(crate) fn metadata(
             &mut whole,
         )?;
         let mut open_boxes = Passthrough {
-            rreq: whole.rreq.clone(),
+            rreq_seen: whole.rreq_seen,
             ..Passthrough::default()
         };
         passthrough(open.into_iter().map(Ok), copier, &mut open_boxes)?;
@@ -1077,7 +1077,9 @@ pub(crate) fn metadata(
     kept.uuid = whole.uuid.finish();
     kept.ipr = whole.ipr.finish();
     kept.uuid_info = whole.uuid_info.finish();
-    kept.rreq = whole.rreq;
+    if kept.rreq.is_none() && whole.rreq_seen {
+        kept.rreq = Some(whole.rreq);
+    }
     // A clone shares the list: a later call reads no `colr` again.
     let (color_specifications, icc) = kept
         .colr
@@ -1113,7 +1115,8 @@ pub(crate) fn metadata(
         },
         color_specifications,
         file_type: file.file_type.clone(),
-        reader_requirements: open.rreq.flatten(),
+        // A clone shares the masks and the lists.
+        reader_requirements: kept.rreq.clone().flatten().or(open.rreq),
     };
     plans.palette.describe(&mut metadata);
     plans.channels.describe(&mut metadata);
@@ -1135,9 +1138,11 @@ struct Passthrough {
     uuid: Extender<UuidBox>,
     ipr: Extender<IprBox>,
     uuid_info: Extender<UuidInfo>,
-    /// The first `rreq` among the boxes, once one is: `None` inside for one
-    /// that does not parse.
-    rreq: Option<Option<ReaderRequirements>>,
+    /// Whether the first `rreq` has been met, among the boxes or in the
+    /// lists they start from: a later one is not read.
+    rreq_seen: bool,
+    /// The first `rreq`, when it is among the boxes and well formed.
+    rreq: Option<ReaderRequirements>,
 }
 
 impl Passthrough {
@@ -1148,14 +1153,15 @@ impl Passthrough {
             uuid: Extender::of(kept.uuid.clone()),
             ipr: Extender::of(kept.ipr.clone()),
             uuid_info: Extender::of(kept.uuid_info.clone()),
-            rreq: kept.rreq.clone(),
+            rreq_seen: kept.rreq.is_some(),
+            rreq: None,
         }
     }
 }
 
 /// Collect into `out` the `xml `, `uuid`, `jp2i` and `uinf` boxes of
 /// `items`, each kind in file order, and the first `rreq` unless `out`
-/// has one. The metadata reads them over the top-level boxes before the
+/// has met one. The metadata reads them over the top-level boxes before the
 /// codestream, then those after it. A `uuid` box too short for its 16-byte
 /// identifier is skipped, and so is a malformed `uinf` (see [`uuid_info`]);
 /// a malformed first `rreq` gives `None` (see [`rreq`]). Every copy is of
@@ -1196,8 +1202,9 @@ fn passthrough<'a>(
                     out.uuid_info.push(info);
                 }
             }
-            b"rreq" if out.rreq.is_none() => {
-                out.rreq = Some(rreq::parse(item.payload));
+            b"rreq" if !out.rreq_seen => {
+                out.rreq_seen = true;
+                out.rreq = rreq::read(item.payload, copier);
             }
             _ => {}
         }

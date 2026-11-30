@@ -19,8 +19,12 @@ pub static PEAK: AtomicUsize = AtomicUsize::new(0);
 pub static LARGE_REALLOCS: AtomicUsize = AtomicUsize::new(0);
 /// Allocations made, for [`CountAlloc`].
 pub static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+/// Bytes allocated in all, for [`PeakAlloc`], never lowered by a free: a
+/// `realloc` counts its new size.
+pub static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
 
 fn grow(size: usize) {
+    ALLOCATED.fetch_add(size, Ordering::SeqCst);
     let now = CURRENT.fetch_add(size, Ordering::SeqCst) + size;
     PEAK.fetch_max(now, Ordering::SeqCst);
 }

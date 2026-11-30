@@ -26,25 +26,29 @@ fn payload(ml: u8) -> Vec<u8> {
 
 /// What [`payload`] holds.
 fn expected(ml: u8) -> ReaderRequirements {
-    let mask = |byte: u8| vec![byte; usize::from(ml)];
+    let mask = |byte: u8| crate::Payload::copy_of(&vec![byte; usize::from(ml)]);
+    let mut standard_features = crate::MetadataList::default();
+    standard_features.extend([
+        StandardFeature {
+            feature: 5,
+            mask: mask(0x80),
+        },
+        StandardFeature {
+            feature: 61,
+            mask: mask(0x60),
+        },
+    ]);
+    let mut vendor_features = crate::MetadataList::default();
+    vendor_features.extend([VendorFeature {
+        id: [0x11; 16],
+        mask: mask(0x40),
+    }]);
     ReaderRequirements {
         mask_length: ml,
         fully_understand: mask(0xA0),
         decode_completely: mask(0xC0),
-        standard_features: vec![
-            StandardFeature {
-                feature: 5,
-                mask: mask(0x80),
-            },
-            StandardFeature {
-                feature: 61,
-                mask: mask(0x60),
-            },
-        ],
-        vendor_features: vec![VendorFeature {
-            id: [0x11; 16],
-            mask: mask(0x40),
-        }],
+        standard_features,
+        vendor_features,
     }
 }
 
