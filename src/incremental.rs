@@ -474,15 +474,15 @@ impl IncrementalDecoder {
     /// 20 to 26 bytes a channel. There are at most 16384 output channels, one
     /// for each component without a palette: such a header holds 320 KiB, and
     /// a call allocates 655 KB with raw channels. With a `cdef` of 16384
-    /// entries a call allocates at most 2.18 MB (under `Srgb`; 1.59 MB under
-    /// the default `AsCoded`). Under `Srgb` with a `cdef` that labels all
-    /// 16384 channels as color, each call also takes about 87 ms, as it
-    /// looks up each color number among the channels. A palette's 255 columns
-    /// take 6.5 KB. The walk
-    /// that finds where the codestream ends and the walk of the boxes after
-    /// it go on from where the last call left them, and the header boxes
-    /// after the codestream (`colr`, `jp2h` and the like) are read once, as
-    /// the walk reaches them. A last box of length 0
+    /// entries a call allocates at most 2.47 MB, under `Srgb` with all
+    /// labeled color (2.21 MB when only 3 are); 1.59 MB under the default
+    /// `AsCoded`. Under `Srgb` with a `cdef` that labels all 16384 channels
+    /// as color, each call takes about 1.4 ms (0.8 ms under `AsCoded`), as the
+    /// plan reads the `cdef` once for the color numbers. A palette's 255
+    /// columns take 6.5 KB. The walk that finds where the codestream ends and
+    /// the walk of the boxes after it go on from where the last call left
+    /// them, and the header boxes after the codestream (`colr`, `jp2h` and the
+    /// like) are read once, as the walk reaches them. A last box of length 0
     /// there runs to the end of the bytes fed: a `jp2h` is read on from its
     /// last whole child, a `colr`, `pclr`, `cmap` or `cdef` that passed is not
     /// read again, and any other is checked on at most its first 258 bytes.
