@@ -1203,6 +1203,12 @@ pub(crate) fn metadata(
 /// the codestream: the `ftyp`, the `colr` boxes, and the top-level boxes
 /// [`passthrough`] collects.
 fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
+    // A walk that only counted these boxes holds none to read.
+    if file.other.len() != file.other_count {
+        return Err(Error::inconsistent(
+            "the boxes before the codestream were counted, not kept",
+        ));
+    }
     let (colr, whole) = Copier::twice(|copier| {
         let colr = color_specifications(file, copier)?;
         let mut whole = Passthrough::default();
