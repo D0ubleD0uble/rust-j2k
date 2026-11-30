@@ -29,8 +29,10 @@
 //! differs from what is built here. Rewrite them with
 //! `cargo test --test fuzz_seed_corpus -- --ignored write_seeds`
 //! (set `J2K_FUZZ_SEED_DIR` to write somewhere else). `fuzz/` is not in the
-//! package, so the test is excluded from it.
+//! package, so the check skips there.
 
+#[path = "support/skip.rs"]
+mod skip;
 #[path = "support/synth.rs"]
 mod synth;
 
@@ -286,6 +288,10 @@ fn write_seeds() {
 
 #[test]
 fn committed_seeds_are_what_the_generator_writes() {
+    // `fuzz/` is a nested package, so the published package has no seeds.
+    if skip::excluded() {
+        return;
+    }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds");
     for (target, files) in seeds() {
         let target_dir = dir.join(target);
