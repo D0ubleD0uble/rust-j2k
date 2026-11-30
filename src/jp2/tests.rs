@@ -1965,3 +1965,60 @@ fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
         assert_eq!(format!("{kept:?}"), fresh, "cut at {end}");
     }
 }
+
+/// What the walks keep of the walk before the codestream holds only for the
+/// bytes before the `jp2c` box it was read from. Kept over a file of the
+/// same layout whose bytes there differ, the walk starts again, and a fault
+/// kept from the first file is not given for the second. Each pair, in
+/// both orders, reads what a parse from the start reads of those boxes.
+#[test]
+fn the_walk_kept_before_the_codestream_is_read_again_for_other_bytes() {
+    use super::{Walks, parse_boxes, parse_boxes_kept};
+    let bpcc = bx(b"bpcc", &[7; COMPONENTS as usize]);
+    let with = |ihdr: Vec<u8>, colr_body: &[u8]| {
+        file(&[
+            jp2_ftyp(),
+            jp2h(&[ihdr, bx(b"colr", colr_body), bpcc.clone()]),
+            bx(b"xml ", b"<a/>"),
+            jp2c(),
+        ])
+    };
+    let srgb = with(good_ihdr(), &[1, 0, 0, 0, 0, 0, 16]);
+    let gray = with(good_ihdr(), &[1, 0, 0, 0, 0, 0, 17]);
+    // The `bpcc` holds a byte too many for an `ihdr` of one component fewer.
+    let fault = with(ihdr(HEIGHT, WIDTH, COMPONENTS - 1), &[1, 0, 0, 0, 0, 0, 16]);
+    let work = crate::WorkLimit::default();
+    assert!(parse_boxes(&fault, &work).is_err());
+    // What a parse read of the boxes before the codestream, or its fault.
+    // Which boxes it keeps for the metadata depends on what the walks held.
+    let read = |parsed: std::result::Result<super::Jp2File<'_>, super::BoxFault>| {
+        format!(
+            "{:?}",
+            parsed.map(|file| (file.file_type, file.header, file.color))
+        )
+    };
+    for (index, (first, then)) in [
+        (&srgb, &gray),
+        (&gray, &srgb),
+        (&fault, &srgb),
+        (&srgb, &fault),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(first.len(), then.len());
+        let mut walks = Walks::default();
+        if let Ok(parsed) = parse_boxes_kept(first, &work, &mut walks) {
+            walks.give_back(parsed);
+        }
+        assert!(
+            walks.walked.is_some(),
+            "pair {index}: the first walk is kept"
+        );
+        assert_eq!(
+            read(parse_boxes_kept(then, &work, &mut walks)),
+            read(parse_boxes(then, &work)),
+            "pair {index}"
+        );
+    }
+}
