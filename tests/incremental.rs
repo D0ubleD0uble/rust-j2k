@@ -1472,10 +1472,10 @@ fn the_spent_bound_files_decode_without_their_faults() {
     }
     // With only the `Scup` fault, the decode fails on it; with only the
     // missing `EPH`, on that.
-    for (tiles, components, bad) in [(1, 1, (1, 0)), (3, 3, (4, 1))] {
+    for (rows, components, bad) in [(1, 1, (1, 0)), (3, 3, (4, 1))] {
         let scup = ht_one_sample_tiles(
             3,
-            tiles,
+            rows,
             components,
             |tile, component| {
                 if (tile, component) == bad {
@@ -1490,7 +1490,7 @@ fn the_spent_bound_files_decode_without_their_faults() {
         assert!(error.to_string().contains("Scup"), "{error}");
         let eph = ht_one_sample_tiles(
             3,
-            tiles,
+            rows,
             components,
             |_, _| HT_ONE_SAMPLE.to_vec(),
             |tile, component| (tile, component) != bad,
