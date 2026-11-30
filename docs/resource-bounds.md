@@ -645,9 +645,9 @@ in the second table). The 320 KiB a header holds are its entries for the
 channels. With 16384 output channels a call allocates at most 2.18 MB (a `cdef`
 of 16384 entries under `Srgb`); 1.59 MB under the default `AsCoded` color
 output and 655 KB with raw channels. Under `Srgb` with a `cdef` that labels all
-16384 channels as color, each call, the first and every later one, takes about
-87 ms (1.3 ms when only 3 are color), as it looks up each color number among
-the channels.
+16384 channels as color, each call takes about 1.4 ms (1.3 ms when only 3 are
+color, 0.8 ms under `AsCoded`), as the plan reads the `cdef` once for the color
+numbers.
 
 ### Segment records
 

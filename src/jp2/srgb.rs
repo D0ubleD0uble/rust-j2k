@@ -295,26 +295,62 @@ fn first_four_differ(outputs: &[ComponentInfo]) -> bool {
     rest.iter().take(3).any(|c| format(c) != format(first))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many channel entries and color numbers [`color_channels`] looked
+    /// at on this thread.
+    static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The output positions of the channels labeled color 1, 2, ... in color
 /// order, up to the first color number with no channel. `need` colors must
-/// be present; 0 takes whatever is there.
+/// be present; 0 takes whatever is there. When a color number labels more
+/// than one channel, the first by position is taken.
+///
+/// One pass over `channels` records the first position of each color
+/// number that can matter (a run of `n` colors is at most `n` channels, and
+/// at most `need` when that is set), then the colors are walked in order,
+/// so the work is linear in the channel count.
 fn color_channels(
     channels: &[ChannelDefinition],
     outputs: &[ComponentInfo],
     need: u16,
 ) -> Vec<usize> {
-    let mut found = Vec::new();
-    for color in 1..=u16::MAX {
-        let at = channels.iter().position(|c| {
-            c.kind == ChannelType::Color && c.association == Association::Color(color)
-        });
-        match at {
-            Some(at) if at < outputs.len() => found.push(at),
-            _ => break,
+    let wanted = if need == 0 {
+        channels.len()
+    } else {
+        channels.len().min(usize::from(need))
+    };
+    // `first[n - 1]` is the first position of color `n`, or `NONE`.
+    const NONE: u32 = u32::MAX;
+    let mut first = vec![NONE; wanted];
+    for (at, channel) in channels.iter().enumerate() {
+        #[cfg(test)]
+        LOOKED_AT.with(|n| n.set(n.get() + 1));
+        if channel.kind != ChannelType::Color {
+            continue;
         }
-        if need != 0 && color == need {
+        let Association::Color(color) = channel.association else {
+            continue;
+        };
+        if let Some(slot) = usize::from(color)
+            .checked_sub(1)
+            .and_then(|i| first.get_mut(i))
+            && *slot == NONE
+        {
+            // A position is under the channel count, far below `u32::MAX`.
+            *slot = at as u32;
+        }
+    }
+    let mut found = Vec::new();
+    for &at in &first {
+        #[cfg(test)]
+        LOOKED_AT.with(|n| n.set(n.get() + 1));
+        let at = at as usize;
+        if at == NONE as usize || at >= outputs.len() {
             break;
         }
+        found.push(at);
     }
     found
 }
@@ -1451,5 +1487,135 @@ mod memo_tests {
                 .iter()
                 .any(|&rgb| built.rgb8(rgb) != rebuilt.rgb8(rgb))
         );
+    }
+}
+
+#[cfg(test)]
+mod color_channels_tests {
+    use super::*;
+
+    /// The lookup as it was: a search of all channels for each color number.
+    fn reference(channels: &[ChannelDefinition], outputs: usize, need: u16) -> Vec<usize> {
+        let mut found = Vec::new();
+        for color in 1..=u16::MAX {
+            let at = channels.iter().position(|c| {
+                c.kind == ChannelType::Color && c.association == Association::Color(color)
+            });
+            match at {
+                Some(at) if at < outputs => found.push(at),
+                _ => break,
+            }
+            if need != 0 && color == need {
+                break;
+            }
+        }
+        found
+    }
+
+    fn outputs(n: usize) -> Vec<ComponentInfo> {
+        let info = ComponentInfo {
+            bit_depth: 8,
+            signed: false,
+            x_sampling: 1,
+            y_sampling: 1,
+            width: 1,
+            height: 1,
+        };
+        vec![info; n]
+    }
+
+    fn def(kind: ChannelType, association: Association) -> ChannelDefinition {
+        ChannelDefinition { kind, association }
+    }
+
+    fn color(n: u16) -> ChannelDefinition {
+        def(ChannelType::Color, Association::Color(n))
+    }
+
+    /// Run the lookup, and the number of entries and colors it looked at.
+    fn counted(channels: &[ChannelDefinition], outs: usize, need: u16) -> (Vec<usize>, usize) {
+        LOOKED_AT.with(|n| n.set(0));
+        let found = color_channels(channels, &outputs(outs), need);
+        (found, LOOKED_AT.with(std::cell::Cell::get))
+    }
+
+    #[test]
+    fn matches_the_search_on_odd_definitions() {
+        let opacity = def(ChannelType::Opacity, Association::Color(1));
+        let whole = def(ChannelType::Color, Association::WholeImage);
+        let unassociated = def(ChannelType::Color, Association::None);
+        let cases: Vec<Vec<ChannelDefinition>> = vec![
+            vec![],
+            vec![color(1), color(2), color(3)],
+            vec![color(3), color(2), color(1)],
+            // Duplicates: the first by position wins.
+            vec![color(1), color(2), color(1), color(3), color(2), color(3)],
+            // A gap stops the run.
+            vec![color(1), color(2), color(4), color(5)],
+            // Color 1 absent.
+            vec![color(2), color(3)],
+            // Other kinds and associations are skipped.
+            vec![
+                opacity,
+                color(1),
+                whole,
+                color(2),
+                unassociated,
+                color(3),
+                opacity,
+            ],
+            // Color 0 and a number far past the channel count.
+            vec![color(0), color(1), color(65535), color(2)],
+            vec![color(1), color(2), color(3), color(4), color(5)],
+        ];
+        for channels in &cases {
+            for outs in 0..=channels.len() + 1 {
+                for need in [0, 1, 2, 3, 4, 65535] {
+                    assert_eq!(
+                        color_channels(channels, &outputs(outs), need),
+                        reference(channels, outs, need),
+                        "{channels:?}, {outs} outputs, need {need}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_the_search_on_many_channels() {
+        let channels: Vec<_> = (1..=16384).map(color).collect();
+        let mut reversed = channels.clone();
+        reversed.reverse();
+        let mut doubled = channels.clone();
+        doubled.extend(channels.iter().copied());
+        for list in [&channels, &reversed, &doubled] {
+            for outs in [0, 3, 16383, 16384, 20000] {
+                for need in [0, 1, 3] {
+                    assert_eq!(
+                        color_channels(list, &outputs(outs), need),
+                        reference(list, outs, need)
+                    );
+                }
+            }
+        }
+    }
+
+    /// The work is linear in the channels, counted rather than timed: the
+    /// search it replaced made 16384 x 16384 comparisons here.
+    #[test]
+    fn work_is_linear_in_the_channels() {
+        let channels: Vec<_> = (1..=16384).map(color).collect();
+        let (found, looked) = counted(&channels, 16384, 0);
+        assert_eq!(found.len(), 16384);
+        assert!(looked <= 2 * channels.len(), "{looked} looks");
+        let mut doubled = channels.clone();
+        doubled.extend(channels.iter().rev().copied());
+        let (found, looked) = counted(&doubled, 32768, 0);
+        assert_eq!(found.len(), 16384);
+        assert!(looked <= 3 * doubled.len(), "{looked} looks");
+        // With a color count asked for, only that many are walked.
+        let (found, looked) = counted(&channels, 16384, 3);
+        assert_eq!(found, [0, 1, 2]);
+        assert!(looked <= channels.len() + 3, "{looked} looks");
     }
 }

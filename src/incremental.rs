@@ -476,8 +476,9 @@ impl IncrementalDecoder {
     /// a call allocates 655 KB with raw channels. With a `cdef` of 16384
     /// entries a call allocates at most 2.18 MB (under `Srgb`; 1.59 MB under
     /// the default `AsCoded`). Under `Srgb` with a `cdef` that labels all
-    /// 16384 channels as color, each call also takes about 87 ms, as it
-    /// looks up each color number among the channels. A palette's 255 columns
+    /// 16384 channels as color, each call takes about 1.4 ms (0.8 ms
+    /// under `AsCoded`), as the plan reads the `cdef` once for the color
+    /// numbers. A palette's 255 columns
     /// take 6.5 KB. The walk
     /// that finds where the codestream ends and the walk of the boxes after
     /// it go on from where the last call left them, and the header boxes
