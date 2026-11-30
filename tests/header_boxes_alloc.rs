@@ -73,15 +73,17 @@ fn reported(fill: u8) -> Vec<Vec<u8>> {
     ]
 }
 
-/// The file, with a palette of `columns` columns, and the bytes of the
-/// boxes the metadata reports or reads.
-fn file(columns: usize) -> (Vec<u8>, usize) {
+/// The file, with a palette of `columns` columns and a tile-part of
+/// `tile` bytes of packet data, the bytes of the boxes the metadata reports
+/// or reads, and where the packet data starts.
+fn file(columns: usize, tile: usize) -> (Vec<u8>, usize, usize) {
     let siz = synth::siz_body([4, 4, 0, 0, 4, 4, 0, 0], &[[7, 1, 1]]);
     let mut codestream = vec![0xFF, 0x4F];
     codestream.extend(synth::seg(0xFF51, &siz));
     codestream.extend(synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)));
     codestream.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8])));
-    codestream.extend(synth::tile_part(0, 0, 1, &[], &[0]));
+    let header = codestream.len();
+    codestream.extend(synth::tile_part(0, 0, 1, &[], &vec![0; tile.max(1)]));
     codestream.extend([0xFF, 0xD9]);
 
     let mut ftyp = b"jp2 \0\0\0\0".to_vec();
@@ -108,7 +110,7 @@ fn file(columns: usize) -> (Vec<u8>, usize) {
         .map(|i| (i % columns as u16, 65535, 65535))
         .collect();
     let profile = synth::bx(b"colr", &synth::colr_icc(&vec![1; 256 << 10]));
-    let header = [
+    let jp2h = [
         synth::ihdr_for(&codestream),
         synth::bx(b"colr", &synth::colr_enum(16)),
         profile.clone(),
@@ -122,14 +124,16 @@ fn file(columns: usize) -> (Vec<u8>, usize) {
 
     let mut bytes = synth::JP2_SIGNATURE.to_vec();
     bytes.extend(&ftyp);
-    bytes.extend(synth::bx(b"jp2h", &header.concat()));
+    bytes.extend(synth::bx(b"jp2h", &jp2h.concat()));
     bytes.extend(before.concat());
+    // The `jp2c` box header, the main header and the `SOT` and `SOD`.
+    let data = bytes.len() + 8 + header + 14;
     bytes.extend(synth::bx(b"jp2c", &codestream));
     bytes.extend(after.concat());
     let boxes = ftyp.len()
-        + header[1..].iter().map(Vec::len).sum::<usize>()
+        + jp2h[1..].iter().map(Vec::len).sum::<usize>()
         + before.iter().chain(&after).map(Vec::len).sum::<usize>();
-    (bytes, boxes)
+    (bytes, boxes, data)
 }
 
 /// What `run` allocates over the bytes live before it: the most live at
@@ -150,7 +154,7 @@ fn measure(run: impl FnOnce()) -> (usize, usize, usize) {
 fn every_header_box_is_read_once_and_shared() {
     // (palette columns, a call's allocation, a header's own heap)
     for (columns, call, own) in [(3, 4 << 10, 1 << 10), (255, 40 << 10, 8 << 10)] {
-        let (bytes, boxes) = file(columns);
+        let (bytes, boxes, _) = file(columns, 0);
         let per_byte = |n: usize| n as f64 / boxes as f64;
 
         // One-shot: each box is built once and held once.
@@ -210,5 +214,68 @@ fn every_header_box_is_read_once_and_shared() {
         );
         assert!(held < own, "a header holds {held}");
         assert!(held_ten < 10 * own, "10 headers hold {held_ten}");
+        drop((first, again, more));
+
+        // Streaming: while the tile-part comes in, the codestream's end is
+        // not found, so the walk after it starts again on each feed. Each
+        // call still shares what the first read of the boxes before the
+        // codestream built, and allocates as one with nothing new does.
+        let (bytes, _, data) = file(columns, 1 << 20);
+        let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+        decoder.feed(&bytes[..data + 4096]);
+        let first = decoder.header().unwrap().unwrap();
+        let first_jp2 = first.jp2.as_ref().unwrap();
+        let mut most = 0;
+        let mut fed = data + 4096;
+        while fed < bytes.len() {
+            let next = (fed + 4096).min(bytes.len());
+            decoder.feed(&bytes[fed..next]);
+            fed = next;
+            let mut header = None;
+            let (_, allocated, _) = measure(|| header = Some(decoder.header().unwrap().unwrap()));
+            let header = header.unwrap();
+            let jp2 = header.jp2.as_ref().unwrap();
+            assert!(std::ptr::eq(
+                &jp2.file_type.compatibility[7],
+                &first_jp2.file_type.compatibility[7]
+            ));
+            assert!(std::ptr::eq(
+                &jp2.palette.as_ref().unwrap().columns()[0],
+                &first_jp2.palette.as_ref().unwrap().columns()[0]
+            ));
+            let (cdef, first_cdef) = (
+                jp2.channel_definitions.as_ref().unwrap(),
+                first_jp2.channel_definitions.as_ref().unwrap(),
+            );
+            assert!(std::ptr::eq(&cdef[65534], &first_cdef[65534]));
+            assert!(std::ptr::eq(
+                &jp2.color_specifications[1].payload[0],
+                &first_jp2.color_specifications[1].payload[0]
+            ));
+            assert!(std::ptr::eq(
+                &jp2.xml[0].payload[0],
+                &first_jp2.xml[0].payload[0]
+            ));
+            assert!(std::ptr::eq(
+                &jp2.uuid_info[0].ids[4095],
+                &first_jp2.uuid_info[0].ids[4095]
+            ));
+            let (rreq, first_rreq) = (
+                jp2.reader_requirements.as_ref().unwrap(),
+                first_jp2.reader_requirements.as_ref().unwrap(),
+            );
+            assert!(std::ptr::eq(
+                &rreq.vendor_features[999],
+                &first_rreq.vendor_features[999]
+            ));
+            if fed < data + (1 << 20) {
+                most = most.max(allocated);
+            }
+        }
+        eprintln!(
+            "{columns} columns: header while the tile-part is fed 4 KiB at a time: a call \
+             allocated at most {most} bytes"
+        );
+        assert!(most < call, "a call while streaming allocated {most}");
     }
 }

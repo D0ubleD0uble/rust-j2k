@@ -1683,12 +1683,18 @@ fn read_jp2_file<'a>(
     streamed: bool,
     cut: Option<&mut KeptCut>,
     file: &jp2::Jp2File<'a>,
-    reported: Option<&mut jp2::Lists>,
+    reported: Option<jp2::KeptLists<'_>>,
     open_last: bool,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
     // A one-shot read keeps what it reads for itself alone.
-    let mut fresh = jp2::Lists::default();
-    let kept = reported.unwrap_or(&mut fresh);
+    let (mut fresh, mut fresh_before) = (jp2::Lists::default(), None);
+    let jp2::KeptLists {
+        lists: kept,
+        before,
+    } = reported.unwrap_or(jp2::KeptLists {
+        lists: &mut fresh,
+        before: &mut fresh_before,
+    });
     let layout = jp2::box_layout(file, kept)?;
     let parsed = match cut {
         Some(cut) => {
@@ -1765,7 +1771,7 @@ fn read_jp2_file<'a>(
             None
         }
     };
-    let mut metadata = jp2::metadata(file, &plans, siz, kept, open_last)?;
+    let mut metadata = jp2::metadata(file, &plans, siz, kept, before, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }

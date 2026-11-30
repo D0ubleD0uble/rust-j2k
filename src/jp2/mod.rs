@@ -736,16 +736,44 @@ pub(crate) struct Walks {
     after: AfterWalk,
     /// The walk after the `jp2c` box ([`Jp2File::after_box`]).
     after_box: AfterWalk,
+    /// What the metadata read of the boxes before the codestream: the lists
+    /// of [`Lists`] as they stand before any box after it, with the `ftyp`,
+    /// the `colr` list and the box layout. Those boxes are the same for as
+    /// long as the walks are kept, for one `jp2c` start, so a walk after
+    /// the codestream that starts again (its start moves with each feed
+    /// while the codestream's end is not found) starts from a clone of
+    /// these and reads only the boxes after the codestream.
+    before: Option<Lists>,
+}
+
+/// The lists a read of a JP2 file shares and adds to: those of the walk
+/// after the codestream it reads ([`Walks::reported`]), and what the
+/// metadata read of the boxes before the codestream, which those lists
+/// start from.
+pub(crate) struct KeptLists<'k> {
+    pub(crate) lists: &'k mut Lists,
+    pub(crate) before: &'k mut Option<Lists>,
 }
 
 impl Walks {
     /// What the metadata kept of the boxes it reported from the walk after
     /// the codestream that `file` reads them from ([`Jp2File::after_box`]).
-    pub(crate) fn reported(&mut self, file: &Jp2File<'_>) -> &mut Lists {
-        if file.after_box.is_some() {
+    /// Lists that the walk started again with hold nothing yet, so they
+    /// start from what was read of the boxes before the codestream, shared.
+    pub(crate) fn reported(&mut self, file: &Jp2File<'_>) -> KeptLists<'_> {
+        let lists = if file.after_box.is_some() {
             &mut self.after_box.reported
         } else {
             &mut self.after.reported
+        };
+        if lists.other.is_none() {
+            if let Some(before) = &self.before {
+                *lists = before.clone();
+            }
+        }
+        KeptLists {
+            lists,
+            before: &mut self.before,
         }
     }
 
@@ -1035,14 +1063,18 @@ impl ChannelPlans {
 /// one, reported from the same walk after the codestream ([`Lists`]), or
 /// empty: its lists are shared, and only the boxes the walk recorded since
 /// are read, then kept there too, as are the `ftyp` and the `colr` boxes,
-/// read once. With `open_last` off, a last box of length 0 after the
-/// codestream, whose contents grow with the input, is left out; with it on,
-/// it is reported after the kept lists, and not kept.
+/// read once. Empty, the boxes before the codestream are read first, apart,
+/// and `before` keeps the lists as they stand then, for a walk after the
+/// codestream that starts again to start from ([`Walks::reported`]). With
+/// `open_last` off, a last box of length 0 after the codestream, whose
+/// contents grow with the input, is left out; with it on, it is reported
+/// after the kept lists, and not kept.
 pub(crate) fn metadata(
     file: &Jp2File<'_>,
     plans: &ChannelPlans,
     siz: &Siz,
     kept: &mut Lists,
+    before: &mut Option<Lists>,
     open_last: bool,
 ) -> Result<Jp2Metadata> {
     let after = file.after_box();
@@ -1051,35 +1083,23 @@ pub(crate) fn metadata(
             "the boxes before the codestream differ from those kept",
         ));
     }
-    let other: &[Jp2Box<'_>] = if kept.other.is_none() {
-        &file.other
-    } else {
-        &[]
-    };
+    if kept.other.is_none() {
+        read_before(file, kept)?;
+        *before = Some(kept.clone());
+    }
     let open = after.open_last().filter(|_| open_last);
-    let (done, read_colr) = (kept.records, kept.colr.is_none());
+    let done = kept.records;
     let built = Copier::twice(|copier| {
-        let colr = read_colr
-            .then(|| color_specifications(file, copier))
-            .transpose()?;
         let mut whole = Passthrough::of(kept);
-        passthrough(
-            other.iter().copied().map(Ok).chain(after.whole_from(done)?),
-            copier,
-            &mut whole,
-        )?;
+        passthrough(after.whole_from(done)?, copier, &mut whole)?;
         let mut open_boxes = Passthrough {
             rreq_seen: whole.rreq_seen,
             ..Passthrough::default()
         };
         passthrough(open.into_iter().map(Ok), copier, &mut open_boxes)?;
-        Ok::<_, Error>((colr, whole, open_boxes))
+        Ok::<_, Error>((whole, open_boxes))
     })?;
-    let (colr, whole, open) = built;
-    if let Some(colr) = colr {
-        kept.colr = Some(colr);
-    }
-    kept.other = Some(file.other.len());
+    let (whole, open) = built;
     kept.records = after.recorded();
     kept.xml = whole.xml.finish();
     kept.uuid = whole.uuid.finish();
@@ -1125,14 +1145,37 @@ pub(crate) fn metadata(
         // A clone shares the compatibility list.
         file_type: kept
             .file_type
-            .get_or_insert_with(|| file.file_type.to_metadata())
-            .clone(),
+            .clone()
+            .ok_or_else(|| Error::inconsistent("no `ftyp` read"))?,
         // A clone shares the masks and the lists.
         reader_requirements: kept.rreq.clone().flatten().or(open.rreq),
     };
     plans.palette.describe(&mut metadata);
     plans.channels.describe(&mut metadata);
     Ok(metadata)
+}
+
+/// Read into the empty `kept` what the metadata reports of the boxes before
+/// the codestream: the `ftyp`, the `colr` boxes, and the top-level boxes
+/// [`passthrough`] collects.
+fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
+    let (colr, whole) = Copier::twice(|copier| {
+        let colr = color_specifications(file, copier)?;
+        let mut whole = Passthrough::default();
+        passthrough(file.other.iter().copied().map(Ok), copier, &mut whole)?;
+        Ok::<_, Error>((colr, whole))
+    })?;
+    kept.colr = Some(colr);
+    kept.file_type = Some(file.file_type.to_metadata());
+    kept.other = Some(file.other.len());
+    kept.xml = whole.xml.finish();
+    kept.uuid = whole.uuid.finish();
+    kept.ipr = whole.ipr.finish();
+    kept.uuid_info = whole.uuid_info.finish();
+    if whole.rreq_seen {
+        kept.rreq = Some(whole.rreq);
+    }
+    Ok(())
 }
 
 /// `list` with the items of `open` after its own, sharing them.

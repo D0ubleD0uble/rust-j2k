@@ -143,7 +143,7 @@ impl<'a> Copier<'a> {
 /// boxes the walk recorded, which the walk lets go of once they are in
 /// here. A last box of length 0 is never in them: its contents grow with
 /// the input.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Lists {
     /// How many boxes before the codestream the lists start with, once
     /// they are in.
