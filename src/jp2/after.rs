@@ -233,9 +233,7 @@ impl State {
             .map(|&npc| usize::from(npc));
         State {
             components: usize::from(header.ihdr.components),
-            has_color: header
-                .colr()
-                .any(|colr| matches!(colr.first(), Some(1 | 2))),
+            has_color: header.has_color(),
             mapped: palette.is_some() && mapped,
             palette,
             channel_definitions: raw_channels && header.cdef().next().is_some(),
@@ -1131,7 +1129,8 @@ mod tests {
         let ihdr = [
             0, 0, 0, 22, b'i', b'h', b'd', b'r', 0, 0, 0, 4, 0, 0, 0, 4, 0, 1, 7, 7, 0, 0,
         ];
-        let header = Jp2Header::parse(&ihdr, 0, &ihdr, true).expect("an ihdr alone reads");
+        let header = Jp2Header::parse(&ihdr, 0, &ihdr, super::super::header::Record::ALL)
+            .expect("an ihdr alone reads");
         let rest = [0u8; 16];
         let mut walk = AfterWalk::default();
         walk.unchecked.push((*b"colr", 8, 16));

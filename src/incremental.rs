@@ -466,9 +466,10 @@ impl IncrementalDecoder {
     /// `jp2h`, 1.3 ms for 100000 `colr` boxes after it), plus the contents it
     /// checks, 0.5 ms for a 4 MiB `ftyp` or a 65535-entry `cdef`. The first
     /// call that finds the `jp2c` box and passes its checks keeps a 24-byte
-    /// record for each header box (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in
-    /// or after `jp2h`, and for each `res ` in it, which later calls share; a
-    /// child of another type gets none. What a header builds for each call is
+    /// record for each header box (`bpcc`, `pclr`, `cmap`, `cdef`) in or
+    /// after `jp2h`, and for each `res ` in it, which later calls share; a
+    /// `colr` is held once, in the metadata's list, and a child of another
+    /// type gets nothing. What a header builds for each call is
     /// what depends on the options: entries for each output channel in
     /// `components`, `channels` and `channel_mapping`, which the header holds,
     /// 20 to 26 bytes a channel. There are at most 16384 output channels, one

@@ -281,13 +281,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so a later call builds neither again: it took 0.8 to 11 ms and 52 to 281
   KB on the conformance files, and now 2 to 3 µs and about 2 KB (#786).
 - `IncrementalDecoder::header` records the header boxes before the
-  codestream once: the `bpcc`, `colr`, `pclr`, `cmap` and `cdef` boxes in
-  or after `jp2h`, of every `jp2h`, and each `res ` in it. A later call
-  checks them and shares the records. 100000 `colr` boxes after the `jp2h`,
-  or 100000 `jp2h` boxes, took 10.5 MB a call, and 100000 `bpcc` children
-  6.3 MB; each now allocates under 1 KiB. The decoder holds a 24-byte record
-  for each such box, in blocks of 64: at most 3.2 bytes for each byte of
-  them, plus 128 bytes (#789).
+  codestream once: the `bpcc`, `pclr`, `cmap` and `cdef` boxes in or after
+  `jp2h`, of every `jp2h`, and each `res ` in it. A later call checks them
+  and shares the records. 100000 `colr` boxes after the `jp2h`, or 100000
+  `jp2h` boxes, took 10.5 MB a call, and 100000 `bpcc` children 6.3 MB; each
+  now allocates under 1 KiB. The decoder holds a 24-byte record for each such
+  box, in blocks of 64: at most 3.2 bytes for each byte of them, plus 128
+  bytes (#789). A `colr` gets no record: it is held once, as its entry in the
+  metadata's list (#792).
+- A repeat `IncrementalDecoder::header` call on a JP2 file whose bytes fed
+  end before the codestream's `SOC` is whole gives the last call's answer
+  without walking the boxes before the codestream again. With 100000 `colr`
+  or `xml ` boxes there, such a call took 4.9 to 6.3 MB, and now under 1 KiB
+  (#792).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.

@@ -96,7 +96,7 @@ pub(crate) use after::EndWalk;
 use boxes::{AfterWalk, BoxList, Boxes, Jp2Box, type_name, walk_after_codestream_kept};
 use channels::ChannelPlan;
 pub(crate) use header::is_jph;
-use header::{FileTypeBox, Jp2Header, check_file_type};
+use header::{FileTypeBox, Jp2Header, Record, check_file_type};
 pub(crate) use layout::BoxLayout;
 use palette::PalettePlan;
 pub(crate) use srgb::{IccMemo, SrgbPlan};
@@ -555,7 +555,17 @@ impl<'a> BeforeCodestream<'a> for Kept<'a> {
         payload: &'a [u8],
     ) -> std::result::Result<(), BoxFault> {
         let merged = match self.header.take() {
-            None => Jp2Header::parse(input, at, payload, !self.records_kept),
+            // The `colr` boxes are recorded where the metadata has not yet
+            // built its list of them, as the other boxes it reports are.
+            None => Jp2Header::parse(
+                input,
+                at,
+                payload,
+                Record {
+                    children: !self.records_kept,
+                    colr: !self.count_only,
+                },
+            ),
             Some(first) => first.merge(at, payload),
         };
         self.header = Some(merged?);
@@ -596,7 +606,7 @@ impl<'a> BeforeCodestream<'a> for FirstIhdr {
     ) -> std::result::Result<(), BoxFault> {
         // Only the `ihdr` is kept, so nothing is recorded.
         let read = match self.0 {
-            None => Jp2Header::parse(input, at, payload, false),
+            None => Jp2Header::parse(input, at, payload, Record::NONE),
             Some(ihdr) => Jp2Header::of_ihdr(ihdr).merge(at, payload),
         };
         self.0 = Some(read?.ihdr);
@@ -1269,7 +1279,7 @@ pub(crate) fn metadata(
 /// [`passthrough`] collects.
 fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
     // A walk that only counted these boxes holds none to read.
-    if file.other.len() != file.other_count {
+    if file.other.len() != file.other_count || !file.header.colr_recorded() {
         return Err(Error::inconsistent(
             "the boxes before the codestream were counted, not kept",
         ));

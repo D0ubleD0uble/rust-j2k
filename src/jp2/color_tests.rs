@@ -361,6 +361,23 @@ fn a_bpcc_before_ihdr_must_be_empty() {
         ])),
         ColorSpace::Grayscale
     );
+    // A `colr` before `ihdr`, which is read apart from the other boxes,
+    // does not move where `ihdr` sat among them: the `bpcc` after it still
+    // needs NC bytes, and the one before it none.
+    assert_eq!(
+        color_of(&with_jp2h_boxes(&[vec![
+            enum_colr(16),
+            bpcc(&[]),
+            enum_colr(17),
+            ihdr(255, 0),
+            bpcc(&[7, 7, 7]),
+        ]])),
+        ColorSpace::Srgb
+    );
+    refused(
+        &with_jp2h_boxes(&[vec![enum_colr(16), ihdr(255, 0), bpcc(&[])]]),
+        "one per component",
+    );
 }
 
 /// `is_usable` guards its own length: a payload under the 3 bytes of

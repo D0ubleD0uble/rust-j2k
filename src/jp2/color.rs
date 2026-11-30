@@ -85,21 +85,73 @@ impl Declared<'_> {
 /// in OpenJPEG: Kakadu writes `UnkC` 1 beside a `colr` it means (I.5.3.1 says
 /// to treat the image as if the methods reproduce it accurately). Every `colr`
 /// is still held to its size rules, so a malformed box is refused even when it
-/// would not have been used.
+/// would not have been used. The header reads each `colr` as the walk meets
+/// it ([`ColrScan`]), so this needs no record of them.
 pub(crate) fn read<'a>(header: &Jp2Header<'a>) -> Result<Declared<'a>> {
-    let mut first = None;
-    for payload in header.colr() {
+    header
+        .color()
+        .found
+        .clone()
+        .map(|first| first.unwrap_or(Declared::Space(ColorSpace::Unknown)))
+}
+
+/// What [`read`] and the walk after the codestream need of the `colr` boxes
+/// before it, read one box at a time in read order as the walk meets them:
+/// the first usable box or the first fault, whether any box has `METH` 1 or
+/// 2, and how many there are. It holds no record of the boxes, so it is the
+/// same whether the walk records them or the walks hold their list.
+#[derive(Debug, Clone)]
+pub(crate) struct ColrScan<'a> {
+    /// The first usable `colr`, or the first fault, in read order:
+    /// `Ok(None)` while neither has been met. A `colr` under 3 bytes is a
+    /// fault wherever it is; a `METH` 1 or 2 box that cannot be read is one
+    /// only where no usable box comes before it.
+    found: Result<Option<Declared<'a>>>,
+    /// Whether a `colr` with `METH` 1 or 2 has been read, usable or not.
+    any_method: bool,
+    /// How many `colr` boxes have been read.
+    count: usize,
+}
+
+impl Default for ColrScan<'_> {
+    fn default() -> Self {
+        ColrScan {
+            found: Ok(None),
+            any_method: false,
+            count: 0,
+        }
+    }
+}
+
+impl<'a> ColrScan<'a> {
+    /// Read the next `colr` in read order, as [`read`] once read the boxes
+    /// in turn: the first fault ends the reading.
+    pub(crate) fn see(&mut self, payload: &'a [u8]) {
+        self.count += 1;
+        self.any_method |= matches!(payload.first(), Some(&(ENUMERATED | RESTRICTED_ICC)));
+        let Ok(first) = &self.found else {
+            return;
+        };
         if payload.len() < 3 {
-            return Err(Error::file_format(format!(
+            self.found = Err(Error::file_format(format!(
                 "a `colr` box holds {} bytes; it needs at least 3 (`METH`, `PREC`, `APPROX`)",
                 payload.len()
             )));
-        }
-        if first.is_none() {
-            first = parse_usable(payload)?;
+        } else if first.is_none() {
+            self.found = parse_usable(payload);
         }
     }
-    Ok(first.unwrap_or(Declared::Space(ColorSpace::Unknown)))
+
+    /// Whether a `colr` with `METH` 1 or 2 has been read. Where [`read`]
+    /// passes, the first such box is the usable one it found.
+    pub(crate) fn any_method(&self) -> bool {
+        self.any_method
+    }
+
+    /// How many `colr` boxes have been read.
+    pub(crate) fn count(&self) -> usize {
+        self.count
+    }
 }
 
 /// Read one `colr` of at least 3 bytes. `None` for a `METH` that is neither 1

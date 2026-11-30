@@ -109,6 +109,9 @@ fn read_header_cut(
             if let Some(ended) = cut.main_still_cut(bytes) {
                 return Err(ended);
             }
+            if let Some(ended) = cut.unstarted_still(bytes) {
+                return Err(ended);
+            }
         }
         let walks = kept
             .as_deref_mut()
@@ -781,14 +784,14 @@ impl Over {
 /// | [`KeptFault`] | codestream start and main header `==` | The error for the tile-parts does not depend on the selection or the reduction. The walk checks itself that the input has not shrunk. |
 /// | [`KeptLargest`] | start, main header, area, reduction and [`Extent`] `==`; no extent for a count that passed on the main header alone | The count under the largest cap reads up to the codestream's end, so it holds for a codestream that closed at the same `EOC`. One that grows has another extent at each call and does not reuse it, unless the count read no tile-part: then it holds for any bytes after the main header. |
 /// | [`KeptEnd`] | start and first `SOT` `==`; length `<=` | The walk that finds where the codestream ends goes on over the bytes fed since. It gives the [`Extent`] that keys [`KeptLargest`]. |
-/// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. |
+/// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start; [`KeptCut::unstarted`] length `==` | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. A codestream of fewer than 2 bytes left no parse to go on from, and the bytes after the `jp2c` box header can change where it ends and the boxes after it, so its error holds only for the same bytes. |
 /// | [`KeptMain`] | codestream start `==`; codestream length `<=`; a sample hash of the main header's bytes `==` | The parse reads nothing past the first `SOT`, so a codestream at the same start that extends the one parsed holds the same main header. A main header refused once whole is kept the same way, as its error. The sample costs the same for any header. It carries the [`MainKey`] hashed once, which keys the parts above. |
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
 /// | `jp2::Lists` (in `jp2::AfterWalk`) | dropped with the walk; how many boxes before the codestream and how many of the walk's records it holds `==` | The bytes fed only grow and the walk is kept for one start, so a longer input holds the same boxes before the codestream, the same header and the same boxes after it up to where the walk stood. Each call reads the records the walk made since, and the walk lets go of those the lists hold. A box of length 0 runs to the end of the input, so the header leaves it out and it is never kept. A debug build checks each payload it copies against the input. |
-/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them; one that finds the `jp2c` box at another start reads them again. |
-/// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later walk checks them and shares these records in place of making new ones. Records past the end of the input are refused as `Error::Inconsistent`. |
+/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them, and reads each `colr` as it meets it without a record (`jp2::color::ColrScan`), so the `colr` list here is the one copy kept; one that finds the `jp2c` box at another start reads them again. |
+/// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes other than `colr` in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later walk checks them and shares these records in place of making new ones. Records past the end of the input are refused as `Error::Inconsistent`. |
 /// | `jp2::IccMemo` (in [`jp2::Walks`]) | the ICC profile's bytes `==`; the form read (gray or RGB) and the transform's format `==` | Reading a profile's curves and building a transform depend on the profile and the format alone. The checks that depend on the options run on each plan. A plan of another profile drops what is held. |
 ///
 /// [`KeptMain`] checks a sample of the main header's bytes, and [`KeptCut`]
@@ -820,8 +823,9 @@ impl Over {
 /// - [`jp2::Walks`]: 2504 bytes and up to four error messages, and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
-///   the box. Of the header boxes before the codestream (`bpcc`, `colr`,
-///   `pclr`, `cmap`, `cdef` in or after `jp2h`, and `res ` in it), a
+///   the box. Of the header boxes before the codestream (`bpcc`, `pclr`,
+///   `cmap`, `cdef` in or after `jp2h`, and `res ` in it; a `colr` is held
+///   only in the `colr` list of `jp2::Walks::before`), a
 ///   24-byte record each, in blocks of 64 that never move once full
 ///   (`jp2::Walks::header`). Of any other box it holds nothing but, for a last
 ///   box of length 0, a fixed record of where its read stopped
@@ -910,6 +914,11 @@ pub(crate) struct KeptCut {
     /// the codestream is the box's payload, and every read gives that error
     /// (see [`Self::main_still_cut`]).
     unended: Option<(jp2::EndWalk, Error)>,
+    /// In a JP2 file whose codestream holds fewer than the 2 bytes of its
+    /// `SOC` and whose `jp2c` box the input cuts short, the error the read
+    /// gave. It holds only for an input of the same length, which the bytes
+    /// fed only growing make the same input (see [`Self::unstarted_still`]).
+    unstarted: Option<Error>,
     /// A hash of a sample of the input when it was kept ([`sample_hash`]),
     /// to check in a debug build that a no shorter input still starts with
     /// it.
@@ -1064,6 +1073,7 @@ impl KeptCut {
             || self.main.is_some()
             || self.ended.is_some()
             || self.unended.is_some()
+            || self.unstarted.is_some()
     }
 
     /// The error a read of `bytes` gives where the walk of the boxes before
@@ -1076,6 +1086,22 @@ impl KeptCut {
             self.boxes = None;
         }
         ended
+    }
+
+    /// The error a read of `bytes` gives where an earlier read of the same
+    /// input found the codestream holding fewer than the 2 bytes of its
+    /// `SOC` ([`Self::unstarted`]). The bytes fed only grow (see
+    /// [`HeaderCache`]), so an input of the same length is the same input,
+    /// and a read of it from the start walks the same boxes to the same
+    /// error. `None` for a longer input, which drops the error: the bytes
+    /// after the `jp2c` box header can change where the codestream ends and
+    /// the boxes after it, so the read goes from the start.
+    fn unstarted_still(&mut self, bytes: &[u8]) -> Option<Error> {
+        let error = self.unstarted.take()?;
+        (bytes.len() == self.len).then(|| {
+            self.unstarted = Some(error.clone());
+            error
+        })
     }
 
     /// The error a read of the JP2 file `bytes` gives where the main header
@@ -1889,6 +1915,11 @@ fn read_jp2_file<'a>(
                     cut.ended = Some(error.clone());
                 } else if let Some(walk) = file.end_walk {
                     cut.unended = Some((walk, error.clone()));
+                } else if file.codestream.len() < 2 {
+                    // The parse found no `SOC` to go on from, so a repeat
+                    // read of the same input gives this error without the
+                    // walk of the boxes ([`KeptCut::unstarted_still`]).
+                    cut.unstarted = Some(error.clone());
                 }
             }
             parsed?

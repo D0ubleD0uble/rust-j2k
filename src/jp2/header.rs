@@ -3,10 +3,12 @@
 //!
 //! `ihdr` is parsed here because the codestream cannot be checked against the
 //! file without it. The other `jp2h` children are recorded as ranges of the
-//! input, in file order, for the code that interprets them.
+//! input, in file order, for the code that interprets them, the `colr` boxes
+//! apart from the rest.
 
 use super::BoxFault;
 use super::boxes::{Boxes, Jp2Box, type_name};
+use super::color::ColrScan;
 use super::list::{Extender, MetadataList};
 use super::metadata::FileType;
 use crate::{Error, Result};
@@ -162,9 +164,10 @@ impl Ihdr {
     }
 }
 
-/// The `jp2h` children other than `ihdr` that this reader reads (I.4: a reader
-/// ignores the boxes it does not know).
-const READ: [[u8; 4]; 6] = [*b"bpcc", *b"colr", *b"pclr", *b"cmap", *b"cdef", *b"res "];
+/// The `jp2h` children other than `ihdr` and `colr` that this reader reads
+/// (I.4: a reader ignores the boxes it does not know). A `colr` is read as
+/// the walk meets it and recorded apart ([`Jp2Header::colr`]).
+const READ: [[u8; 4]; 5] = [*b"bpcc", *b"pclr", *b"cmap", *b"cdef", *b"res "];
 
 /// A header box the header reads: its type and where its contents sit in
 /// the input, so that a record holds no borrow of it.
@@ -205,24 +208,60 @@ impl Records {
     }
 }
 
+/// Which header boxes a walk records ([`Jp2Header::parse`]). Where it
+/// records none of a kind, the boxes are still walked and checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Record {
+    /// Whether the walk records the children other than `colr`. Where it
+    /// does not, the records come from an earlier walk
+    /// ([`Jp2Header::adopt`]), or are not needed.
+    pub(crate) children: bool,
+    /// Whether the walk records the `colr` boxes. Where it does not, the
+    /// walks hold the list the metadata built of them, or it is not needed.
+    pub(crate) colr: bool,
+}
+
+impl Record {
+    /// Record every header box.
+    #[cfg(test)]
+    pub(crate) const ALL: Record = Record {
+        children: true,
+        colr: true,
+    };
+    /// Record no header box.
+    pub(crate) const NONE: Record = Record {
+        children: false,
+        colr: false,
+    };
+}
+
 /// The JP2 Header box's contents: `ihdr` parsed, every other child it reads
-/// recorded in one list in the order OpenJPEG reads them. Repeats are kept
-/// too, so the code that reads a box can apply its own rule (the first
-/// `colr` wins; a second `pclr` is an error).
+/// recorded in the order OpenJPEG reads them: the `colr` boxes in one list
+/// and the rest in another. Repeats are kept too, so the code that reads a
+/// box can apply its own rule (the first `colr` wins; a second `pclr` is an
+/// error).
 ///
 /// The order matters because OpenJPEG runs a box's handler as it meets the
 /// box, and a handler can depend on the ones before it (`bpcc` is checked
-/// against the component count `ihdr` sets). The list is in file order: the
-/// children of each `jp2h` box before the codestream, with the header boxes
-/// found misplaced at the top level after the first `jp2h` (see
-/// [`Jp2Header::add_misplaced`]) between them where they sit. [`Jp2Header::ihdr_at`]
-/// says where the first `ihdr` sat in it. [`Jp2Header::children`] gives
-/// the boxes, and the per-type accessors ([`Jp2Header::colr`] and the like)
-/// the payloads of one type, in that order.
+/// against the component count `ihdr` sets). The lists are in file order:
+/// the children of each `jp2h` box before the codestream, with the header
+/// boxes found misplaced at the top level after the first `jp2h` (see
+/// [`Jp2Header::add_misplaced`]) between them where they sit.
+/// [`Jp2Header::ihdr_at`] says where the first `ihdr` sat among the
+/// children other than `colr`. [`Jp2Header::children`] gives those boxes,
+/// and the per-type accessors ([`Jp2Header::pclr`] and the like) the
+/// payloads of one type, in that order.
+///
+/// What is read of a `colr` depends on no other type: the first usable box,
+/// any size fault, and whether a box has `METH` 1 or 2, in `colr` order
+/// alone. So each `colr` is read as the walk meets it ([`ColrScan`]), and
+/// [`Jp2Header::colr`] keeps the boxes only for the metadata's list of
+/// them, which the walks keep once it is built.
 ///
 /// Each record is a type and a range of the input, 24 bytes, held in
-/// blocks of 64 that are shared once full, so the records outlive the input
-/// ([`Records`]).
+/// blocks of 64. Those of the children other than `colr` are shared once
+/// full, so they outlive the input ([`Records`]); those of `colr` last only
+/// as long as the header.
 #[derive(Clone)]
 pub(crate) struct Jp2Header<'a> {
     /// The first `ihdr` read; later ones are ignored.
@@ -237,21 +276,25 @@ pub(crate) struct Jp2Header<'a> {
     /// boxes holds no memory. The list grows a block of 64 at a time and
     /// never moves a record, so it is never held twice.
     children: Extender<Child>,
-    /// Whether the walk records the boxes. Where it does not, the boxes
-    /// are still walked and checked, and the records come from an earlier
-    /// walk ([`Jp2Header::adopt`]), or are not needed.
-    record: bool,
+    /// Every `colr`, in read order, where the walk records them.
+    colr: Extender<Child>,
+    /// What is read of every `colr`, whether the walk records them or not.
+    color: ColrScan<'a>,
+    /// Which boxes the walk records.
+    record: Record,
 }
 
-/// The header as it reads: `ihdr` and the children, each as a box with its
-/// payload. Whether this walk made the records is left out, as it does not
-/// change what the header holds.
+/// The header as it reads: `ihdr`, the children, each as a box with its
+/// payload, and what was read of the `colr` boxes. Whether this walk made
+/// the records, and the `colr` records, are left out, as they do not change
+/// what the header reads.
 impl core::fmt::Debug for Jp2Header<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Jp2Header")
             .field("ihdr", &self.ihdr)
             .field("ihdr_at", &self.ihdr_at)
             .field("children", &DebugChildren(self))
+            .field("colr", &self.color)
             .finish()
     }
 }
@@ -267,20 +310,22 @@ impl core::fmt::Debug for DebugChildren<'_, '_> {
 
 impl<'a> Jp2Header<'a> {
     /// Read the first `jp2h` box, whose contents `payload` start at `at` of
-    /// `input`, recording its children if `record` is set. A fault is open
+    /// `input`, recording the boxes `record` names. A fault is open
     /// ([`BoxFault::open`]) where more bytes at the end of `payload` can
     /// change it.
     pub(crate) fn parse(
         input: &'a [u8],
         at: usize,
         payload: &'a [u8],
-        record: bool,
+        record: Record,
     ) -> core::result::Result<Self, BoxFault> {
         let header = Jp2Header {
             ihdr: Ihdr::default(),
             ihdr_at: 0,
             input,
             children: Extender::default(),
+            colr: Extender::default(),
+            color: ColrScan::default(),
             record,
         };
         header.read(at, payload, false)
@@ -295,7 +340,9 @@ impl<'a> Jp2Header<'a> {
             ihdr_at: 0,
             input: &[],
             children: Extender::default(),
-            record: false,
+            colr: Extender::default(),
+            color: ColrScan::default(),
+            record: Record::NONE,
         }
     }
 
@@ -328,15 +375,20 @@ impl<'a> Jp2Header<'a> {
         }
     }
 
-    /// Record `item`, whose contents start at `at` of the input, if this
-    /// header records.
+    /// Take `item`, whose contents start at `at` of the input: read it if it
+    /// is a `colr`, and record it if this header records its kind.
     fn push(&mut self, item: Jp2Box<'a>, at: usize) {
-        if self.record {
-            let child = Child {
-                kind: item.kind,
-                start: at,
-                end: at.saturating_add(item.payload.len()),
-            };
+        let child = Child {
+            kind: item.kind,
+            start: at,
+            end: at.saturating_add(item.payload.len()),
+        };
+        if &item.kind == b"colr" {
+            self.color.see(item.payload);
+            if self.record.colr {
+                self.colr.push(child);
+            }
+        } else if self.record.children {
             self.children.push(child);
         }
     }
@@ -409,10 +461,10 @@ impl<'a> Jp2Header<'a> {
                     self.ihdr_at = count;
                     known = true;
                 }
-            } else if READ.contains(&child.kind) {
+            } else if &child.kind == b"colr" || READ.contains(&child.kind) {
                 let start = at.saturating_add(boxes.payload_start(&child));
+                count += usize::from(&child.kind != b"colr");
                 self.push(child, start);
-                count += 1;
             }
         }
         if known && has_ihdr {
@@ -425,19 +477,14 @@ impl<'a> Jp2Header<'a> {
         }
     }
 
-    /// How many records the header holds.
+    /// How many records of children other than `colr` the header holds.
     pub(crate) fn count(&self) -> usize {
         self.children.len()
     }
 
-    /// Every recorded child, in read order.
+    /// Every recorded child other than `colr`, in read order.
     pub(crate) fn children(&self) -> impl Iterator<Item = Jp2Box<'a>> + '_ {
-        let input = self.input;
-        self.children.blocks().flatten().map(move |child| Jp2Box {
-            kind: child.kind,
-            // In range: `adopt` checks the records against the input.
-            payload: input.get(child.start..child.end).unwrap_or_default(),
-        })
+        boxes_of(self.input, &self.children)
     }
 
     /// The payloads of the children of one type, in read order.
@@ -447,9 +494,27 @@ impl<'a> Jp2Header<'a> {
             .map(|child| child.payload)
     }
 
-    /// Colour Specification boxes (I.5.3.3).
+    /// What was read of every `colr` (I.5.3.3), in read order, whether the
+    /// walk recorded them or not ([`super::color::read`]).
+    pub(crate) fn color(&self) -> &ColrScan<'a> {
+        &self.color
+    }
+
+    /// Whether a `colr` with `METH` 1 or 2 was read.
+    pub(crate) fn has_color(&self) -> bool {
+        self.color.any_method()
+    }
+
+    /// Colour Specification boxes (I.5.3.3), in read order, where the walk
+    /// recorded them: none where it read them without a record, as the walks
+    /// hold the metadata's list of them ([`colr_recorded`](Self::colr_recorded)).
     pub(crate) fn colr(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
-        self.payloads(*b"colr")
+        boxes_of(self.input, &self.colr).map(|child| child.payload)
+    }
+
+    /// Whether [`colr`](Self::colr) gives every `colr` the walk read.
+    pub(crate) fn colr_recorded(&self) -> bool {
+        self.colr.len() == self.color.count()
     }
 
     /// Palette boxes (I.5.3.4).
@@ -477,4 +542,17 @@ impl<'a> Jp2Header<'a> {
     pub(crate) fn res(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
         self.payloads(*b"res ")
     }
+}
+
+/// The boxes `records` hold, as boxes of `input`.
+fn boxes_of<'h, 'a: 'h>(
+    input: &'a [u8],
+    records: &'h Extender<Child>,
+) -> impl Iterator<Item = Jp2Box<'a>> + 'h {
+    records.blocks().flatten().map(move |child| Jp2Box {
+        kind: child.kind,
+        // In range: a walk records boxes of its own input, and `adopt`
+        // checks the records it takes against it.
+        payload: input.get(child.start..child.end).unwrap_or_default(),
+    })
 }

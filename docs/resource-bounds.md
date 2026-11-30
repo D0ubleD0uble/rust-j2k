@@ -555,9 +555,11 @@ lists, which it shares, and reads only the boxes after the codestream. A
 call still walks the boxes before the codestream to check them, but keeps no
 record of a box the metadata reports there, only a count. The first call also
 keeps a 24-byte record (12 on a 32-bit target) for each header box (`bpcc`,
-`colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it,
+`pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it,
 in blocks of 64 (`jp2::Walks::header`): a type and a range of the input, which
-borrows nothing. A child of another type, such as `free`, gets none. A later
+borrows nothing. A child of another type, such as `free`, gets none, and
+neither does a `colr`: the walk reads each `colr` as it meets it, and the
+`colr` list in `jp2::Walks::before` is the one copy kept. A later
 call checks the header boxes and shares these records instead of making new
 ones. So a call costs about 9 ns and nothing allocated for each box at the top
 level before the codestream, about 11 to 13 ns for each header box, plus the
@@ -568,10 +570,20 @@ slots of the table of blocks), and 128 bytes more, so at most 3.2 bytes for each
 byte of those boxes plus 128 bytes (an empty `res ` is 8 bytes). A full block
 never moves or grows, so no record is held twice, and the list needs no
 shrinking: 100000 `bpcc` children keep 2.47 MB, 2.75 bytes for each byte of
-them, and their first call peaks at 2.48 MB. Under `ColorOutput::Srgb`, the
-decoder also keeps what the plan read of an ICC profile and the transform it
-built (`jp2::IccMemo`), at most three transforms of 50 to 400 KB, so a later
-call builds none of them again.
+them, and their first call peaks at 2.48 MB. A `colr` is held once, as its
+32-byte entry in the `colr` list: 1M 11-byte `colr` boxes, inside `jp2h` or
+misplaced after it, keep 2.97 bytes for each byte of them, 15-byte ones 2.18,
+and 9-byte `bpcc` children 2.74 (`tests/header_kept_bound_alloc.rs`). The
+first call records each `colr` for the length of the call, to build the list,
+so it peaks at 5.21 for the 11-byte boxes, as `read_header` does. A list of
+records grows its first block as a `Vec` does, so a file with a few header
+boxes allocates room for those, not a block of 64. While the bytes fed end
+before the codestream's `SOC` is whole, a repeat call on the same bytes gives
+the last call's answer without walking the boxes again, and allocates under
+1 KiB (`tests/header_codestream_unstarted_alloc.rs`). Under
+`ColorOutput::Srgb`, the decoder also keeps what the plan read of an ICC
+profile and the transform it built (`jp2::IccMemo`), at most three transforms
+of 50 to 400 KB, so a later call builds none of them again.
 
 These were measured with the same program, on more shapes: the base file
 alone; with 100000 empty `xml ` boxes or 100000 empty `free` boxes before
