@@ -449,9 +449,12 @@ off on the same bytes. It keeps about 140 bytes for each tile counted under
 its own header and up to 9 bytes for each other tile: a byte for each tile of
 the grid, and 8 for each tile up to the last one the selection reads, where
 the walk notes where its first tile-part starts (about 576 KiB at 65535
-tiles), and a key of the main header (two integers), not a copy. A file whose
-tiles' sizes show them within the caps keeps nothing of the tiles; any other
-keeps a few hundred bytes, plus the per-tile counts. Where a call checks a
+tiles). Those are keyed on the `MainKey` of the main header's kept parse.
+Once the main header is whole, the decoder also keeps that parse: 16 bytes for
+each `PPM` segment and none of the `PPM` data (4576 bytes for a 16.8 MB main
+header of `PPM` data), and 8.7 MB at most. A file whose tiles' sizes show them
+within the caps keeps nothing of the tiles; any other keeps a few hundred
+bytes, plus the per-tile counts. Where a call checks a
 stop against the count under the largest cap (the hold rule above), that count
 goes on from the same kept walk and counts, as nothing kept depends on the
 cap, and its answer is kept for where the codestream ends: at its `EOC`, or,
@@ -713,9 +716,13 @@ the bytes is in. That is one image reconstruction per image, so at most
 about `log2(n)` of them under the doubling cadence. Each refine also
 parses the main header and walks the tile-part headers again; these are
 linear in the headers, and take about 30 µs for the 16 KB of `TLM` entries
-of `tile_header/tlm_32_16k.j2k`. And for a JP2 file whose last tile-part
-has `Psot = 0`, each refine makes the walk that finds where its packets end
-(see [The `read_header` walk](resource-bounds.md#the-read_header-walk)).
+of `tile_header/tlm_32_16k.j2k`. A main header of 16.8 MB of `PPM` data
+(4.19 million empty records) costs a refine that decodes about 64 ms and
+about 64 KB allocated (31 KB peak). A refine decodes only when the bytes fed
+have doubled; one that only waits allocates nothing and takes under 1 µs.
+And for a JP2 file whose last tile-part has `Psot = 0`, each refine makes the
+walk that finds where its packets end (see [The `read_header`
+walk](resource-bounds.md#the-read_header-walk)).
 
 ## What a later decoder could add
 

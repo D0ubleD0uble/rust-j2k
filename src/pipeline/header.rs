@@ -791,11 +791,12 @@ impl Over {
 /// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later walk checks them and shares these records in place of making new ones. Records past the end of the input are refused as `Error::Inconsistent`. |
 /// | `jp2::IccMemo` (in [`jp2::Walks`]) | the ICC profile's bytes `==`; the form read (gray or RGB) and the transform's format `==` | Reading a profile's curves and building a transform depend on the profile and the format alone. The checks that depend on the options run on each plan. A plan of another profile drops what is held. |
 ///
-/// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
-/// the prefix it was kept for in a debug build, but neither makes a cache
-/// safe to reuse over other bytes. It is kept for one codestream, main
-/// header, selection and reduction; a call that reads another, as after a
-/// change of region, starts again.
+/// [`KeptMain`] checks a sample of the main header's bytes, and [`KeptCut`]
+/// checks the prefix it was kept for in a debug build, but neither makes a
+/// cache safe to reuse over other bytes. The parts keyed on [`MainKey`] take
+/// it from the kept parse, and no call hashes the main header again. The
+/// cache is kept for one codestream, main header, selection and reduction; a
+/// call that reads another, as after a change of region, starts again.
 ///
 /// # Memory
 ///
