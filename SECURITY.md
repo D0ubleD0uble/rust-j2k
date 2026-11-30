@@ -46,8 +46,9 @@ the setters) return either a result or a typed `Error` for any input. They
 never panic, read out of bounds or hang, and they allocate at most what the
 limits allow. For the one-shot functions that is about 6.4 GiB at peak for an
 input of up to 64 MiB, and about 102 bytes per byte of input past that, plus
-up to about 3.2 bytes for each byte of JP2 metadata boxes (step 1 of [Running
-a decode service](#running-a-decode-service)). An `IncrementalDecoder` holds
+up to about 3.2 bytes for each byte of JP2 metadata boxes and about 4.6 MiB
+more for the first `rreq` (step 1 of [Running a decode
+service](#running-a-decode-service)). An `IncrementalDecoder` holds
 one decode's peak plus the packet walks it keeps, at most twice the image's
 samples plus twice the walk of the largest tile walked so far, plus up to
 twice the bytes fed. If the machine can't supply that, the process aborts, as
@@ -67,13 +68,14 @@ docs](https://docs.rs/rust-j2k/latest/rust_j2k/fn.decode.html)). A file
 that spends its bytes on code-block segments peaks past 43 with square
 tiles too: a 96 MB file of one such tile after 39 tiles of samples peaked
 at about 77 bytes per byte. About 102 is the bound for any file, plus up to
-about 3.2 for each byte of JP2 metadata boxes. Padding counts as input, even in
+about 3.2 for each byte of JP2 metadata boxes and about 4.6 MiB more for
+the first `rreq`. Padding counts as input, even in
 a conformant file (`COM` segments, a JP2 `xml ` box, bytes after `EOC`), and it
 compresses well: 67 MB of zeros gzips to 65 KB. Bound the input's size (step 1
 of [Running a decode service](#running-a-decode-service)).
 Past 64 MiB the worst-case peak is about 102 times that size, plus up to about
-3.2 bytes for each byte of JP2 metadata boxes, and, for an
-`IncrementalDecoder`, one decode's peak plus the packet walks it keeps and the
+3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB more for the
+first `rreq`, and, for an `IncrementalDecoder`, one decode's peak plus the packet walks it keeps and the
 bytes fed (see below). A one-tile 1 x 2^30 image followed by 128 MiB of zeros
 after `EOC` (134,283,241 bytes) decodes at the
 defaults (`strict` on) in 23.5 s with a peak RSS of 8.30 GiB, measured. The
@@ -115,7 +117,9 @@ its calls, `header` also holds:
   payloads read in the same call, behind a 16-byte header (8 on a 32-bit
   target). That is at most about 3 bytes for each byte of such boxes fed,
   whatever the pieces: 3.1 measured for 8-byte `xml ` boxes, 2.7 for 9-byte
-  ones, and 2.4 for 24-byte ones fed one box a call.
+  ones, and 2.4 for 24-byte ones fed one box a call. The first `rreq` holds
+  an entry of 32 or 40 bytes (24 or 36) for each feature, at most about
+  4.6 MiB more, read once and shared the same way.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
 also "Work and memory" in
@@ -159,7 +163,8 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    8 bytes for each byte of them while the boxes are read, and up to about 3.2
    through the decode and after it, measured (a `jp2c` box longer than its
    codestream makes the boxes after it walked twice, which adds time but no
-   records). A box before the
+   records). The first `rreq` keeps an entry for each of its features, up
+   to about 4.6 MiB more, which it also peaks at. A box before the
    codestream that is neither read nor reported holds nothing (see "JP2 box
    records" in [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 2. **Set a fixed sample ceiling.** Set `DecodeOptions::sample_limit` to

@@ -223,7 +223,8 @@ A tiled image peaks lower, as each tile is reconstructed in turn, and a
 one-tile image is also held to the code-blocks and precincts a tile allows
 ([Code-blocks and precincts per tile](#code-blocks-and-precincts-per-tile)),
 which grow with the limit. JP2 metadata boxes add up to about 3.2 bytes for
-each byte of them (see [JP2 box records](#jp2-box-records)). An
+each byte of them, and the first `rreq` about 4.6 MiB more (see [JP2 box
+records](#jp2-box-records)). An
 `IncrementalDecoder` can hold one decode's peak plus the packet walks it
 keeps, at most twice the image's samples plus twice the walk of the largest
 tile walked so far, plus up to twice the bytes fed.
@@ -244,7 +245,8 @@ counted are the bytes in memory, not on the wire, and padding compresses well:
 67 MB of zeros gzips to 65 KB. So a service should bound the input size it
 accepts, measured after any decompression. Past 64 MiB the worst-case peak is
 about 102 times that size, plus up to about 3.2 bytes for each byte of JP2
-metadata boxes, and, for an `IncrementalDecoder`, one decode's peak plus the
+metadata boxes, about 4.6 MiB more for the first `rreq`, and, for an
+`IncrementalDecoder`, one decode's peak plus the
 packet walks it keeps and the bytes fed (see below). A one-tile 1 x 2^30
 image needs 128 MiB of input to fit the default. Measured: with 128 MiB of zeros
 after `EOC` (134,283,241 bytes) it decodes at the defaults (`strict` on) in 23.5
@@ -285,8 +287,8 @@ service](#figures-for-a-decode-service)). So below about 2^26 the records, not
 the samples, set the peak. The figure to plan on is 3.2 x 4n for the samples,
 plus about 0.8 GiB for one tile's records, plus up to about 65 bytes for each
 byte of input for [segment records](#segment-records), plus up to about 3.2
-bytes for each byte of JP2 metadata boxes ([JP2 box records](#jp2-box-records)),
-plus the input. The measured peaks against `n` are in that section. An
+bytes for each byte of JP2 metadata boxes and about 4.6 MiB more for the
+first `rreq` ([JP2 box records](#jp2-box-records)), plus the input. The measured peaks against `n` are in that section. An
 `IncrementalDecoder` can hold one decode's peak plus the packet walks it
 keeps, at most twice the image's samples plus twice the walk of the largest
 tile walked so far, plus up to twice the bytes fed. What to
@@ -385,10 +387,24 @@ the smallest box costs the most for its size: an 8-byte `xml ` box (no
 payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one 2.7,
 an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid` 1.6.
 With the lists' blocks, the metadata holds up to about 3.2 bytes for each byte
-of metadata boxes. An ICC profile is held once, by the `colr` entry and the
+of these boxes. An ICC profile is held once, by the `colr` entry and the
 color space that share it. These sizes are those of a 64-bit target. On a
 32-bit one a `Payload` and an `xml ` or `jp2i` entry are 20 bytes, a `colr`
 24, and a `uuid` or `uinf` 36, so a box costs as much or less.
+
+The first `rreq` is the one box that can cost more for its size. Its masks
+are `Payload`s, held as the payloads above, and its features are entries in
+two lists: 32 bytes for a standard feature, which takes 2 bytes of the box
+and its mask, and 40 for a vendor feature, which takes 16 and its mask (24
+and 36 on a 32-bit target). A box of standard features with masks of no
+bytes holds 16 bytes for each byte of it. But only the first `rreq` is read,
+and it has at most 65535 features of each kind, so its entries hold at most
+about 4.6 MiB, whatever its size; its masks of over 15 bytes count as
+payload bytes. So the metadata holds up to about 3.2 bytes for each byte of
+metadata boxes, and about 4.6 MiB more for the first `rreq`. The box is read
+once, in the pass that keeps what it builds: the pass before it only checks
+the box, and walks it again only for masks long enough to share an
+allocation, so the box peaks at what it holds.
 
 While the boxes are read, the walk's record of 24 bytes a box, in a list
 that grows by doubling, comes on top, and the lists are built as the
@@ -453,6 +469,36 @@ each byte over the baseline, from the first walk's 24-byte record of each
 box, and hold nothing, as the metadata reports no `colr` after the
 codestream. The second walk costs only time: 16 MiB of 8-byte unknown boxes
 took 0.01 s decoded after the `jp2c` and 0.02 s with the `jp2c` box padded.
+
+The first `rreq` was measured on the same file with one `rreq` added before
+the `jp2c` box, of `NSF` = `NVF` = 65535 unless the row says otherwise, by a
+release program that reads the file into memory and then calls `decode`, or
+feeds it all to an `IncrementalDecoder` and calls `header` once and then 10
+more times. The heap columns are the bytes a counting allocator saw over the
+call, for each byte of the box: its peak, and what is held after it. The
+resident columns are `/usr/bin/time -v`'s peak resident set less that of
+the same program on an `rreq` with no features (2.9 MiB), input included, in
+MiB. "A later call" is the median time of a `header` call with nothing new
+fed. "Before #783" is the same program on the parent commit, when the masks
+were `Vec<u8>`s and the features `Vec`s, and the header and the metadata
+each held a copy; the 1-minute load was about 3 to 4.
+
+| `rreq` (box size) | Heap peak before #783 | Heap peak now | Heap held before #783 | Heap held now | Resident peak before #783 | Resident peak now | A later call before #783 | A later call now |
+| ----------------- | --------------------- | ------------- | --------------------- | ------------- | ------------------------- | ----------------- | ------------------------ | ---------------- |
+| `ML` 0 (1.18 MB) | 8.00 | 4.08 | 4.00 | 4.07 | 13.3 | 5.7 | 4.9 ms | 2.3 µs |
+| `ML` 1 (1.31 MB) | 7.40 | 3.67 | 3.70 | 3.66 | 18.2 | 5.7 | 25.8 ms | 2.4 µs |
+| `ML` 8 (2.23 MB) | 5.18 | 2.16 | 2.59 | 2.15 | 19.0 | 6.7 | 28.9 ms | 2.3 µs |
+| `ML` 0, `NVF` = 0 (131 KB) | 32.0 | 16.4 | 16.0 | 16.3 | 6.0 | 2.1 | 1.0 ms | 2.2 µs |
+
+The box is now built once and held once: it peaks at what it holds, about
+4.6 MiB at most for the 131,070 entries, where it peaked at twice that.
+Over the same baseline it held 11 to 16 MiB resident after `decode` before,
+as the copies let go stayed with the allocator, and holds 2.7 to 3.7 now.
+Each later `header` call held a copy of the whole box, 4.0, 3.7 and 2.6
+bytes of heap for each byte of it in the three full rows, and now allocates
+1160 bytes and shares the box. The `ML` 1 and `ML` 8 masks are held in their
+entries, so they hold less than the `ML` 0 box for each byte of it; the
+lists' blocks add the 0.07 the `ML` 0 rows hold over 4.0.
 
 ### Segment records
 

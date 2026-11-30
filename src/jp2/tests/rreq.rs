@@ -140,6 +140,21 @@ fn an_rreq_whose_feature_count_overruns_it_is_left_out() {
     }
 }
 
+/// The entry sizes `docs/resource-bounds.md` gives: 32 and 40 bytes on a
+/// 64-bit target, 24 and 36 on a 32-bit one.
+#[test]
+fn a_feature_entry_is_the_size_the_docs_give() {
+    let expected = if cfg!(target_pointer_width = "64") {
+        [32, 40]
+    } else {
+        [24, 36]
+    };
+    assert_eq!(
+        [size_of::<StandardFeature>(), size_of::<VendorFeature>()],
+        expected
+    );
+}
+
 /// A last `rreq` of length 0 after the codestream, which is read apart
 /// from the other boxes, is reported when it is the first, and hidden by a
 /// malformed first one.
