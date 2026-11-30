@@ -798,12 +798,12 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 1424 bytes and up to four error messages, and a
+/// - [`jp2::Walks`]: 1824 bytes and up to four error messages, and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
 ///   the box. Of any other box it holds nothing but, for a last box of
 ///   length 0, a fixed record of where its read stopped
-///   (`jp2::after::OpenRead`), 152 of those 1424 bytes;
+///   (`jp2::after::OpenRead`), 152 of those 1824 bytes;
 /// - `jp2::Lists` (in `jp2::AfterWalk`): the reported boxes, each an entry
 ///   of 24 bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and
 ///   36 for both) and, for a payload of over 15 bytes, its bytes in a chunk
@@ -814,7 +814,11 @@ impl Over {
 ///   KiB or one box at a time. The first `rreq` is an entry of 32 bytes for
 ///   each standard feature and 40 for each vendor feature (24 and 36 on a
 ///   32-bit target), with its masks held as payloads are: at most about
-///   4.6 MiB more.
+///   4.6 MiB more. Once a `jp2c` box is found, the boxes before it are
+///   fixed, so the lists also keep what the header builds of them: the
+///   `ftyp` as a `FileType`, and the palette, its `cmap` and the `cdef`
+///   (`jp2::BoxLayout`), 4 bytes for each entry of a palette column (at
+///   most about 1 MiB), 10 for each `cdef` entry.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.

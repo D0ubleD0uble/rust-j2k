@@ -31,6 +31,9 @@ const _: () = {
     holds::<MetadataList<ColorSpecification>>();
     holds::<MetadataList<StandardFeature>>();
     holds::<MetadataList<VendorFeature>>();
+    holds::<MetadataList<ChannelDefinitionEntry>>();
+    holds::<MetadataList<[u8; 4]>>();
+    holds::<MetadataList<[u8; 16]>>();
     holds::<MetadataListIter<'static, XmlBox>>();
     holds::<MetadataListIntoIter<XmlBox>>();
     holds::<ComponentInfo>();

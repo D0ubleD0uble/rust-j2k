@@ -175,6 +175,14 @@ fn every_header_box_is_read_once_and_shared() {
             per_byte(allocated),
             per_byte(held)
         );
+        // Built once, so the peak is what is held, about 1.07 and 1.26
+        // bytes for each byte of the boxes; 1.47 and 1.90 when the plans
+        // and the metadata each read a copy.
+        assert!(per_byte(held) < 1.4, "held {held}");
+        assert!(per_byte(peak) < 1.4, "peak {peak}");
+        // No copy is held beside the one kept at the end: the peak is 986
+        // and 10832 bytes over what is held.
+        assert!(peak - held < 32 << 10, "peak {peak}, held {held}");
         drop(header);
 
         // Incremental: a call with nothing new fed shares what the last one

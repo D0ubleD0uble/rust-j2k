@@ -83,8 +83,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   can no longer build a `ColorSpace::RestrictedIcc`: match on it and read the
   profile (#769).
 - `Jp2Metadata::xml`, `uuid`, `ipr`, `uuid_info` and `color_specifications`,
-  and `ReaderRequirements::standard_features` and `vendor_features`, are a
-  `MetadataList`, not a `Vec`. A clone shares its items, so
+  `ReaderRequirements::standard_features` and `vendor_features`,
+  `FileType::compatibility` and `UuidInfo::ids` are a `MetadataList`, not a
+  `Vec`, and `Jp2Metadata::channel_definitions` is an
+  `Option<MetadataList<ChannelDefinitionEntry>>`. A clone shares its items, so
   `IncrementalDecoder::header` reads only the boxes fed since the last call.
   It is not a slice, so `&list[..]` and slice methods do not work: use
   `.iter()`, `for item in &list`, or `for item in list` (a
@@ -94,7 +96,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to a slice, `Vec` or array of the same items, either way round. It has no
   public constructor but `Default`, an empty list. It cannot be changed in
   place: assign `Default::default()` to empty it, or edit a `.to_vec()` (#769,
-  #780, #783).
+  #780, #783, #786).
 - `IncrementalDecoder::header` leaves out of the metadata a last box of length
   0 after the codestream of a type the metadata reports (`xml `, `uuid`,
   `jp2i`, `uinf`, `rreq`), as more bytes can still change it. `finish`,
@@ -250,6 +252,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which copied it in 4.9 ms, takes about 2 µs. Its entries hold at most
   about 4.6 MiB, so the metadata holds up to about 3.2 bytes for each byte of
   metadata boxes and about 4.6 MiB more for the first `rreq` (#783).
+- The `ftyp`, `pclr`, `cmap` and `cdef` boxes and the `uinf` UUIDs are read
+  once too, and a later header shares them. Each was read twice by a read of
+  the file, once for the checks and once for the metadata, and copied by each
+  `header` call. A 4 MiB `ftyp` peaked at 2.0 bytes of heap for each byte of
+  it and now peaks at 1.16, what it holds; a 65535-entry `cdef` 3.4 and now
+  1.8; a 1024 x 255 `pclr` 8.2 and now 4.3. A `header` call with nothing new
+  fed copied each again, 4.9 ms and 8.4 MB of heap for the `ftyp`, and now
+  allocates about 1 KiB. It still checks the boxes before the codestream,
+  which takes 0.5 ms for the `ftyp` or the `cdef` and 24 µs for the `pclr`,
+  where it took 4.9, 1.0 and 1.6 ms. A palette holds 4 bytes
+  for each entry of a column, at most about 1 MiB, so the metadata holds up
+  to about 3.2 bytes for each byte of metadata boxes, about 4.6 MiB more for
+  the first `rreq` and about 1 MiB more for a palette (#786).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.
