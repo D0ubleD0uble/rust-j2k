@@ -778,6 +778,8 @@ impl Over {
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
 /// | `jp2::Lists` (in `jp2::AfterWalk`) | dropped with the walk; how many boxes before the codestream and how many of the walk's records it holds `==` | The bytes fed only grow and the walk is kept for one start, so a longer input holds the same boxes before the codestream, the same header and the same boxes after it up to where the walk stood. Each call reads the records the walk made since, and the walk lets go of those the lists hold. A box of length 0 runs to the end of the input, so the header leaves it out and it is never kept. A debug build checks each payload it copies against the input. |
+/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them; one that finds the `jp2c` box at another start reads them again. |
+/// | `jp2::IccMemo` (in [`jp2::Walks`]) | the ICC profile's bytes `==`; the form read (gray or RGB) and the transform's format `==` | Reading a profile's curves and building a transform depend on the profile and the format alone. The checks that depend on the options run on each plan. A plan of another profile drops what is held. |
 ///
 /// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
 /// the prefix it was kept for in a debug build, but neither makes a cache
@@ -798,12 +800,16 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 1824 bytes and up to four error messages, and a
+/// - [`jp2::Walks`]: 2448 bytes and up to four error messages, and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
 ///   the box. Of any other box it holds nothing but, for a last box of
 ///   length 0, a fixed record of where its read stopped
-///   (`jp2::after::OpenRead`), 152 of those 1824 bytes;
+///   (`jp2::after::OpenRead`), 152 of those 2448 bytes. Under
+///   `ColorOutput::Srgb` with an ICC profile, it also holds what the plan
+///   read of the profile and built from it (`jp2::IccMemo`): the curves
+///   read and a transform for each output format, at most three, of 50 to
+///   400 KB each, and a 768-byte table for a gray one;
 /// - `jp2::Lists` (in `jp2::AfterWalk`): the reported boxes, each an entry
 ///   of 24 bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and
 ///   36 for both) and, for a payload of over 15 bytes, its bytes in a chunk
@@ -818,7 +824,8 @@ impl Over {
 ///   fixed, so the lists also keep what the header builds of them: the
 ///   `ftyp` as a `FileType`, and the palette, its `cmap` and the `cdef`
 ///   (`jp2::BoxLayout`), 4 bytes for each entry of a palette column (at
-///   most about 1 MiB), 10 for each `cdef` entry.
+///   most about 1 MiB), 10 for each `cdef` entry. `jp2::Walks::before`
+///   shares all of these with the lists, so it holds no heap of its own.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.
@@ -1688,12 +1695,15 @@ fn read_jp2_file<'a>(
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
     // A one-shot read keeps what it reads for itself alone.
     let (mut fresh, mut fresh_before) = (jp2::Lists::default(), None);
+    let mut fresh_icc = jp2::IccMemo::default();
     let jp2::KeptLists {
         lists: kept,
         before,
+        icc,
     } = reported.unwrap_or(jp2::KeptLists {
         lists: &mut fresh,
         before: &mut fresh_before,
+        icc: &mut fresh_icc,
     });
     let layout = jp2::box_layout(file, kept)?;
     let parsed = match cut {
@@ -1778,49 +1788,51 @@ fn read_jp2_file<'a>(
     let hold = Hold::of(file);
     let srgb = match options.color {
         ColorOutput::AsCoded => None,
-        ColorOutput::Srgb => match plan_srgb_step(&metadata, &plans, &selection, siz, options, cap)
-        {
-            Ok(plan) => {
-                // A converted image is sRGB (or gray) and carries no
-                // profile, as OpenJPEG reports it.
-                plan.describe(&mut metadata);
-                Some(plan)
-            }
-            Err(error) if streamed => {
-                // The decode plans the step before it parses any tile-part,
-                // so none can bring a fault first: the refusal is held as a
-                // stop past tile-parts that closed is. Only the first error
-                // is held: it is the one the decode gives.
-                let stop = Stop {
-                    error,
-                    fault: false,
-                    closed: true,
-                };
-                // A guard that changes no answer today: the step's only
-                // check on the cap, its output against the sample limit,
-                // comes after every check that refuses it as `Unsupported`,
-                // and a size-limit refusal more bytes lift does not reach
-                // here (`Hold::gives`). So the step under the largest cap
-                // meets the same refusal. A check on the cap placed before
-                // one of those would need it: under a larger cap that check
-                // passes and another refusal comes, so the first must hold.
-                // It is kept for that, as `Hold::gives` says of its guards.
-                let largest = || {
-                    let largest = samples::Cap {
-                        allowed: samples::ADDRESSABLE_SAMPLES,
-                        ..cap
-                    };
-                    plan_srgb_step(&metadata, &plans, &selection, siz, options, largest).err()
-                };
-                if held.is_some() || !hold.gives(&stop, cap, largest) {
-                    held.get_or_insert(stop.error);
-                    None
-                } else {
-                    return Err(stop.error.into());
+        ColorOutput::Srgb => {
+            match plan_srgb_step(&metadata, &plans, &selection, siz, options, cap, icc) {
+                Ok(plan) => {
+                    // A converted image is sRGB (or gray) and carries no
+                    // profile, as OpenJPEG reports it.
+                    plan.describe(&mut metadata);
+                    Some(plan)
                 }
+                Err(error) if streamed => {
+                    // The decode plans the step before it parses any tile-part,
+                    // so none can bring a fault first: the refusal is held as a
+                    // stop past tile-parts that closed is. Only the first error
+                    // is held: it is the one the decode gives.
+                    let stop = Stop {
+                        error,
+                        fault: false,
+                        closed: true,
+                    };
+                    // A guard that changes no answer today: the step's only
+                    // check on the cap, its output against the sample limit,
+                    // comes after every check that refuses it as `Unsupported`,
+                    // and a size-limit refusal more bytes lift does not reach
+                    // here (`Hold::gives`). So the step under the largest cap
+                    // meets the same refusal. A check on the cap placed before
+                    // one of those would need it: under a larger cap that check
+                    // passes and another refusal comes, so the first must hold.
+                    // It is kept for that, as `Hold::gives` says of its guards.
+                    let largest = || {
+                        let largest = samples::Cap {
+                            allowed: samples::ADDRESSABLE_SAMPLES,
+                            ..cap
+                        };
+                        plan_srgb_step(&metadata, &plans, &selection, siz, options, largest, icc)
+                            .err()
+                    };
+                    if held.is_some() || !hold.gives(&stop, cap, largest) {
+                        held.get_or_insert(stop.error);
+                        None
+                    } else {
+                        return Err(stop.error.into());
+                    }
+                }
+                Err(error) => return Err(error.into()),
             }
-            Err(error) => return Err(error.into()),
-        },
+        }
     };
     Ok(Jp2Prefix {
         codestream: file.codestream,
@@ -1843,6 +1855,7 @@ fn plan_srgb_step(
     siz: &codestream::markers::Siz,
     options: &DecodeOptions,
     cap: samples::Cap,
+    icc: &mut jp2::IccMemo,
 ) -> Result<jp2::SrgbPlan> {
     let plan = jp2::plan_srgb(
         metadata,
@@ -1850,6 +1863,7 @@ fn plan_srgb_step(
         &selection.area,
         options.resolution_reduction,
         cap,
+        icc,
     )?;
     // Chroma replication keys on the parity of the area's origin on the
     // reference grid (the full-resolution one, whatever the reduction), so

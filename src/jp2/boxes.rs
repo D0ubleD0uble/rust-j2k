@@ -46,10 +46,20 @@ pub(crate) struct Jp2Box<'a> {
 /// A four-character box type as printable text: `jp2h`, `xml `, or escaped
 /// bytes for a type that is not ASCII.
 pub(crate) fn type_name(kind: [u8; 4]) -> String {
-    kind.iter()
-        .flat_map(|&b| std::ascii::escape_default(b))
-        .map(char::from)
-        .collect()
+    TypeName(kind).to_string()
+}
+
+/// [`type_name`] as it is written, building no `String`, for a walk that
+/// names a box only if it fails.
+struct TypeName([u8; 4]);
+
+impl std::fmt::Display for TypeName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0
+            .iter()
+            .flat_map(|&b| std::ascii::escape_default(b))
+            .try_for_each(|c| std::fmt::Write::write_char(f, char::from(c)))
+    }
 }
 
 /// Iterates the boxes laid end to end in one byte slice: the whole file, or
@@ -194,7 +204,8 @@ impl<'a> Boxes<'a> {
             && !codestream
             && rest.len() < 16
             && rest.get(8..).is_some_and(|xl| xl.iter().all(|&b| b == 0));
-        let name = type_name(kind);
+        // Written only into an error.
+        let name = TypeName(kind);
         self.last_open_ended = lbox == 0;
 
         // The box's total length (header included) and its header length. A

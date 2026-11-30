@@ -5,15 +5,19 @@
 //! One file holds a large box of each type the metadata reports or reads:
 //! an `ftyp` of 262144 compatibility codes (1 MiB), and in the `jp2h` a
 //! `pclr` of 1024 entries by 8-bit columns, its `cmap`, a `cdef` of 65535
-//! entries and a second `colr` with a 256 KiB profile. Before the
-//! codestream it holds an `rreq`, an `xml `, a `uuid`, a `jp2i` and a
-//! `uinf` of 4096 UUIDs, and after it the same again with a `colr`. A call
-//! of `IncrementalDecoder::header` with nothing new fed must allocate a
-//! few KiB, and each header held must add a few hundred bytes, whatever
-//! the boxes hold: under 4 KiB and 1 KiB with 3 palette columns. Each
-//! column is an output channel, which the plans and the header hold an
-//! entry of in a `Vec` built for the options, so with 255 columns a call
-//! allocates under 40 KiB and a header holds under 8 KiB.
+//! entries, a second `colr` with a 256 KiB profile and a `res `. Before
+//! the codestream it holds an `rreq` with masks of 255 bytes, an `xml `, a
+//! `uuid`, a `jp2i` and a `uinf` of 4096 UUIDs, then 200 small `uuid` and
+//! 200 small `uinf` boxes, and after it the same again with a `colr`. A
+//! call of `IncrementalDecoder::header` with nothing new fed must allocate
+//! a few KiB, and each header held must add a few hundred bytes, whatever
+//! the boxes hold and however many there are: under 4 KiB and 1 KiB with 3
+//! palette columns (1304 and 98 bytes, measured). Each column is an output
+//! channel, which the plans and the header hold an entry of in a `Vec`
+//! built for the options, so with 255 columns a call allocates under 40
+//! KiB and a header holds under 8 KiB (30536 and 6650 bytes). The same
+//! holds while the codestream is fed 4 KiB at a time, and each header then
+//! shares the first one's lists.
 //!
 //! The bytes are counted with a counting global allocator, so this file holds
 //! a single test. The shim is in `tests/support/alloc.rs`.
@@ -37,40 +41,49 @@ fn uinf(ids: u16) -> Vec<u8> {
         ulst.extend([id as u8; 16]);
     }
     let mut url = vec![0; 4];
-    url.extend([b'x'; 1024]);
+    url.extend(vec![b'x'; if ids > 1 { 1024 } else { 1 }]);
     synth::bx(
         b"uinf",
         &[synth::bx(b"ulst", &ulst), synth::bx(b"url ", &url)].concat(),
     )
 }
 
-/// An `rreq` of 1-byte masks and 1000 features of each kind.
+/// An `rreq` of 255-byte masks and 1000 features of each kind.
 fn rreq() -> Vec<u8> {
-    let mut payload = vec![1, 0xFF, 0xFF];
+    let mut payload = vec![255];
+    payload.extend([0xFF; 255]);
+    payload.extend([0xFF; 255]);
     payload.extend(1000u16.to_be_bytes());
     for feature in 0..1000u16 {
         payload.extend(feature.to_be_bytes());
-        payload.push(1);
+        payload.extend([feature as u8; 255]);
     }
     payload.extend(1000u16.to_be_bytes());
     for feature in 0..1000u16 {
         payload.extend([feature as u8; 16]);
-        payload.push(1);
+        payload.extend([feature as u8; 255]);
     }
     synth::bx(b"rreq", &payload)
 }
 
-/// The boxes the metadata reports at the top level, `fill` bytes each.
+/// The boxes the metadata reports at the top level, `fill` bytes each:
+/// one large one of each type, then 200 small `uuid` and 200 small `uinf`
+/// boxes.
 fn reported(fill: u8) -> Vec<Vec<u8>> {
     let mut uuid = vec![fill; 16];
     uuid.extend(vec![fill; 256 << 10]);
-    vec![
+    let mut boxes = vec![
         synth::bx(b"xml ", &vec![fill; 256 << 10]),
         synth::bx(b"uuid", &uuid),
         synth::bx(b"jp2i", &vec![fill; 256 << 10]),
         uinf(4096),
         rreq(),
-    ]
+    ];
+    for at in 0..200u8 {
+        boxes.push(synth::bx(b"uuid", &[at; 17]));
+        boxes.push(uinf(1));
+    }
+    boxes
 }
 
 /// The file, with a palette of `columns` columns and a tile-part of
@@ -117,6 +130,10 @@ fn file(columns: usize, tile: usize) -> (Vec<u8>, usize, usize) {
         synth::bx(b"pclr", &pclr),
         synth::bx(b"cmap", &cmap),
         synth::cdef(&cdef),
+        synth::bx(
+            b"res ",
+            &synth::bx(b"resc", &[0, 1, 0, 1, 0, 1, 0, 1, 0, 0]),
+        ),
     ];
     let before = reported(1);
     let mut after = reported(2);
@@ -170,7 +187,8 @@ fn every_header_box_is_read_once_and_shared() {
         assert_eq!(jp2.channel_definitions.as_ref().unwrap().len(), 65535);
         assert_eq!(jp2.color_specifications.len(), 2);
         assert_eq!(jp2.xml.len(), 2);
-        assert_eq!(jp2.uuid_info[1].ids.len(), 4096);
+        assert_eq!((jp2.uuid.len(), jp2.uuid_info.len()), (402, 402));
+        assert_eq!(jp2.uuid_info[201].ids.len(), 4096);
         assert!(jp2.reader_requirements.is_some());
         eprintln!(
             "{columns} columns: read_header of {boxes} bytes of boxes: peak {:.2}, allocated \
@@ -179,14 +197,20 @@ fn every_header_box_is_read_once_and_shared() {
             per_byte(allocated),
             per_byte(held)
         );
-        // Built once, so the peak is what is held, about 1.07 and 1.26
-        // bytes for each byte of the boxes; 1.47 and 1.90 when the plans
-        // and the metadata each read a copy.
+        // Built once, so the peak is what is held, about 0.96 and 1.12
+        // bytes for each byte of the boxes; over 1.4 when the plans and the
+        // metadata each read a copy.
         assert!(per_byte(held) < 1.4, "held {held}");
         assert!(per_byte(peak) < 1.4, "peak {peak}");
-        // No copy is held beside the one kept at the end: the peak is 986
-        // and 10832 bytes over what is held.
-        assert!(peak - held < 32 << 10, "peak {peak}, held {held}");
+        // No copy is held beside the one kept at the end: the peak is over
+        // what is held by the walks' records of the boxes, 24 bytes a box
+        // in lists that grow by doubling, and the entries of the channels:
+        // about 35 KB.
+        eprintln!(
+            "{columns} columns: read_header peaks {} bytes over what it holds",
+            peak - held
+        );
+        assert!(peak - held < 48 << 10, "peak {peak}, held {held}");
         drop(header);
 
         // Incremental: a call with nothing new fed shares what the last one

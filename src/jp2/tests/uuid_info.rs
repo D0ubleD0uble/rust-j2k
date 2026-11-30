@@ -342,3 +342,20 @@ fn any_uinf_contents_leave_the_decode_unchanged() {
     // Some edits leave the box well formed, so both paths are taken.
     assert!(read > 0 && read < ROUNDS, "{read} of {ROUNDS} read");
 }
+
+/// The measure pass of the metadata's copy reads each `uinf` with `keeps`
+/// off: it checks the box as the emit pass does but builds no UUID, so the
+/// list of UUIDs is built once, by the emit pass.
+#[test]
+fn a_uinf_only_checked_builds_no_uuid() {
+    let ids = [[1; 16], [2; 16], [3; 16]];
+    let payload = [ulst(3, &ids), url(0, [0; 3], b"a\0")].concat();
+    let copy = crate::Payload::copy_of;
+    let checked = super::super::uuid_info::parse(&payload, false, copy).unwrap();
+    assert!(checked.ids.is_empty());
+    let kept = super::super::uuid_info::parse(&payload, true, copy).unwrap();
+    assert_eq!(kept.ids.iter().copied().collect::<Vec<_>>(), ids);
+    // A malformed `ulst` is refused either way.
+    let short = [ulst(4, &ids), url(0, [0; 3], b"")].concat();
+    assert!(super::super::uuid_info::parse(&short, false, copy).is_none());
+}

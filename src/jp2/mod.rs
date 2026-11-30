@@ -99,7 +99,7 @@ pub(crate) use header::is_jph;
 use header::{FileTypeBox, Jp2Header, check_file_type};
 pub(crate) use layout::BoxLayout;
 use palette::PalettePlan;
-pub(crate) use srgb::SrgbPlan;
+pub(crate) use srgb::{IccMemo, SrgbPlan};
 
 /// The JP2 signature box (I.5.1): length 12, type `jP  `, contents
 /// `0D 0A 87 0A`.
@@ -139,8 +139,11 @@ pub(crate) struct Jp2File<'a> {
     /// the first `rreq` ([`Reported`]). The rest (header boxes misplaced
     /// before `jp2h`, which OpenJPEG ignores, the JPX boxes and unknown ones)
     /// are skipped without a record, so padding of such boxes holds no
-    /// memory.
+    /// memory. Empty where the walks kept hold the lists of these boxes
+    /// ([`Walks`]), which `other_count` is then all that is checked of.
     pub(crate) other: Vec<Jp2Box<'a>>,
+    /// How many boxes `other` holds, or would.
+    pub(crate) other_count: usize,
     /// The boxes after the codestream, from just after its last
     /// tile-part, as far as OpenJPEG's walk there follows them (see
     /// [`boxes::walk_after_codestream_kept`]): those the metadata copies, where
@@ -335,9 +338,31 @@ pub(crate) fn parse_boxes_kept<'a>(
     walks: &mut Walks,
 ) -> std::result::Result<Jp2File<'a>, BoxFault> {
     let (mut boxes, file_type) = read_file_type(bytes)?;
-    let mut kept = Kept::default();
-    let item = walk_to_codestream(&mut boxes, &mut kept)?;
-    let Kept { header, other, .. } = kept;
+    // Where the walks hold the metadata's lists of the boxes before the
+    // codestream, only their count is checked, so none is kept: a call
+    // allocates nothing for them. A walk whose `jp2c` start the walks were
+    // not kept for reads them again, keeping them.
+    let mut kept = Kept {
+        count_only: walks.before.is_some(),
+        ..Kept::default()
+    };
+    let mut item = walk_to_codestream(&mut boxes, &mut kept)?;
+    if kept.count_only {
+        let start = bytes
+            .len()
+            .checked_sub(boxes.rest().len() + item.payload.len());
+        if !start.is_some_and(|start| walks.keeps_for(start, bytes.len())) {
+            (boxes, _) = read_file_type(bytes)?;
+            kept = Kept::default();
+            item = walk_to_codestream(&mut boxes, &mut kept)?;
+        }
+    }
+    let Kept {
+        header,
+        other,
+        count,
+        ..
+    } = kept;
     let Some(header) = header else {
         return Err(no_jp2h().into());
     };
@@ -372,6 +397,7 @@ pub(crate) fn parse_boxes_kept<'a>(
         color,
         codestream,
         other,
+        other_count: count,
         after_codestream: after.boxes,
         after_checked,
         after_box,
@@ -465,6 +491,10 @@ trait BeforeCodestream<'a> {
 struct Kept<'a> {
     header: Option<Jp2Header<'a>>,
     other: Vec<Jp2Box<'a>>,
+    /// Whether `other` is left empty, the boxes only counted.
+    count_only: bool,
+    /// How many boxes `other` holds, or would.
+    count: usize,
     reported: Reported,
 }
 
@@ -488,7 +518,10 @@ impl<'a> BeforeCodestream<'a> for Kept<'a> {
             .as_mut()
             .is_some_and(|header| header.add_misplaced(item));
         if !taken && self.reported.keeps(item.kind) {
-            self.other.push(item);
+            self.count += 1;
+            if !self.count_only {
+                self.other.push(item);
+            }
         }
     }
 }
@@ -744,6 +777,9 @@ pub(crate) struct Walks {
     /// while the codestream's end is not found) starts from a clone of
     /// these and reads only the boxes after the codestream.
     before: Option<Lists>,
+    /// The transforms the sRGB plans built from the file's ICC profile,
+    /// which each read plans again ([`IccMemo`]).
+    icc: IccMemo,
 }
 
 /// The lists a read of a JP2 file shares and adds to: those of the walk
@@ -753,6 +789,8 @@ pub(crate) struct Walks {
 pub(crate) struct KeptLists<'k> {
     pub(crate) lists: &'k mut Lists,
     pub(crate) before: &'k mut Option<Lists>,
+    /// The transforms the sRGB plans built, kept with the walks too.
+    pub(crate) icc: &'k mut IccMemo,
 }
 
 impl Walks {
@@ -774,6 +812,7 @@ impl Walks {
         KeptLists {
             lists,
             before: &mut self.before,
+            icc: &mut self.icc,
         }
     }
 
@@ -787,10 +826,15 @@ impl Walks {
         }
     }
 
+    /// Whether [`fit`](Self::fit) keeps the walks.
+    fn keeps_for(&self, start: usize, len: usize) -> bool {
+        self.start == start && self.len <= len
+    }
+
     /// Keep the walks only if they were kept for a `jp2c` box whose
     /// contents start at `start` of an input no longer than `len`.
     fn fit(&mut self, start: usize, len: usize) {
-        if self.start != start || self.len > len {
+        if !self.keeps_for(start, len) {
             *self = Walks {
                 start,
                 ..Walks::default()
@@ -1078,7 +1122,7 @@ pub(crate) fn metadata(
     open_last: bool,
 ) -> Result<Jp2Metadata> {
     let after = file.after_box();
-    if kept.other.is_some_and(|other| other != file.other.len()) {
+    if kept.other.is_some_and(|other| other != file.other_count) {
         return Err(Error::inconsistent(
             "the boxes before the codestream differ from those kept",
         ));
@@ -1167,7 +1211,7 @@ fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
     })?;
     kept.colr = Some(colr);
     kept.file_type = Some(file.file_type.to_metadata());
-    kept.other = Some(file.other.len());
+    kept.other = Some(file.other_count);
     kept.xml = whole.xml.finish();
     kept.uuid = whole.uuid.finish();
     kept.ipr = whole.ipr.finish();
@@ -1381,6 +1425,7 @@ pub(crate) fn plan_srgb(
     siz: &Siz,
     reduction: u8,
     cap: crate::samples::Cap,
+    memo: &mut IccMemo,
 ) -> Result<SrgbPlan> {
     srgb::plan(
         &metadata.color,
@@ -1389,5 +1434,6 @@ pub(crate) fn plan_srgb(
         siz,
         reduction,
         cap,
+        memo,
     )
 }
