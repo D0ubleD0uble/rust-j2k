@@ -322,7 +322,10 @@ fn color_channels(
         channels.len().min(usize::from(need))
     };
     // `first[n - 1]` is the first position of color `n`, or `NONE`.
-    const NONE: u32 = u32::MAX;
+    // A `cdef` has at most 65535 entries, so a position is at most 65534
+    // and `u16::MAX` is free to mean none.
+    const NONE: u16 = u16::MAX;
+    debug_assert!(channels.len() <= usize::from(u16::MAX));
     let mut first = vec![NONE; wanted];
     for (at, channel) in channels.iter().enumerate() {
         #[cfg(test)]
@@ -333,21 +336,21 @@ fn color_channels(
         let Association::Color(color) = channel.association else {
             continue;
         };
-        if let Some(slot) = usize::from(color)
+        let slot = usize::from(color)
             .checked_sub(1)
-            .and_then(|i| first.get_mut(i))
-            && *slot == NONE
-        {
-            // A position is under the channel count, far below `u32::MAX`.
-            *slot = at as u32;
+            .and_then(|i| first.get_mut(i));
+        if let Some(slot) = slot {
+            if *slot == NONE {
+                *slot = at as u16;
+            }
         }
     }
     let mut found = Vec::new();
     for &at in &first {
         #[cfg(test)]
         LOOKED_AT.with(|n| n.set(n.get() + 1));
-        let at = at as usize;
-        if at == NONE as usize || at >= outputs.len() {
+        let at = usize::from(at);
+        if at == usize::from(NONE) || at >= outputs.len() {
             break;
         }
         found.push(at);

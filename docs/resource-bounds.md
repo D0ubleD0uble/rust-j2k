@@ -642,9 +642,10 @@ the first table, as the main header was parsed again on each call. Since
 #788 the decoder keeps the main header whole, and a call allocates only the
 entries for the channels, in the header and the plans (0.41 ms and 655 KB,
 in the second table). The 320 KiB a header holds are its entries for the
-channels. With 16384 output channels a call allocates at most 2.18 MB (a `cdef`
-of 16384 entries under `Srgb`); 1.59 MB under the default `AsCoded` color
-output and 655 KB with raw channels. Under `Srgb` with a `cdef` that labels all
+channels. With 16384 output channels and a `cdef` of 16384 entries a call
+allocates at most 2.47 MB, under `Srgb` with all labeled color (2.21 MB when
+only 3 are); 1.59 MB under the default `AsCoded` color output, and 655 KB with
+raw channels. Under `Srgb` with a `cdef` that labels all
 16384 channels as color, each call takes about 1.4 ms (1.3 ms when only 3 are
 color, 0.8 ms under `AsCoded`), as the plan reads the `cdef` once for the color
 numbers.
