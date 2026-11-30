@@ -375,8 +375,8 @@ JP2 file each call walks the boxes before the codestream until one finds the
 `jp2c` box. Those boxes are fixed from then on, so the walks keep what that
 walk read of them, or the fault it found there (`jp2::Walks::walked`), and a
 later call takes it and walks none of them again: with 2 million empty `free`
-boxes before the codestream, a later call takes about 2.4 µs (about 15 ms when
-each call walked them). The walk of the segment and tile-part lengths that
+boxes before the codestream, a later call takes about 2.4 µs, where the first
+takes about 15 ms. The walk of the segment and tile-part lengths that
 finds where the codestream ends (`jp2::after::codestream_end_from`) and the
 walk of the boxes after it (`jp2::boxes::walk_after_codestream_kept`) go on
 from where the last call left them, in `jp2::Walks`. The walk after the
@@ -420,8 +420,8 @@ place, so the walk after the codestream, which starts again on each call
 while the codestream's end is not yet fed, starts from them and reads only
 the boxes after it. They are built once the palette, `cmap` and `cdef` pass.
 A call that ends in an error more bytes cannot lift, before it reads the
-metadata, lets go of them, and a later call that gets as far as the metadata
-builds them again. A refusal of the options or a limit keeps them, as other
+metadata, lets go of them, as every later call gives that error again before
+it reads the metadata. A refusal of the options or a limit keeps them, as other
 options or more bytes can lift it, a fixed limit included. So a file at
 fault there, in the main header or in a box after the codestream, keeps none
 of them. They stay kept after a fault found
@@ -455,10 +455,9 @@ reads from the start. Where the codestream is then the box's payload whatever
 follows (`jp2::AfterBoxes::Final`), the error of that read is kept
 (`KeptCut::ended`) and given by every later call, and the parse is let go.
 Where the bytes fed end inside the `jp2c` box before the codestream's `SOC` is
-whole, the read's error is kept (`KeptCut::unstarted`), and a later call on
-the same bytes gives it without walking the boxes again; a call on more bytes
-reads from the start. The
-header of a tile-part not yet fed in full is read again on each call, as is
+whole, a later call takes what the walk read of the boxes before the
+codestream (`jp2::Walks::walked`) and parses the codestream again, which
+gives the same error without walking those boxes. The header of a tile-part not yet fed in full is read again on each call, as is
 that of a last tile-part whose `Psot` is 0, which is never whole. The tiles it
 learned of are charged the read's budget again, as a read from the start
 charges them, so each call gives what `read_header_with` gives with `strict`
@@ -486,7 +485,7 @@ over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
 decoder lives: 2512 bytes (`size_of::<jp2::Walks>()`) and up to five error
-messages, 192 bytes for what the walk read of the boxes before the codestream
+messages, 184 bytes for what the walk read of the boxes before the codestream
 (`jp2::Walks::walked`), the records of the header boxes (in blocks of 64:
 at most 3.2 bytes for each byte of those boxes, plus 128 bytes), plus the
 reported boxes in `jp2::Lists`. The walk lets go of the record of a box once the

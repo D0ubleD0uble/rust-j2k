@@ -246,12 +246,12 @@ fn header_after_each_byte_of_hostile_boxes_is_a_read_from_the_start() {
     }
 }
 
-/// A call that ends in a final error lets go of the lists of the boxes
-/// before the codestream, and a later call that passes, under other options,
-/// lists every box as a new decoder does: those before the codestream, read
-/// again, and those after it.
+/// A refusal of the options (a reduction of 30 levels) keeps the lists of
+/// the boxes before the codestream, as other options can lift it: a later
+/// call that passes, under the options set back, lists every box as a new
+/// decoder does, those before the codestream and those after it.
 #[test]
-fn a_call_that_passes_after_a_final_error_lists_every_box() {
+fn a_refusal_of_the_options_keeps_the_lists() {
     let cs = codestream();
     let header = [
         synth::ihdr_for(&cs),

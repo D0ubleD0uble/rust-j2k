@@ -110,7 +110,7 @@ its calls, `header` also holds:
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
 - in a JP2 file, the walks past the boxes before the codestream, 2512 bytes
-  and up to five error messages, and 192 bytes for what the walk read of the
+  and up to five error messages, and 184 bytes for what the walk read of the
   boxes before the codestream. Of a box after the codestream it holds
   nothing but, for a last box of length 0, a fixed record of where its read
   stopped, 152 of those 2512 bytes, and, for a box the metadata reports, a
