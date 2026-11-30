@@ -801,15 +801,15 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 2472 bytes and up to four error messages, and a
+/// - [`jp2::Walks`]: 2504 bytes and up to four error messages, and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
 ///   the box. Of the header boxes before the codestream (`bpcc`, `colr`,
 ///   `pclr`, `cmap`, `cdef` in or after `jp2h`, and `res ` in it), a
-///   24-byte record each, in a list that grows by doubling
+///   24-byte record each, in blocks of 64 that never move once full
 ///   (`jp2::Walks::header`). Of any other box it holds nothing but, for a last
 ///   box of length 0, a fixed record of where its read stopped
-///   (`jp2::after::OpenRead`), 152 of those 2472 bytes. Under
+///   (`jp2::after::OpenRead`), 152 of those 2504 bytes. Under
 ///   `ColorOutput::Srgb` with an ICC profile, it also holds what the plan
 ///   read of the profile and built from it (`jp2::IccMemo`): the curves
 ///   read and a transform for each output format, at most three, of 50 to

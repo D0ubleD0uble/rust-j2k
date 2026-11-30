@@ -7,10 +7,9 @@
 
 use super::BoxFault;
 use super::boxes::{Boxes, Jp2Box, type_name};
-use super::list::Extender;
+use super::list::{Extender, MetadataList};
 use super::metadata::FileType;
 use crate::{Error, Result};
-use std::sync::Arc;
 
 /// The brand and compatibility code of a JP2 file.
 const JP2_BRAND: [u8; 4] = *b"jp2 ";
@@ -183,27 +182,26 @@ pub(crate) struct Child {
 /// ([`Jp2Header::adopt`]). A clone shares the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Records {
-    /// The records, in read order, or `None` for none.
-    children: Option<Arc<Vec<Child>>>,
+    /// The records, in read order, in blocks of 64 that are never moved or
+    /// grown once full ([`MetadataList`]).
+    children: MetadataList<Child>,
     /// Where the last of them ends in the input.
     end: usize,
 }
 
 #[cfg(test)]
 impl Records {
-    /// How many records there are, and the room their list holds.
-    pub(crate) fn len_and_capacity(&self) -> (usize, usize) {
-        self.children
-            .as_ref()
-            .map_or((0, 0), |children| (children.len(), children.capacity()))
+    /// How many records there are.
+    pub(crate) fn len(&self) -> usize {
+        self.children.len()
     }
 
-    /// Whether `header` shares these records' list.
+    /// Whether `header` shares these records' list, holding nothing of
+    /// its own past it.
     pub(crate) fn shared_by(&self, header: &Jp2Header<'_>) -> bool {
-        match (&self.children, &header.children) {
-            (Some(kept), Some(held)) => Arc::ptr_eq(kept, held),
-            _ => false,
-        }
+        let held = header.children.blocks().collect::<Vec<_>>();
+        let kept = self.children.blocks().collect::<Vec<_>>();
+        held.len() == kept.len() && held.iter().zip(&kept).all(|(a, b)| core::ptr::eq(*a, *b))
     }
 }
 
@@ -222,8 +220,9 @@ impl Records {
 /// the boxes, and the per-type accessors ([`Jp2Header::colr`] and the like)
 /// the payloads of one type, in that order.
 ///
-/// Each record is a type and a range of the input, 24 bytes, shared
-/// through an `Arc`, so the records outlive the input ([`Records`]).
+/// Each record is a type and a range of the input, 24 bytes, held in
+/// blocks of 64 that are shared once full, so the records outlive the input
+/// ([`Records`]).
 #[derive(Clone)]
 pub(crate) struct Jp2Header<'a> {
     /// The first `ihdr` read; later ones are ignored.
@@ -233,10 +232,11 @@ pub(crate) struct Jp2Header<'a> {
     pub(crate) ihdr_at: usize,
     /// The input the records' ranges are of.
     input: &'a [u8],
-    /// Every child other than `ihdr` of a type in [`READ`], in read order,
-    /// or `None` for none. Other children are skipped without a record, so
-    /// padding of such boxes holds no memory.
-    children: Option<Arc<Vec<Child>>>,
+    /// Every child other than `ihdr` of a type in [`READ`], in read order.
+    /// Other children are skipped without a record, so padding of such
+    /// boxes holds no memory. The list grows a block of 64 at a time and
+    /// never moves a record, so it is never held twice.
+    children: Extender<Child>,
     /// Whether the walk records the boxes. Where it does not, the boxes
     /// are still walked and checked, and the records come from an earlier
     /// walk ([`Jp2Header::adopt`]), or are not needed.
@@ -280,7 +280,7 @@ impl<'a> Jp2Header<'a> {
             ihdr: Ihdr::default(),
             ihdr_at: 0,
             input,
-            children: None,
+            children: Extender::default(),
             record,
         };
         header.read(at, payload, false)
@@ -294,7 +294,7 @@ impl<'a> Jp2Header<'a> {
             ihdr,
             ihdr_at: 0,
             input: &[],
-            children: None,
+            children: Extender::default(),
             record: false,
         }
     }
@@ -337,24 +337,25 @@ impl<'a> Jp2Header<'a> {
                 start: at,
                 end: at.saturating_add(item.payload.len()),
             };
-            Arc::make_mut(self.children.get_or_insert_default()).push(child);
+            self.children.push(child);
         }
     }
 
     /// The records, apart from the input, for a later walk to take
-    /// ([`adopt`](Self::adopt)), sharing the list. It is kept as it grew,
-    /// with room for at most twice as many: shrinking it to fit would hold
-    /// both lists at once and raise the first call's peak.
-    pub(crate) fn records(&self) -> Records {
+    /// ([`adopt`](Self::adopt)), sharing the list. The full blocks are
+    /// shared as they are; only the last, under 64 records, is copied to
+    /// its size.
+    pub(crate) fn records(&mut self) -> Records {
+        let children = core::mem::take(&mut self.children).finish();
+        self.children = Extender::of(children.clone());
         Records {
-            end: self
-                .children
-                .iter()
-                .flat_map(|children| children.iter())
+            end: children
+                .blocks()
+                .flatten()
                 .map(|child| child.end)
                 .max()
                 .unwrap_or(0),
-            children: self.children.clone(),
+            children,
         }
     }
 
@@ -370,7 +371,7 @@ impl<'a> Jp2Header<'a> {
                 "the kept header boxes run past the end of the input",
             ));
         }
-        self.children = records.children.clone();
+        self.children = Extender::of(records.children.clone());
         Ok(())
     }
 
@@ -426,20 +427,17 @@ impl<'a> Jp2Header<'a> {
 
     /// How many records the header holds.
     pub(crate) fn count(&self) -> usize {
-        self.children.as_ref().map_or(0, |children| children.len())
+        self.children.len()
     }
 
     /// Every recorded child, in read order.
     pub(crate) fn children(&self) -> impl Iterator<Item = Jp2Box<'a>> + '_ {
         let input = self.input;
-        self.children
-            .iter()
-            .flat_map(|children| children.iter())
-            .map(move |child| Jp2Box {
-                kind: child.kind,
-                // In range: `adopt` checks the records against the input.
-                payload: input.get(child.start..child.end).unwrap_or_default(),
-            })
+        self.children.blocks().flatten().map(move |child| Jp2Box {
+            kind: child.kind,
+            // In range: `adopt` checks the records against the input.
+            payload: input.get(child.start..child.end).unwrap_or_default(),
+        })
     }
 
     /// The payloads of the children of one type, in read order.

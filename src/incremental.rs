@@ -521,12 +521,12 @@ impl IncrementalDecoder {
     /// tiles' sizes show them within the caps; otherwise a few hundred bytes,
     /// plus the counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
-    /// for as long as the decoder lives: 2472 bytes and up to four error
-    /// messages, the 24-byte records of the header boxes above (at most 6 bytes
-    /// for each byte of those boxes, or 96 bytes for a single one), and the
-    /// boxes the metadata reports. Each such box is read once, by the first
-    /// call that finds it whole, and kept in the lists that every later header
-    /// shares ([`MetadataList`](crate::MetadataList)), so a call reads only the
+    /// for as long as the decoder lives: 2504 bytes and up to four error
+    /// messages, the 24-byte records of the header boxes above (at most 3.2
+    /// bytes for each byte of those boxes, plus 128 bytes), and the boxes the
+    /// metadata reports. Each such box is read once, by the first call that
+    /// finds it whole, and kept in the lists that every later header shares
+    /// ([`MetadataList`](crate::MetadataList)), so a call reads only the
     /// boxes fed since the last, and one with nothing new peaks at 592 bytes
     /// allocated, and the header it returns holds 44 bytes of its own for the
     /// lists, measured. A box is kept as an entry of 24 bytes (40 for a `uuid`,

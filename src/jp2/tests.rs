@@ -1619,11 +1619,7 @@ fn the_walks_keep_the_header_box_records_once() {
     // `res `, `colr`, the misplaced `colr`, the second `jp2h`'s `bpcc` and
     // the misplaced `cdef`; the `bpcc` before the `jp2h` is not read.
     let records = walks.header.clone().expect("the records are kept");
-    let (len, capacity) = records.len_and_capacity();
-    assert!(
-        len == 5 && capacity < 2 * len,
-        "{len} records in {capacity}"
-    );
+    assert_eq!(records.len(), 5);
     assert!(records.shared_by(&first.header));
     assert_eq!(first.header.ihdr_at, 1);
     let shown = format!("{:?}", first.header);
@@ -1639,6 +1635,38 @@ fn the_walks_keep_the_header_box_records_once() {
     let once = parse_boxes_in(&bytes, &work, &mut walks, false).expect("parses");
     assert!(walks.header.is_none());
     assert_eq!(format!("{:?}", once.header), shown);
+}
+
+/// The records are held in blocks of 64: every record of two full blocks
+/// and a partial one is read back in order, from the walk that made them
+/// and from a later one that takes them.
+#[test]
+fn header_box_records_past_a_block_are_read_back_in_order() {
+    use super::{Walks, parse_boxes_kept};
+    let work = crate::WorkLimit::default();
+    // 130 `colr` boxes, each with its own payload: the one in `jp2h` and
+    // 129 misplaced after it.
+    let payload = |n: u16| [&[3, 0, 0][..], &n.to_be_bytes()].concat();
+    let mut boxes = vec![jp2_ftyp(), jp2h(&[good_ihdr(), bx(b"colr", &payload(0))])];
+    boxes.extend((1..130).map(|n| bx(b"colr", &payload(n))));
+    boxes.push(jp2c());
+    let bytes = file(&boxes);
+    let expected: Vec<Vec<u8>> = (0..130).map(payload).collect();
+    let mut walks = Walks::default();
+    let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    assert_eq!(first.header.colr().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        walks.header.as_ref().map(|records| records.len()),
+        Some(130)
+    );
+    let later = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    assert!(
+        walks
+            .header
+            .as_ref()
+            .is_some_and(|records| records.shared_by(&later.header))
+    );
+    assert_eq!(later.header.colr().collect::<Vec<_>>(), expected);
 }
 
 /// Records kept for a longer input than the one a header reads are refused

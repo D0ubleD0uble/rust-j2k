@@ -217,11 +217,11 @@ fn every_header_box_is_read_once_and_shared() {
         let (_, once, _) = measure(|| drop(read_header(&bytes).unwrap()));
         eprintln!("{name}: read_header allocated {once} bytes");
         if name == "a jp2h of bpcc children" {
-            // A 24-byte record a box, in a list that grows by doubling to
-            // 16384 entries: 786432 bytes in all, and 2969 more for the
-            // rest.
+            // A 24-byte record a box, filled in blocks of 64 that are
+            // each copied once into the block kept: 480000 bytes, and
+            // 18593 more for the table of blocks and the rest.
             assert!(
-                once < 786432 + (8 << 10),
+                once < 480_000 + (24 << 10),
                 "{name}: read_header allocated {once}"
             );
         }
