@@ -125,7 +125,8 @@ its calls, `header` also holds:
   codestream, so bounded by the header boxes there, with its payload held as
   above.
 
-The `IncrementalDecoder::header` rustdoc gives each of these in full (see also "Work and memory" in
+The `IncrementalDecoder::header` rustdoc gives each of these in full (see also
+"Work and memory" in
 [`docs/incremental-decoding.md`](docs/incremental-decoding.md)).
 
 For input from a source you trust, `DecodeOptions` can raise these limits

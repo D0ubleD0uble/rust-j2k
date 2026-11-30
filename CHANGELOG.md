@@ -74,14 +74,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `UuidInfo::location`, `ColorSpecification::payload`, the profile in
   `ColorSpace::RestrictedIcc`, and the `rreq` masks:
   `ReaderRequirements::fully_understand` and `decode_completely`, and
-  `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload`
-  derefs to `[u8]`, so slice methods work as before, and it compares equal
-  to a `[u8]`, `&[u8]`, `Vec<u8>` or byte array of the same bytes, either way
-  round. Write `&payload[..]` where
-  you passed a `&Vec<u8>`, and `payload.to_vec()` or `Vec::from(payload)`
-  where you need one you own. Cloning a `Payload` shares its bytes. It has no
-  public constructor, so code can no longer build a
-  `ColorSpace::RestrictedIcc`: match on it and read the profile (#769).
+  `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload` derefs
+  to `[u8]`, so slice methods work as before, and it compares equal to a
+  `[u8]`, `&[u8]`, `Vec<u8>` or byte array of the same bytes, either way
+  round. Write `&payload[..]` where you passed a `&Vec<u8>`, and
+  `payload.to_vec()` or `Vec::from(payload)` where you need one you own.
+  Cloning a `Payload` shares its bytes. It has no public constructor, so code
+  can no longer build a `ColorSpace::RestrictedIcc`: match on it and read the
+  profile (#769).
 - `Jp2Metadata::xml`, `uuid`, `ipr`, `uuid_info` and `color_specifications`,
   and `ReaderRequirements::standard_features` and `vendor_features`, are a
   `MetadataList`, not a `Vec`. A clone shares its items, so
@@ -233,15 +233,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The library now forbids `unsafe` code at compile time (#685).
-- `IncrementalDecoder::header` reads each box the metadata reports once,
-  and each later header shares the lists of those boxes and their
-  payloads. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
-  took 4.4 to 5.0 s over 4097 calls and takes 6 to 14 ms, and a million
-  8-byte `xml ` boxes took about 7 s over 2049 calls and take 37 to 75 ms, less
-  than one read of the file. A payload of up to 15 bytes is held in its
-  entry and the longer ones read together share one allocation, so the
-  metadata holds up to about 3.2 bytes for each byte of metadata boxes
-  (about 6.5 before; see the #783 entry for the first `rreq`), and a header's lists about 3 for each byte of them
+- `IncrementalDecoder::header` reads each box the metadata reports once, and
+  each later header shares the lists of those boxes and their payloads. Fed 4
+  KiB at a time, a last `xml ` box of length 0 of 16 MiB took 4.4 to 5.0 s
+  over 4097 calls and takes 6 to 14 ms, and a million 8-byte `xml ` boxes took
+  about 7 s over 2049 calls and take 37 to 75 ms, less than one read of the
+  file. A payload of up to 15 bytes is held in its entry and the longer ones
+  read together share one allocation, so the metadata holds up to about 3.2
+  bytes for each byte of metadata boxes (about 6.5 before; see the #783 entry
+  for the first `rreq`), and a header's lists about 3 for each byte of them
   fed, whatever the pieces. The decode holds an ICC profile once (#769).
 - The first `rreq` is read once too, and a later header shares it. An
   `rreq` of 65535 standard and 65535 vendor features with masks of no
