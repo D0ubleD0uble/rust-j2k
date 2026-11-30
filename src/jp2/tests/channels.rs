@@ -533,9 +533,11 @@ fn a_channel_entry_is_the_size_the_docs_give() {
 
 /// The size the `IncrementalDecoder::header` rustdoc, `SECURITY.md` and
 /// `docs/incremental-decoding.md` give for the JP2 walks a decoder keeps,
-/// which hold the lists of the header boxes, on a 64-bit target.
+/// which hold the lists of the header boxes, on a 64-bit target, and of what
+/// they hold apart of the walk before the codestream.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn the_kept_walks_are_the_size_the_docs_give() {
-    assert_eq!(size_of::<crate::jp2::Walks>(), 2504);
+    assert_eq!(size_of::<crate::jp2::Walks>(), 2512);
+    assert_eq!(size_of::<crate::jp2::Walked>(), 192);
 }

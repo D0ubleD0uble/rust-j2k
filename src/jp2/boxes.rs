@@ -67,6 +67,9 @@ impl std::fmt::Display for TypeName {
 pub(crate) struct Boxes<'a> {
     data: &'a [u8],
     pos: usize,
+    /// Where the last box read starts: its header, or where the read of the
+    /// box at fault started.
+    last_start: usize,
     /// Whether `LBox == 0` ("to the end of the file") is allowed here. Only the
     /// top level reaches the end of the file.
     open_ended: bool,
@@ -96,6 +99,7 @@ impl<'a> Boxes<'a> {
         Boxes {
             data: file,
             pos: start,
+            last_start: start,
             open_ended: true,
             parent: "the file",
             done: false,
@@ -112,6 +116,7 @@ impl<'a> Boxes<'a> {
         Boxes {
             data: payload,
             pos: 0,
+            last_start: 0,
             open_ended: false,
             parent,
             done: false,
@@ -126,6 +131,11 @@ impl<'a> Boxes<'a> {
     /// Where the next box starts: just after the last box read whole.
     pub(crate) fn pos(&self) -> usize {
         self.pos
+    }
+
+    /// Where the last box read starts in the data: its header.
+    pub(crate) fn last_start(&self) -> usize {
+        self.last_start
     }
 
     /// Where the contents of `last`, the last box read, start in the data:
@@ -318,6 +328,7 @@ impl<'a> Iterator for Boxes<'a> {
         if self.done || self.pos >= self.data.len() {
             return None;
         }
+        self.last_start = self.pos;
         let item = self.read();
         self.done = item.is_err();
         Some(item)

@@ -449,8 +449,10 @@ impl IncrementalDecoder {
     /// bytes for each `PPM` segment, but none of the `PPM` data, which is read
     /// where it is in the bytes fed. A main header refused once read whole
     /// is kept as its error, which each later call gives again. In a JP2
-    /// file a call still walks the boxes before the codestream again, to
-    /// check them, but builds none of what they hold again: the `ftyp`
+    /// file the boxes before the codestream are walked by each call until one
+    /// finds the `jp2c` box, and by none after it: those boxes are fixed once
+    /// the box is found, so a later call takes what that walk read, or the
+    /// fault it found there, which it gives again. The `ftyp`
     /// codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads
     /// and the boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and
     /// its UUIDs, the first `rreq`) are read once, by the first call that
@@ -459,12 +461,12 @@ impl IncrementalDecoder {
     /// ([`Payload`](crate::Payload)). Under
     /// [`ColorOutput::Srgb`](crate::ColorOutput::Srgb), what the plan read of
     /// an ICC profile and the transform it built are kept too. After the first
-    /// call that finds the `jp2c` box, the walk allocates nothing and costs
-    /// time for each box: about 9 ns for each box at the top level (100000
-    /// empty `xml ` or `free` boxes take 0.8 to 0.9 ms a call) and about 11 to
-    /// 13 ns for each header box (1.1 ms for 100000 `bpcc` children of a
-    /// `jp2h`, 1.3 ms for 100000 `colr` boxes after it), plus the contents it
-    /// checks, 0.5 ms for a 4 MiB `ftyp` or a 65535-entry `cdef`. The first
+    /// call that finds the `jp2c` box, a call walks none of the boxes before
+    /// it: with 2 million empty `free` boxes there, a later call takes about
+    /// 2.4 µs, and with 100000 `xml ` boxes and a `cmap` too short for its
+    /// palette, it gives the error again and allocates 328 bytes. It goes
+    /// over the records of the header boxes kept below, about 0.5 ns each
+    /// (50 µs for 100000 `bpcc` children of a `jp2h`). The first
     /// call that finds the `jp2c` box and passes its checks keeps a 24-byte
     /// record for each header box (`bpcc`, `pclr`, `cmap`, `cdef`) in or
     /// after `jp2h`, and for each `res ` in it, which later calls share; a
@@ -493,10 +495,10 @@ impl IncrementalDecoder {
     /// report it. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
     /// takes 6 to 14 ms over 4097 calls, one to a few reads of the file, most
     /// of it the calls' own cost of about 2 µs each, and a million 8-byte
-    /// `xml ` boxes take 37 to 75 ms over 2049 calls, under one read. So a call
-    /// costs the boxes before the codestream, and the child of such a `jp2h`
-    /// the input ends inside, plus the tile-parts, boxes and children fed
-    /// since. A caller who feeds a file in small pieces can stop calling
+    /// `xml ` boxes take 37 to 75 ms over 2049 calls, under one read. So once
+    /// a call has found the `jp2c` box, a call costs the child of such a
+    /// `jp2h` the input ends inside, plus the tile-parts, boxes and children
+    /// fed since. A caller who feeds a file in small pieces can stop calling
     /// `header` once it has a header, or call it less often. For the tiles
     /// over a cap under the main header, the decoder keeps what the last call
     /// found: the walk of the tile-parts and the counts of the tiles' own
@@ -540,8 +542,9 @@ impl IncrementalDecoder {
     /// tiles' sizes show them within the caps; otherwise a few hundred bytes,
     /// plus the counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
-    /// for as long as the decoder lives: 2504 bytes and up to four error
-    /// messages, the 24-byte records of the header boxes above (at most 3.2
+    /// for as long as the decoder lives: 2512 bytes and up to five error
+    /// messages, 192 bytes for what the walk read of the boxes before the
+    /// codestream, the 24-byte records of the header boxes above (at most 3.2
     /// bytes for each byte of those boxes, plus 128 bytes), and the boxes the
     /// metadata reports. Each such box is read once, by the first call that
     /// finds it whole, and kept in the lists that every later header shares

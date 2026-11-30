@@ -1612,7 +1612,7 @@ fn the_walks_keep_the_header_box_records_once() {
         bx(b"colr", &[3, 0, 0]),
         bx(b"xml ", b"<a/>"),
         jp2h(&[good_ihdr(), bx(b"bpcc", &[7, 7, 7])]),
-        bx(b"cdef", &[0, 0]),
+        bx(b"cdef", &[0, 1, 0, 0, 0, 0, 0, 1]),
         jp2c(),
     ]);
     let work = crate::WorkLimit::default();
@@ -1630,11 +1630,27 @@ fn the_walks_keep_the_header_box_records_once() {
     let colrs: Vec<&[u8]> = vec![&inside[8..], &[3, 0, 0]];
     assert_eq!(first.header.colr().collect::<Vec<_>>(), colrs);
     let shown = format!("{:?}", first.header);
+    // The first read whose palette, `cmap` and `cdef` pass builds the
+    // metadata's lists of the boxes before the codestream, `colr` included,
+    // so a later parse takes what the walk read and records no `colr`; what
+    // it reads of them is the same.
+    assert!(walks.before.is_none());
+    let kept = walks.reported(&first);
+    let fault = kept
+        .layout_fault
+        .expect("the walks keep what the walk read");
+    super::box_layout(&first, kept.lists, kept.before, fault, true).expect("the layout passes");
     walks.give_back(first);
+    assert!(
+        walks
+            .before
+            .as_ref()
+            .is_some_and(|lists| lists.colr.is_some())
+    );
     for _ in 0..2 {
         let again = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
         assert!(records.shared_by(&again.header));
-        assert_eq!(again.header.colr().collect::<Vec<_>>(), colrs);
+        assert_eq!(again.header.colr().count(), 0);
         assert_eq!(format!("{:?}", again.header), shown);
         walks.give_back(again);
     }
@@ -1954,5 +1970,62 @@ fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
         }
         let kept = parse_boxes_kept(&short, &work, &mut walks);
         assert_eq!(format!("{kept:?}"), fresh, "cut at {end}");
+    }
+}
+
+/// What the walks keep of the walk before the codestream holds only for the
+/// bytes before the `jp2c` box it was read from. Kept over a file of the
+/// same layout whose bytes there differ, the walk starts again, and a fault
+/// kept from the first file is not given for the second. Each pair, in
+/// both orders, reads what a parse from the start reads of those boxes.
+#[test]
+fn the_walk_kept_before_the_codestream_is_read_again_for_other_bytes() {
+    use super::{Walks, parse_boxes, parse_boxes_kept};
+    let bpcc = bx(b"bpcc", &[7; COMPONENTS as usize]);
+    let with = |ihdr: Vec<u8>, colr_body: &[u8]| {
+        file(&[
+            jp2_ftyp(),
+            jp2h(&[ihdr, bx(b"colr", colr_body), bpcc.clone()]),
+            bx(b"xml ", b"<a/>"),
+            jp2c(),
+        ])
+    };
+    let srgb = with(good_ihdr(), &[1, 0, 0, 0, 0, 0, 16]);
+    let gray = with(good_ihdr(), &[1, 0, 0, 0, 0, 0, 17]);
+    // The `bpcc` holds a byte too many for an `ihdr` of one component fewer.
+    let fault = with(ihdr(HEIGHT, WIDTH, COMPONENTS - 1), &[1, 0, 0, 0, 0, 0, 16]);
+    let work = crate::WorkLimit::default();
+    assert!(parse_boxes(&fault, &work).is_err());
+    // What a parse read of the boxes before the codestream, or its fault.
+    // Which boxes it keeps for the metadata depends on what the walks held.
+    let read = |parsed: std::result::Result<super::Jp2File<'_>, super::BoxFault>| {
+        format!(
+            "{:?}",
+            parsed.map(|file| (file.file_type, file.header, file.color))
+        )
+    };
+    for (index, (first, then)) in [
+        (&srgb, &gray),
+        (&gray, &srgb),
+        (&fault, &srgb),
+        (&srgb, &fault),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(first.len(), then.len());
+        let mut walks = Walks::default();
+        if let Ok(parsed) = parse_boxes_kept(first, &work, &mut walks) {
+            walks.give_back(parsed);
+        }
+        assert!(
+            walks.walked.is_some(),
+            "pair {index}: the first walk is kept"
+        );
+        assert_eq!(
+            read(parse_boxes_kept(then, &work, &mut walks)),
+            read(parse_boxes(then, &work)),
+            "pair {index}"
+        );
     }
 }

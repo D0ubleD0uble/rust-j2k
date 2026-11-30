@@ -294,6 +294,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without walking the boxes before the codestream again. With 100000 `colr`
   or `xml ` boxes there, such a call took 4.9 to 6.3 MB, and now under 1 KiB
   (#792).
+- `IncrementalDecoder::header` walks the boxes before the codestream on each
+  call only until one finds the `jp2c` box. Those boxes are fixed from then
+  on, so a later call takes what that walk read of them, or the fault it
+  found there, and gives the same answer. With 2 million empty `free` boxes
+  there, a later call took 15.4 ms and now takes about 2.4 µs; with a `cmap`
+  too short for its palette and 100000 `xml ` boxes, a repeat call allocated
+  6.3 MB to give the error again, and now 328 bytes. The decoder holds 192
+  bytes more for it, the walks 8, and one more error message where the
+  palette, `cmap` or `cdef` is at fault. A call that ends in an error more
+  bytes cannot lift, other than a refusal of the options or a limit, before it
+  reads the metadata, lets go of the lists of the boxes before the codestream:
+  with 100000 `xml ` boxes there and a `colr` cut short after the codestream,
+  fed after a call on the bytes before it, the decoder kept 2.5 MB after the
+  error and now keeps 3.4 KB (#794).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.
