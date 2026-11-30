@@ -72,7 +72,7 @@ fn check(jp2: &Jp2Metadata, unknown_color_space: u8, ipr: u8) {
     let features: Vec<_> = rreq
         .standard_features
         .iter()
-        .map(|f| (f.feature, f.mask.clone()))
+        .map(|f| (f.feature, f.mask.to_vec()))
         .collect();
     assert_eq!(
         features,

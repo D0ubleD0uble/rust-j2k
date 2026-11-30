@@ -811,7 +811,10 @@ impl Over {
 ///   (8 on a 32-bit target). So about 3 bytes at most for each byte of those
 ///   boxes fed, whatever the pieces: a million 8-byte `xml ` boxes keep 25.8
 ///   MB, 3.1 bytes for each byte of them, and a million of 9 bytes 2.7, fed 4
-///   KiB or one box at a time.
+///   KiB or one box at a time. The first `rreq` is an entry of 32 bytes for
+///   each standard feature and 40 for each vendor feature (24 and 36 on a
+///   32-bit target), with its masks held as payloads are: at most about
+///   4.6 MiB more.
 #[derive(Default)]
 pub(crate) struct HeaderCache {
     /// Boxed, so a decoder with nothing kept holds a pointer.

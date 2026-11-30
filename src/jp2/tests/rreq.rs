@@ -26,25 +26,29 @@ fn payload(ml: u8) -> Vec<u8> {
 
 /// What [`payload`] holds.
 fn expected(ml: u8) -> ReaderRequirements {
-    let mask = |byte: u8| vec![byte; usize::from(ml)];
+    let mask = |byte: u8| crate::Payload::copy_of(&vec![byte; usize::from(ml)]);
+    let mut standard_features = crate::MetadataList::default();
+    standard_features.extend([
+        StandardFeature {
+            feature: 5,
+            mask: mask(0x80),
+        },
+        StandardFeature {
+            feature: 61,
+            mask: mask(0x60),
+        },
+    ]);
+    let mut vendor_features = crate::MetadataList::default();
+    vendor_features.extend([VendorFeature {
+        id: [0x11; 16],
+        mask: mask(0x40),
+    }]);
     ReaderRequirements {
         mask_length: ml,
         fully_understand: mask(0xA0),
         decode_completely: mask(0xC0),
-        standard_features: vec![
-            StandardFeature {
-                feature: 5,
-                mask: mask(0x80),
-            },
-            StandardFeature {
-                feature: 61,
-                mask: mask(0x60),
-            },
-        ],
-        vendor_features: vec![VendorFeature {
-            id: [0x11; 16],
-            mask: mask(0x40),
-        }],
+        standard_features,
+        vendor_features,
     }
 }
 
@@ -66,9 +70,11 @@ fn read(bytes: &[u8]) -> Option<ReaderRequirements> {
     decoded.reader_requirements
 }
 
+/// Every mask holds its own byte, so a mask taken from the wrong place
+/// fails: at 16 and 255 the masks share an allocation.
 #[test]
 fn a_well_formed_rreq_is_read_at_every_mask_length() {
-    for ml in [1, 2, 4, 8, 3, 0] {
+    for ml in [1, 2, 4, 8, 3, 0, 16, 255] {
         assert_eq!(
             read(&with_rreq(&[&payload(ml)])),
             Some(expected(ml)),
@@ -134,4 +140,37 @@ fn an_rreq_whose_feature_count_overruns_it_is_left_out() {
         bad[at..at + 2].copy_from_slice(&u16::MAX.to_be_bytes());
         assert_eq!(read(&with_rreq(&[&bad])), None, "count at {at}");
     }
+}
+
+/// The entry sizes `docs/resource-bounds.md` gives: 32 and 40 bytes on a
+/// 64-bit target, 24 and 36 on a 32-bit one.
+#[test]
+fn a_feature_entry_is_the_size_the_docs_give() {
+    let expected = if cfg!(target_pointer_width = "64") {
+        [32, 40]
+    } else {
+        [24, 36]
+    };
+    assert_eq!(
+        [size_of::<StandardFeature>(), size_of::<VendorFeature>()],
+        expected
+    );
+}
+
+/// A last `rreq` of length 0 after the codestream, which is read apart
+/// from the other boxes, is reported when it is the first, and hidden by a
+/// malformed first one.
+#[test]
+fn a_last_rreq_of_length_0_counts_only_as_the_first() {
+    let with_open = |boxes: &[Vec<u8>]| {
+        let mut bytes = file(boxes);
+        bytes.extend([0, 0, 0, 0]);
+        bytes.extend(b"rreq");
+        bytes.extend(payload(2));
+        bytes
+    };
+    let alone = with_open(&[jp2_ftyp(), good_jp2h(), jp2c()]);
+    assert_eq!(read(&alone), Some(expected(2)));
+    let after_bad = with_open(&[jp2_ftyp(), bx(b"rreq", &[]), good_jp2h(), jp2c()]);
+    assert_eq!(read(&after_bad), None);
 }
