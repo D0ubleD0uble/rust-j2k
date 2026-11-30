@@ -1026,7 +1026,7 @@ thread_local! {
 /// [`KeptCut`] and the check of [`KeptMain`]. It costs the same for any
 /// length, so a call is no dearer as the input grows. It is a sample, so a
 /// probabilistic tripwire: a change between the two ends goes unseen.
-fn sample_hash(bytes: &[u8]) -> u64 {
+pub(crate) fn sample_hash(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let (head, tail) = if bytes.len() <= 2 * SAMPLE {
         (bytes, &bytes[..0])
@@ -1863,16 +1863,19 @@ fn read_jp2_file<'a>(
     // A one-shot read keeps what it reads for itself alone.
     let (mut fresh, mut fresh_before) = (jp2::Lists::default(), None);
     let mut fresh_icc = jp2::IccMemo::default();
+    let mut fresh_fault = None;
     let jp2::KeptLists {
         lists: kept,
         before,
         icc,
+        layout_fault,
     } = reported.unwrap_or(jp2::KeptLists {
         lists: &mut fresh,
         before: &mut fresh_before,
         icc: &mut fresh_icc,
+        layout_fault: None,
     });
-    let layout = jp2::box_layout(file, kept)?;
+    let layout = jp2::box_layout(file, kept, before, layout_fault.unwrap_or(&mut fresh_fault))?;
     let parsed = match cut {
         Some(cut) => {
             // The boxes before the codestream are read and pass, and more

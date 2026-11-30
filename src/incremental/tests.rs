@@ -1826,6 +1826,96 @@ fn header_calls_on_growing_boxes_and_main_header_walk_them_about_once() {
     assert!(spent <= 4 * len, "{spent} bytes walked for {len}");
 }
 
+/// Feed `bytes` from `from` on in pieces of `piece` bytes, calling `header`
+/// twice after each and checking each call against a read from the start of
+/// the same bytes. Returns the bytes of the top-level boxes the first call
+/// on `bytes[..from]` walked, and the most any later call walked.
+fn box_bytes_per_call(bytes: &[u8], from: usize, piece: usize) -> (u64, u64) {
+    let options = DecodeOptions::default();
+    let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+    decoder.feed(&bytes[..from]);
+    crate::jp2::tests::BOX_BYTES.with(|walked| walked.set(0));
+    let got = format!("{:?}", decoder.header());
+    let first = crate::jp2::tests::BOX_BYTES.with(|walked| walked.replace(0));
+    assert_eq!(got, fresh_header(decoder.bytes(), &options), "at {from}");
+    crate::jp2::tests::BOX_BYTES.with(|walked| walked.set(0));
+    let mut most = 0;
+    let mut check = |decoder: &IncrementalDecoder| {
+        let got = format!("{:?}", decoder.header());
+        most = most.max(crate::jp2::tests::BOX_BYTES.with(|walked| walked.replace(0)));
+        let fed = decoder.bytes_fed();
+        assert_eq!(got, fresh_header(decoder.bytes(), &options), "at {fed}");
+        crate::jp2::tests::BOX_BYTES.with(|walked| walked.set(0));
+    };
+    check(&decoder);
+    for chunk in bytes[from..].chunks(piece) {
+        decoder.feed(chunk);
+        check(&decoder);
+        check(&decoder);
+    }
+    (first, most)
+}
+
+/// Once the boxes before the codestream are read, a later `header` call on
+/// the same or a longer input takes what the first walk read of them, so it
+/// walks none of them again, whatever it gives: a header, the main header
+/// cut short, or a fault of those boxes that the walk found (a `bpcc` of
+/// the wrong length, a `jp2c` with no `jp2h`) or that a read of them
+/// found later (a `cmap` too short for its palette). The file has 20000
+/// boxes of 8 bytes before its `jp2c`, an `xml ` after each 1000.
+#[test]
+fn header_calls_past_the_jp2c_box_walk_no_box_before_it_again() {
+    use crate::synth;
+    let codestream = ppm_codestream(1);
+    let main = first_sot(&codestream).unwrap();
+    let padded = padded_jp2(&codestream, 20_000);
+    let jp2c = padded.len() - codestream.len() - 8;
+    let mut pclr = 1024u16.to_be_bytes().to_vec();
+    pclr.extend([3, 7, 7, 7]);
+    pclr.resize(pclr.len() + 3 * 1024, 0);
+    let header = |extra: &[Vec<u8>]| {
+        let mut boxes = vec![
+            synth::ihdr_for(&codestream),
+            synth::bx(b"colr", &synth::colr_enum(17)),
+        ];
+        boxes.extend_from_slice(extra);
+        boxes
+    };
+    let between = padded[..jp2c].to_vec();
+    let between = &between[synth::jp2_file(&header(&[]), &[], &[], &[]).len() - 8..];
+    let with = |extra: &[Vec<u8>]| {
+        let mut bytes = synth::jp2_file(&header(extra), &[], &[], &[]);
+        bytes.truncate(bytes.len() - 8);
+        bytes.extend_from_slice(between);
+        bytes.extend(synth::bx(b"jp2c", &codestream));
+        bytes
+    };
+    let no_jp2h = {
+        let mut bytes = synth::JP2_SIGNATURE.to_vec();
+        bytes.extend(synth::ftyp_jp2());
+        bytes.extend_from_slice(between);
+        bytes.extend(synth::bx(b"jp2c", &codestream));
+        bytes
+    };
+    let short_cmap = with(&[synth::bx(b"pclr", &pclr), synth::bx(b"cmap", &[0, 0, 1, 0])]);
+    let bpcc = with(&[synth::bx(b"bpcc", &[7, 7])]);
+    let boxes = between.len() as u64;
+    for (what, bytes) in [
+        ("a header", &padded),
+        ("a short cmap", &short_cmap),
+        ("a bpcc of the wrong length", &bpcc),
+        ("no jp2h", &no_jp2h),
+    ] {
+        let jp2c = bytes.len() - codestream.len() - 8;
+        for (from, piece) in [(jp2c + 8, 97), (jp2c + 8 + main - 20, 1)] {
+            let (first, most) = box_bytes_per_call(bytes, from, piece);
+            println!("{what} from {from}: {first} box bytes, then at most {most} a call");
+            assert!(first >= boxes, "{what}: the first call walked {first}");
+            assert_eq!(most, 0, "{what} from {from}: a later call walked the boxes");
+        }
+    }
+}
+
 /// Where the first `SOT` marker after the first `SOC` is in `bytes`: about
 /// the end of the main header.
 fn first_sot(bytes: &[u8]) -> Option<usize> {

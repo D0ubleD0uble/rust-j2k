@@ -57,6 +57,49 @@ impl FileTypeBox<'_> {
     }
 }
 
+/// A [`FileTypeBox`] apart from the input: its fields, with where its
+/// compatibility list sits in the input. The walks keep it with the rest of
+/// what the walk before the codestream read ([`super::Walked`]), so that a
+/// later read of a longer input gives the same box without reading the list
+/// again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct KeptFileType {
+    brand: [u8; 4],
+    minor_version: u32,
+    /// Where the compatibility list starts and ends in the input.
+    compatibility: (usize, usize),
+    jph: bool,
+}
+
+impl<'a> FileTypeBox<'a> {
+    /// This box apart from `input`, the input it is of.
+    pub(crate) fn kept(&self, input: &[u8]) -> KeptFileType {
+        let start = self
+            .compatibility
+            .as_ptr()
+            .addr()
+            .wrapping_sub(input.as_ptr().addr());
+        KeptFileType {
+            brand: self.brand,
+            minor_version: self.minor_version,
+            compatibility: (start, start.saturating_add(self.compatibility.len())),
+            jph: self.jph,
+        }
+    }
+
+    /// The box `kept` holds, of `input`, a no shorter input than the one it
+    /// was kept of. `None` where the list is past the end of `input`.
+    pub(crate) fn of_kept(kept: &KeptFileType, input: &'a [u8]) -> Option<Self> {
+        let (start, end) = kept.compatibility;
+        Some(FileTypeBox {
+            brand: kept.brand,
+            minor_version: kept.minor_version,
+            compatibility: input.get(start..end)?,
+            jph: kept.jph,
+        })
+    }
+}
+
 /// Check a File Type box: `BR` (4 bytes), `MinV` (4 bytes), then any number of
 /// 4-byte compatibility codes. A file is read only if `jp2 ` or `jph ` is its
 /// brand or in its compatibility list (I.5.2, ISO/IEC 15444-15 D.3); anything
@@ -342,6 +385,27 @@ impl<'a> Jp2Header<'a> {
             children: Extender::default(),
             colr: Extender::default(),
             color: ColrScan::default(),
+            record: Record::NONE,
+        }
+    }
+
+    /// The header a walk of `input` that records no box gives, from what an
+    /// earlier walk of the same boxes read: the first `ihdr`, where it sat
+    /// among the children, and what it read of the `colr` boxes. The
+    /// records are taken from that walk ([`adopt`](Self::adopt)).
+    pub(crate) fn of_read(
+        input: &'a [u8],
+        ihdr: Ihdr,
+        ihdr_at: usize,
+        color: ColrScan<'a>,
+    ) -> Self {
+        Jp2Header {
+            ihdr,
+            ihdr_at,
+            input,
+            children: Extender::default(),
+            colr: Extender::default(),
+            color,
             record: Record::NONE,
         }
     }

@@ -154,6 +154,62 @@ impl<'a> ColrScan<'a> {
     }
 }
 
+/// A [`ColrScan`] that passed, apart from the input: the color space it
+/// found, with where an ICC profile sits in the input. The walks keep it with
+/// the rest of what the walk before the codestream read ([`super::Walked`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeptScan {
+    found: Option<KeptDeclared>,
+    any_method: bool,
+    count: usize,
+}
+
+/// A [`Declared`] apart from the input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeptDeclared {
+    Space(ColorSpace),
+    /// Where the profile starts and ends in the input.
+    Icc(usize, usize),
+}
+
+impl<'a> ColrScan<'a> {
+    /// This scan apart from `input`, the input it read; `None` where it found
+    /// a fault, which the walks keep apart.
+    pub(crate) fn kept(&self, input: &[u8]) -> Option<KeptScan> {
+        let found = match self.found.as_ref().ok()? {
+            None => None,
+            Some(Declared::Space(space)) => Some(KeptDeclared::Space(space.clone())),
+            Some(Declared::Icc(profile)) => {
+                let start = profile.as_ptr().addr().wrapping_sub(input.as_ptr().addr());
+                Some(KeptDeclared::Icc(
+                    start,
+                    start.saturating_add(profile.len()),
+                ))
+            }
+        };
+        Some(KeptScan {
+            found,
+            any_method: self.any_method,
+            count: self.count,
+        })
+    }
+
+    /// The scan `kept` holds, of `input`, a no shorter input than the one
+    /// it read. `None` where a profile is past the end of `input`.
+    pub(crate) fn of_kept(kept: &KeptScan, input: &'a [u8]) -> Option<Self> {
+        let found = match &kept.found {
+            None => None,
+            Some(KeptDeclared::Space(space)) => Some(Declared::Space(space.clone())),
+            Some(KeptDeclared::Icc(start, end)) => Some(Declared::Icc(input.get(*start..*end)?)),
+        };
+        Some(ColrScan {
+            found: Ok(found),
+            any_method: kept.any_method,
+            count: kept.count,
+        })
+    }
+}
+
 /// Read one `colr` of at least 3 bytes. `None` for a `METH` that is neither 1
 /// nor 2: the box is ignored and does not count as the first.
 pub(super) fn parse_usable(payload: &[u8]) -> Result<Option<Declared<'_>>> {

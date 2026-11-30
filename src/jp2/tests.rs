@@ -1631,10 +1631,19 @@ fn the_walks_keep_the_header_box_records_once() {
     assert_eq!(first.header.colr().collect::<Vec<_>>(), colrs);
     let shown = format!("{:?}", first.header);
     walks.give_back(first);
+    // The first walk built the metadata's lists of the boxes before the
+    // codestream, `colr` included, so a later parse takes what it read and
+    // records no `colr`; what it reads of them is the same.
+    assert!(
+        walks
+            .before
+            .as_ref()
+            .is_some_and(|lists| lists.colr.is_some())
+    );
     for _ in 0..2 {
         let again = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
         assert!(records.shared_by(&again.header));
-        assert_eq!(again.header.colr().collect::<Vec<_>>(), colrs);
+        assert_eq!(again.header.colr().count(), 0);
         assert_eq!(format!("{:?}", again.header), shown);
         walks.give_back(again);
     }
