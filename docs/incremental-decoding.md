@@ -410,16 +410,18 @@ file (4.4 to 5.0 s before, when each call copied it), and a million 8-byte
 call costs the boxes before the codestream, and the child of a last `jp2h`
 of length 0 that the input ends inside, plus the tile-parts, boxes and
 children fed since. The lists as the boxes before the codestream left them,
-with the `ftyp`, the palette and the `cdef`, are kept apart
+with the `ftyp`, the `colr` list, the palette and the `cdef`, are kept apart
 (`jp2::Walks::before`) for as long as the `jp2c` box starts at the same
 place, so the walk after the codestream, which starts
 again on each call while the codestream's end is not yet fed, starts from
 them and reads only the boxes after it. The walk of the boxes before the
 codestream runs on each call to check them, with nothing allocated for
 them: about 9 ns a box at the top level and 11 to 13 ns a header box. The
-first call keeps a 24-byte record for each header box (`bpcc`, `colr`,
-`pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it
-(`jp2::Walks::header`), which later calls share. Under `ColorOutput::Srgb`
+first call keeps a 24-byte record for each header box (`bpcc`, `pclr`,
+`cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it
+(`jp2::Walks::header`), which later calls share. A `colr` gets no record
+there: the walk reads each one as it meets it, and the `colr` list kept in
+`jp2::Walks::before` is all that holds them. Under `ColorOutput::Srgb`
 the decoder also keeps what the plan read of an ICC profile and the
 transform it built (`jp2::IccMemo`), at most three transforms of 50 to
 400 KB, until a call plans another profile. `docs/resource-bounds.md`

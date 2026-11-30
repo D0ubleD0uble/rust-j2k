@@ -1060,8 +1060,10 @@ fn the_walk_records_header_boxes_and_the_bytes_around_the_codestream() {
             && header.cmap().next().is_none()
             && header.cdef().next().is_none()
     );
-    // The unknown `zzzz` is skipped without a record.
-    assert_eq!(header.count(), 4);
+    // The unknown `zzzz` is skipped without a record, and the `colr` boxes
+    // are recorded apart.
+    assert_eq!(header.count(), 2);
+    assert!(header.colr_recorded());
     assert_eq!(parsed.codestream, CODESTREAM);
     assert_eq!(parsed.other.len(), 1);
     assert_eq!(parsed.other[0].payload, b"<before/>");
@@ -1616,10 +1618,11 @@ fn the_walks_keep_the_header_box_records_once() {
     let work = crate::WorkLimit::default();
     let mut walks = Walks::default();
     let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
-    // `res `, `colr`, the misplaced `colr`, the second `jp2h`'s `bpcc` and
-    // the misplaced `cdef`; the `bpcc` before the `jp2h` is not read.
+    // `res `, the second `jp2h`'s `bpcc` and the misplaced `cdef`; the
+    // `bpcc` before the `jp2h` is not read, and the `colr` boxes are not
+    // kept here: the walks keep the metadata's list of them.
     let records = walks.header.clone().expect("the records are kept");
-    assert_eq!(records.len(), 5);
+    assert_eq!(records.len(), 3);
     assert!(records.shared_by(&first.header));
     assert_eq!(first.header.ihdr_at, 1);
     let shown = format!("{:?}", first.header);
@@ -1644,17 +1647,17 @@ fn the_walks_keep_the_header_box_records_once() {
 fn header_box_records_past_a_block_are_read_back_in_order() {
     use super::{Walks, parse_boxes_kept};
     let work = crate::WorkLimit::default();
-    // 130 `colr` boxes, each with its own payload: the one in `jp2h` and
-    // 129 misplaced after it.
+    // 130 `pclr` boxes, each with its own payload: the one in `jp2h` and
+    // 129 misplaced after it. The walk does not read them.
     let payload = |n: u16| [&[3, 0, 0][..], &n.to_be_bytes()].concat();
-    let mut boxes = vec![jp2_ftyp(), jp2h(&[good_ihdr(), bx(b"colr", &payload(0))])];
-    boxes.extend((1..130).map(|n| bx(b"colr", &payload(n))));
+    let mut boxes = vec![jp2_ftyp(), jp2h(&[good_ihdr(), bx(b"pclr", &payload(0))])];
+    boxes.extend((1..130).map(|n| bx(b"pclr", &payload(n))));
     boxes.push(jp2c());
     let bytes = file(&boxes);
     let expected: Vec<Vec<u8>> = (0..130).map(payload).collect();
     let mut walks = Walks::default();
     let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
-    assert_eq!(first.header.colr().collect::<Vec<_>>(), expected);
+    assert_eq!(first.header.pclr().collect::<Vec<_>>(), expected);
     assert_eq!(
         walks.header.as_ref().map(|records| records.len()),
         Some(130)
@@ -1666,7 +1669,134 @@ fn header_box_records_past_a_block_are_read_back_in_order() {
             .as_ref()
             .is_some_and(|records| records.shared_by(&later.header))
     );
-    assert_eq!(later.header.colr().collect::<Vec<_>>(), expected);
+    assert_eq!(later.header.pclr().collect::<Vec<_>>(), expected);
+}
+
+/// The `colr` boxes are recorded apart from the other header boxes, in
+/// blocks of 64 too, and never kept with them: every `colr` of two full
+/// blocks and a partial one is read back in order, from each walk that
+/// records them. While the walks hold the metadata's list of them, a walk
+/// records none, and what it reads of them is the same.
+#[test]
+fn colr_boxes_are_recorded_apart_and_not_kept() {
+    use super::{Lists, Walks, parse_boxes, parse_boxes_kept};
+    let work = crate::WorkLimit::default();
+    // 130 `colr` boxes, each with its own payload: the one in `jp2h` and
+    // 129 misplaced after it, of a `METH` no reader uses, then one an
+    // enumerated sRGB, which is the color space the file declares.
+    let payload = |n: u16| [&[3, 0, 0][..], &n.to_be_bytes()].concat();
+    let mut boxes = vec![jp2_ftyp(), jp2h(&[good_ihdr(), bx(b"colr", &payload(0))])];
+    boxes.extend((1..130).map(|n| bx(b"colr", &payload(n))));
+    boxes.push(colr());
+    boxes.push(jp2c());
+    let bytes = file(&boxes);
+    let mut expected: Vec<Vec<u8>> = (0..130).map(payload).collect();
+    expected.push(colr()[8..].to_vec());
+    let once = parse_boxes(&bytes, &work).expect("parses");
+    assert_eq!(once.header.colr().collect::<Vec<_>>(), expected);
+    assert!(once.header.colr_recorded() && once.header.has_color());
+    assert_eq!(once.color, super::color::Declared::Space(ColorSpace::Srgb));
+    assert_eq!(once.header.count(), 0);
+
+    let mut walks = Walks::default();
+    let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    assert_eq!(first.header.colr().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        walks.header.as_ref().map(|records| records.len()),
+        Some(0),
+        "no `colr` is kept with the header box records"
+    );
+    walks.give_back(first);
+    // What the metadata's first read keeps (`Walks::before`): a later walk
+    // then records no `colr`, and reads them the same.
+    walks.before = Some(Lists::default());
+    let later = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    assert_eq!(later.header.colr().count(), 0);
+    assert!(!later.header.colr_recorded());
+    assert!(later.header.has_color());
+    assert_eq!(later.color, once.color);
+    assert_eq!(format!("{:?}", later.header), format!("{:?}", once.header));
+    // Such a header cannot build the metadata's list: it is refused, not
+    // read as a file with no `colr`.
+    assert!(matches!(
+        super::read_before(&later, &mut Lists::default()),
+        Err(Error::Inconsistent(_))
+    ));
+    assert!(super::read_before(&once, &mut Lists::default()).is_ok());
+}
+
+/// What the walk reads of the `colr` boxes as it meets them
+/// ([`super::color::ColrScan`]) is what reading the recorded boxes in turn
+/// gives, for every sequence of up to three boxes of each shape: the color
+/// space, the error and whether a box has `METH` 1 or 2.
+#[test]
+fn the_colr_scan_reads_the_boxes_as_their_records_do() {
+    use super::color::{Declared, parse_usable};
+    use super::header::{Jp2Header, Record};
+    // The rule the walk applies, over the recorded boxes.
+    fn recorded<'a>(boxes: &[&'a [u8]]) -> crate::Result<Declared<'a>> {
+        let mut first = None;
+        for payload in boxes {
+            if payload.len() < 3 {
+                return Err(Error::file_format(format!(
+                    "a `colr` box holds {} bytes; it needs at least 3 (`METH`, `PREC`, `APPROX`)",
+                    payload.len()
+                )));
+            }
+            if first.is_none() {
+                first = parse_usable(payload)?;
+            }
+        }
+        Ok(first.unwrap_or(Declared::Space(ColorSpace::Unknown)))
+    }
+    let shapes: [&[u8]; 9] = [
+        &[],
+        &[1, 0],
+        &[3, 0, 0],
+        &[1, 0, 0, 0, 0],
+        &[1, 0, 0, 0, 0, 0, 16],
+        &[1, 0, 0, 0, 0, 0, 17],
+        &[2, 0, 0],
+        &[2, 0, 0, 9],
+        &[2, 0, 0, 8, 7],
+    ];
+    let mut sequences: Vec<Vec<&[u8]>> = vec![vec![]];
+    for _ in 0..3 {
+        let longer: Vec<Vec<&[u8]>> = sequences
+            .iter()
+            .filter(|s| s.len() == sequences.last().map_or(0, Vec::len))
+            .flat_map(|s| {
+                shapes.iter().map(move |shape| {
+                    let mut next = s.clone();
+                    next.push(*shape);
+                    next
+                })
+            })
+            .collect();
+        sequences.extend(longer);
+    }
+    assert_eq!(sequences.len(), 1 + 9 + 81 + 729);
+    for boxes in &sequences {
+        let want = recorded(boxes);
+        let any = boxes.iter().any(|b| matches!(b.first(), Some(1 | 2)));
+        // The boxes in a `jp2h`, read by a walk that records them and by one
+        // that does not.
+        let mut payload = good_ihdr();
+        for colr in boxes {
+            payload.extend(bx(b"colr", colr));
+        }
+        for record in [Record::ALL, Record::NONE] {
+            let header = Jp2Header::parse(&payload, 0, &payload, record).expect("reads");
+            let got = super::color::read(&header);
+            assert_eq!(format!("{got:?}"), format!("{want:?}"), "{boxes:?}");
+            assert_eq!(header.has_color(), any, "{boxes:?}");
+            assert_eq!(header.color().count(), boxes.len());
+            assert_eq!(
+                header.colr().count(),
+                if record.colr { boxes.len() } else { 0 }
+            );
+        }
+    }
 }
 
 /// Records kept for a longer input than the one a header reads are refused
@@ -1679,9 +1809,9 @@ fn header_box_records_past_the_input_are_refused() {
     let long = file(&[
         jp2_ftyp(),
         jp2h(&[good_ihdr(), colr()]),
-        // Longer than the codestream, so the `colr` ends past the short file.
+        // Longer than the codestream, so the `cdef` ends past the short file.
         bx(b"xml ", &vec![0; CODESTREAM.len() + 100]),
-        bx(b"colr", &[3, 0, 0]),
+        bx(b"cdef", &[0, 0]),
         jp2c(),
     ]);
     let mut walks = Walks::default();

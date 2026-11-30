@@ -115,10 +115,11 @@ its calls, `header` also holds:
   stopped, 152 of those 2504 bytes, and, for a box the metadata reports, a
   24-byte record until the box is in the lists below;
 - in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header box
-  (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before the
+  (`bpcc`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before the
   codestream, and for each `res ` in it, made once and shared by every later
   call, in blocks of 64 that never move once full: at most 3.2 bytes for each
-  byte of those boxes, plus 128 bytes;
+  byte of those boxes, plus 128 bytes. A `colr` gets no such record: it is
+  held once, as its entry in the metadata's list below;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
   header: an entry of 24 to 56 bytes (20 to 36 on a 32-bit target) and, for a
