@@ -560,8 +560,8 @@ cargo +nightly fuzz run jp2_boxes -- -dict=fuzz/jp2.dict -max_total_time=300
 # after the codestream, an `XLBox`, a length-0 and a second `jp2c`, a bad
 # `bpcc`, `Csiz` 0, 300 `xml ` boxes). Pass the seed directory after the
 # corpus directory: a run grows only the first (git ignores it), so the seeds
-# stay as committed. In 60 s runs, an empty corpus reached cov 5248 ft 11648
-# and these seeds cov 8027 ft 29539:
+# stay as committed. In 60 s runs, an empty corpus reached cov 5350 ft 13108
+# and these seeds cov 8674 ft 31133:
 mkdir -p fuzz/corpus/jp2_boxes
 cargo +nightly fuzz run jp2_boxes fuzz/corpus/jp2_boxes fuzz/seeds/jp2_boxes -- \
   -dict=fuzz/jp2.dict -max_total_time=60
@@ -612,11 +612,11 @@ cargo +nightly fuzz run incremental_decode -- -dict=fuzz/j2k.dict -max_len=4096 
 # Or from the committed seeds: the synthetic fixtures `tests/fuzz_seed_corpus.rs`
 # reads (`tests/fixtures`, `psot0`, `header`; not the packet-order sweeps, which
 # take seconds each, nor three files over the sample budget), the files of
-# `tests/fixtures/incremental` of 4096 bytes or less (less four: two copy a
-# conformance-only file, two take about 4 s to decode), and the hostile JP2
+# `tests/fixtures/incremental` of 4096 bytes or less (less two that take about
+# 4 s each to decode), and the hostile JP2
 # shapes above, each plain and behind the option-changing control bytes. In 60 s
-# runs an empty corpus reached cov 1618 ft 6492 (199434 runs), and these seeds
-# cov 14815 ft 71701 (11454 runs).
+# runs an empty corpus reached cov 1675 ft 6610 (200142 runs), and these seeds
+# cov 15027 ft 74434 (13963 runs).
 mkdir -p fuzz/corpus/incremental_decode
 cargo +nightly fuzz run incremental_decode fuzz/corpus/incremental_decode fuzz/seeds/incremental_decode -- \
   -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=60 -rss_limit_mb=4096

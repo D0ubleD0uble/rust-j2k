@@ -122,3 +122,42 @@ fn a_whole_copy_of_a_flat_file_is_found() {
         );
     }
 }
+
+/// A candidate whose bytes hash as a left-out file's, and are not them, holds
+/// no whole copy. The Thue-Morse sequence and its complement collide in the
+/// 64-bit polynomial hash mod 2^64 (the sums of their signed powers cancel),
+/// whatever its base, so the hashes alone would say the candidate holds the
+/// file.
+#[test]
+fn a_hash_collision_is_not_a_whole_copy() {
+    let head = noise(11, 64);
+    let thue_morse = |flip: bool| -> Vec<u8> {
+        (0..2048u32)
+            .map(|i| 0x10 + u8::from((i.count_ones() % 2 == 1) != flip))
+            .collect()
+    };
+    let mut restricted = head.clone();
+    restricted.extend(thue_morse(false));
+    let mut candidate = noise(12, 40);
+    candidate.extend_from_slice(&head);
+    candidate.extend(thue_morse(true));
+    candidate.extend(noise(13, 300));
+    assert_eq!(runs(candidate, restricted.clone()), HashMap::new());
+    // The same bytes, not complemented, are a whole copy.
+    let mut copy = noise(12, 40);
+    copy.extend_from_slice(&restricted);
+    assert_eq!(
+        runs(copy, restricted.clone()),
+        HashMap::from([(restricted.len(), true)])
+    );
+}
+
+/// A left-out file of one value throughout has no anchor: it would match
+/// inside any run of that value.
+#[test]
+fn a_flat_left_out_file_is_not_a_whole_copy_inside_a_flat_run() {
+    let mut candidate = noise(14, 100);
+    candidate.extend(vec![0u8; 500]);
+    candidate.extend(noise(15, 100));
+    assert_eq!(runs(candidate, vec![0u8; 64]), HashMap::new());
+}
