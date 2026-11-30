@@ -17,8 +17,9 @@
 //!   after it, a second one (the `psot0_*` files are left out of it: a `Psot`
 //!   of 0 runs the last tile-part into the box the target appends). The
 //!   `minimal_form*` seeds, one per `jp2c` form (`0x3C` to `0x3F`), have an
-//!   empty body, and the others of those variants put one shape in the pinned `jp2h` (`0x3C`, `0x3D`) or in the boxes
-//!   before and after the codestream (`0x3F`).
+//!   empty body, and the others of those variants put one shape in the pinned
+//!   `jp2h` (`0x3C`, `0x3D`) or in the boxes before and after the codestream
+//!   (`0x3F`).
 //! - `incremental_decode` also gets the files of `tests/fixtures/incremental`
 //!   of 4096 bytes or less, as they are (they carry their control bytes).
 //!   It takes six control bytes, then the file. A file that starts with the
@@ -310,8 +311,9 @@ fn seeds() -> Seeds {
         );
         put(incremental, name, bytes);
     }
-    // The fuzzer-made seeds of the incremental tests carry their own control
-    // bytes, so they go in as they are.
+    // The files of the incremental tests (the fuzzer-made seeds and the two
+    // synth-built `spent_bound` files) carry their own control bytes, so
+    // they go in as they are.
     let mut made: Vec<PathBuf> = std::fs::read_dir(synth::fixtures("incremental"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -356,8 +358,8 @@ fn seed_dir() -> PathBuf {
 #[test]
 #[ignore = "writes fuzz/seeds"]
 fn write_seeds() {
-    // In the published package the fixtures are missing and `fuzz/` is
-    // absent: there is nothing to write.
+    // In the published package `fuzz/` is absent (and so are the fixtures
+    // that are left out of it): there is nothing to write.
     if skip::excluded() {
         return;
     }

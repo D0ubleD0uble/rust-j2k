@@ -553,7 +553,7 @@ is not yet fed, the walk of the boxes after it starts again on each call,
 as the bytes it last read as boxes are now codestream; it starts from these
 lists, which it shares, and reads only the boxes after the codestream. The
 first call that finds the `jp2c` box walks the boxes before it, and the walks
-keep what it read of them, or the fault it found there, in 192 bytes
+keep what it read of them, or the fault it found there, in 184 bytes
 (`jp2::Walks::walked`): the `ftyp` and `ihdr` fields, what it read of the
 `colr` boxes and how many boxes the metadata reports. A later call takes that
 and walks none of those boxes again. The first call also keeps a 24-byte

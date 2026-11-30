@@ -237,15 +237,16 @@ larger ones are cut to 1 MiB, and mutating those costs about a second a run)
 and `tests/fixtures/partial/*.j2k`; the recipe is below.
 
 `incremental_decode` feeds each input to an `IncrementalDecoder` in pieces
-whose sizes a hash of the file picks, and refines after each piece. `header()` is
-called twice after each feed and option change, after each refine and after
-`finish`, and the two calls must agree. About one step in four, and `finish`,
-also hold the call to `read_header_with` on the bytes fed
+whose sizes a hash of the file picks, and refines after each piece.
+`header()` is called twice after each feed and option change, after each
+refine and after `finish`, and the two calls must agree. About one step in
+four, and `finish`, also hold the call to `read_header_with` on the bytes fed
 (`tests/support/header_oracle.rs`, as `header_split` does). After a refusal
 that is final, an option is changed (a reduction, a layer cap or a region) and
 `header()` read again, and no call may give `Error::Inconsistent`, so the kept
-walks of the boxes and the main header are read through the option changes. The first
-six input bytes steer the options, so a small mutation of the file keeps them.
+walks of the boxes and the main header are read through the option changes.
+The first six input bytes steer the options, so a small mutation of the file
+keeps them.
 The rest is the file, so seed it with six zero bytes in front (the default
 limit, no other option), or with a plain fixture: an input that starts with
 `FF 4F` or the JP2 signature box is the whole file with all-zero control
@@ -609,11 +610,11 @@ done
 find tests/fixtures/incremental -type f -size -4097c -exec cp {} fuzz/corpus/incremental_decode/ \;
 cargo +nightly fuzz run incremental_decode -- -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=300 -rss_limit_mb=4096
 
-# Or from the committed seeds: the synthetic fixtures `tests/fuzz_seed_corpus.rs`
-# reads (`tests/fixtures`, `psot0`, `header`; not the packet-order sweeps, which
-# take seconds each, nor three files over the sample budget), the files of
-# `tests/fixtures/incremental` of 4096 bytes or less (less two that take about
-# 4 s each to decode), and the hostile JP2
+# Or from the committed seeds: the synthetic fixtures
+# `tests/fuzz_seed_corpus.rs` reads (`tests/fixtures`, `psot0`, `header`; not
+# the packet-order sweeps, which take seconds each, nor three files over the
+# sample budget), the files of `tests/fixtures/incremental` of 4096 bytes or
+# less (less two that take about 4 s each to decode), and the hostile JP2
 # shapes above, each plain and behind the option-changing control bytes. In 60 s
 # runs an empty corpus reached cov 1675 ft 6610 (200142 runs), and these seeds
 # cov 15027 ft 74434 (13963 runs).
