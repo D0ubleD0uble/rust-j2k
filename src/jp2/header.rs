@@ -2,8 +2,8 @@
 //! Image Header box (I.5.3.1).
 //!
 //! `ihdr` is parsed here because the codestream cannot be checked against the
-//! file without it. The other `jp2h` children are kept as raw slices, in file
-//! order, for the code that interprets them.
+//! file without it. The other `jp2h` children are recorded as ranges of the
+//! input, in file order, for the code that interprets them.
 
 use super::BoxFault;
 use super::boxes::{Boxes, Jp2Box, type_name};
@@ -183,8 +183,6 @@ pub(crate) struct Child {
 /// ([`Jp2Header::adopt`]). A clone shares the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Records {
-    /// [`Jp2Header::ihdr_at`].
-    ihdr_at: usize,
     /// The records, in read order, or `None` for none.
     children: Option<Arc<Vec<Child>>>,
     /// Where the last of them ends in the input.
@@ -351,7 +349,6 @@ impl<'a> Jp2Header<'a> {
             children.shrink_to_fit();
         }
         Records {
-            ihdr_at: self.ihdr_at,
             end: self
                 .children
                 .iter()
@@ -367,14 +364,14 @@ impl<'a> Jp2Header<'a> {
     /// ([`records`](Self::records)), sharing them, in place of the none this
     /// walk made. The boxes are the same where the walks were kept, for one
     /// `jp2c` start of an input that only grows; records past the end of
-    /// this input are [`Error::Inconsistent`].
+    /// this input are [`Error::Inconsistent`]. The walk placed `ihdr` among
+    /// them as it counted the boxes it would have recorded.
     pub(crate) fn adopt(&mut self, records: &Records) -> Result<()> {
         if records.end > self.input.len() {
             return Err(Error::inconsistent(
                 "the kept header boxes run past the end of the input",
             ));
         }
-        self.ihdr_at = records.ihdr_at;
         self.children = records.children.clone();
         Ok(())
     }

@@ -1637,6 +1637,35 @@ fn the_walks_keep_the_header_box_records_once() {
     assert_eq!(format!("{:?}", once.header), shown);
 }
 
+/// Records kept for a longer input than the one a header reads are refused
+/// as an internal inconsistency, never read past that input; within it they
+/// are taken and shared.
+#[test]
+fn header_box_records_past_the_input_are_refused() {
+    use super::{Walks, parse_boxes_kept};
+    let work = crate::WorkLimit::default();
+    let long = file(&[
+        jp2_ftyp(),
+        jp2h(&[good_ihdr(), colr()]),
+        // Longer than the codestream, so the `colr` ends past the short file.
+        bx(b"xml ", &vec![0; CODESTREAM.len() + 100]),
+        bx(b"colr", &[3, 0, 0]),
+        jp2c(),
+    ]);
+    let mut walks = Walks::default();
+    parse_boxes_kept(&long, &work, &mut walks).expect("parses");
+    let records = walks.header.clone().expect("the records are kept");
+    let short = file(&[jp2_ftyp(), jp2h(&[good_ihdr(), colr()]), jp2c()]);
+    let mut header = super::parse(&short, &work).expect("parses").header;
+    assert!(matches!(
+        header.adopt(&records),
+        Err(Error::Inconsistent(_))
+    ));
+    let mut header = super::parse(&long, &work).expect("parses").header;
+    header.adopt(&records).expect("within the input");
+    assert!(records.shared_by(&header));
+}
+
 /// The walks [`super::parse_boxes_kept`] keeps are for one `jp2c` box at
 /// one offset of an input that only grows. Kept over an input that breaks
 /// that in a way their key shows, they start again: a `jp2c` box that

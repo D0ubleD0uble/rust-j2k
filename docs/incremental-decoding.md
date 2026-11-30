@@ -462,7 +462,7 @@ finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
 over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
-decoder lives: 2480 bytes (`size_of::<jp2::Walks>()`) and up to four error
+decoder lives: 2472 bytes (`size_of::<jp2::Walks>()`) and up to four error
 messages, the records of the header boxes (at most 3 bytes for each byte of
 those boxes), plus the reported boxes in `jp2::Lists`. The walk lets go of the
 record of a box once the lists hold it. Each box is an entry of 24 bytes (40
