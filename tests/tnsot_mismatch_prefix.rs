@@ -120,11 +120,11 @@ fn every_prefix_from_the_first_refusal_gives_one_message() {
             rust_j2k::fuzz::tile_parts_walks_agree(prefix);
             let decoded = decode_with(prefix, &options(false)).map(|_| ());
             let header = read_header_with(prefix, &options(false));
-            if let Err(error) = &header
-                && !matches!(error, Error::Incomplete(_))
-            {
-                let decoded = decoded.as_ref().err().map(|e| format!("{e:?}"));
-                assert_eq!(decoded, Some(format!("{error:?}")), "{name}, {length}");
+            if let Err(error) = &header {
+                if !matches!(error, Error::Incomplete(_)) {
+                    let decoded = decoded.as_ref().err().map(|e| format!("{e:?}"));
+                    assert_eq!(decoded, Some(format!("{error:?}")), "{name}, {length}");
+                }
             }
             match (decoded, &failed) {
                 (Err(Error::Incomplete(_)), None) if !ok => {}
