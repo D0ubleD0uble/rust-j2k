@@ -1944,8 +1944,7 @@ fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
         let mut walks = Walks::default();
         let parsed = parse_boxes_kept(&first, &work, &mut walks).expect("parses");
         walks.give_back(parsed);
-        // As a header read leaves them: the walk before the codestream then
-        // only counts the boxes it reports, unless the box moved.
+        // As a header read leaves them.
         walks.before = Some(super::Lists::default());
         assert_eq!(
             format!("{:?}", parse_boxes_kept(then, &work, &mut walks)),
