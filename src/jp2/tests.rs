@@ -1625,11 +1625,16 @@ fn the_walks_keep_the_header_box_records_once() {
     assert_eq!(records.len(), 3);
     assert!(records.shared_by(&first.header));
     assert_eq!(first.header.ihdr_at, 1);
+    // The `colr` boxes are read, in file order, from their own list.
+    let inside = colr();
+    let colrs: Vec<&[u8]> = vec![&inside[8..], &[3, 0, 0]];
+    assert_eq!(first.header.colr().collect::<Vec<_>>(), colrs);
     let shown = format!("{:?}", first.header);
     walks.give_back(first);
     for _ in 0..2 {
         let again = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
         assert!(records.shared_by(&again.header));
+        assert_eq!(again.header.colr().collect::<Vec<_>>(), colrs);
         assert_eq!(format!("{:?}", again.header), shown);
         walks.give_back(again);
     }

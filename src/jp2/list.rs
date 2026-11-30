@@ -205,7 +205,9 @@ impl<T: Clone> MetadataList<T> {
 /// A [`MetadataList`] being extended an item at a time, at the cost of the
 /// item: its tail is held as a `Vec` until [`finish`](Self::finish). The
 /// list's own tail is copied into it only at the first push, so a list with
-/// nothing pushed keeps its tail and costs nothing.
+/// nothing pushed keeps its tail and costs nothing. A list empty at the first
+/// push grows its first block as `Vec` does, as most lists hold a few items;
+/// any later block is reserved whole.
 #[derive(Clone)]
 pub(crate) struct Extender<T> {
     list: MetadataList<T>,
@@ -232,7 +234,7 @@ impl<T: Clone> Extender<T> {
 
     /// Add `item` after the others.
     pub(crate) fn push(&mut self, item: T) {
-        if self.tail.capacity() == 0 {
+        if self.tail.capacity() == 0 && !self.list.is_empty() {
             self.tail.reserve_exact(BLOCK);
             if let Some(kept) = self.list.tail.take() {
                 self.tail.extend_from_slice(&kept);

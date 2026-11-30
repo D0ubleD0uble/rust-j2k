@@ -442,7 +442,11 @@ cut short there keeps its error with where that walk stopped
 fed since and gives that error while it finds neither. Once it does, the call
 reads from the start. Where the codestream is then the box's payload whatever
 follows (`jp2::AfterBoxes::Final`), the error of that read is kept
-(`KeptCut::ended`) and given by every later call, and the parse is let go. The
+(`KeptCut::ended`) and given by every later call, and the parse is let go.
+Where the bytes fed end inside the `jp2c` box before the codestream's `SOC` is
+whole, the read's error is kept (`KeptCut::unstarted`), and a later call on
+the same bytes gives it without walking the boxes again; a call on more bytes
+reads from the start. The
 header of a tile-part not yet fed in full is read again on each call, as is
 that of a last tile-part whose `Psot` is 0, which is never whole. The tiles it
 learned of are charged the read's budget again, as a read from the start
