@@ -6,6 +6,8 @@
 //! [`decode_metered`] with its [`Ledger`], and
 //! [`check_options`] when it is built.
 
+use std::sync::Arc;
+
 use super::checks::{check_format_known, check_options, check_raw_color, check_reduction};
 use super::header::read_jp2_prefix;
 use super::hold::Hold;
@@ -101,7 +103,11 @@ fn decode_jp2(bytes: &[u8], options: &DecodeOptions, ledger: Option<&Ledger>) ->
     // fault of the parse of the tile-parts is final, and an error past it
     // is held until they close or the codestream is fixed ([`Hold`]).
     let hold = prefix.hold;
-    let cs = match codestream::parse_tiles_with(prefix.codestream, prefix.parsed, options.strict) {
+    let cs = match codestream::parse_tiles_with(
+        prefix.codestream,
+        Arc::unwrap_or_clone(prefix.parsed),
+        options.strict,
+    ) {
         Ok(cs) => cs,
         Err(fault) => return held_unless(hold.parse_final(), ledger, Err(fault)),
     };

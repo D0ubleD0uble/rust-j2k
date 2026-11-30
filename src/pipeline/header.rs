@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use super::checks::{check_format_known, check_options, check_raw_color, check_reduction, pick};
 use super::hold::{Hold, Stop};
@@ -76,7 +77,10 @@ fn read_header_from(
         .take()
         .filter(|cut| cut.holds_for(bytes))
         .map_or_else(KeptCut::default, |cut| *cut);
+    // The main header read whole, lent to the parse for the call.
+    cut.whole = kept.main.take();
     let read = read_header_cut(bytes, options, Some(&mut *kept), Some(&mut cut), hold);
+    kept.main = cut.whole.take();
     if matches!(read, Err(Error::Incomplete(_))) && cut.keeps() {
         cut.key(bytes);
         kept.cut = Some(Box::new(cut));
@@ -160,7 +164,10 @@ fn read_header_cut(
                 samples::cap(&options.sample_limit, bytes.len()),
                 options.strict,
                 hold.then_some(prefix.hold),
-                kept.map(|kept| (kept, start)),
+                kept.map(|kept| {
+                    let main = main_key(cut.as_deref(), start, prefix.codestream, &prefix.parsed);
+                    (kept, start, main)
+                }),
             )?;
         }
         let area = &prefix.selection.area;
@@ -188,9 +195,9 @@ fn read_header_cut(
         });
     }
     check_format_known(bytes)?;
-    let parsed = match cut {
+    let parsed = match cut.as_deref_mut() {
         Some(cut) => cut.parse_main(bytes, 0)?,
-        None => codestream::parse_header(bytes)?,
+        None => Arc::new(codestream::parse_header(bytes)?),
     };
     let siz = &parsed.header.siz;
     // The selection's refusals come after the checks before it, as the decode
@@ -217,7 +224,7 @@ fn read_header_cut(
         samples::cap(&options.sample_limit, bytes.len()),
         options.strict,
         hold.then_some(Hold::RAW),
-        kept.map(|kept| (kept, 0)),
+        kept.map(|kept| (kept, 0, main_key(cut.as_deref(), 0, bytes, &parsed))),
     )?;
     let (width, height) = selection.area.image_extent_at(reduction);
     Ok(Header {
@@ -286,7 +293,8 @@ const GEOMETRY_STEPS: u64 = 1 << 22;
 /// [`read_header_streamed`]). Without, every error is given.
 ///
 /// `kept` is what an earlier call on the start of the same input left, with
-/// where the codestream `bytes` starts in that input (see [`HeaderCache`]).
+/// where the codestream `bytes` starts in that input and the key of its main
+/// header (see [`HeaderCache`]).
 #[allow(clippy::too_many_arguments)]
 fn check_geometry(
     bytes: &[u8],
@@ -296,12 +304,12 @@ fn check_geometry(
     cap: samples::Cap,
     strict: bool,
     hold: Option<Hold>,
-    kept: Option<(&mut HeaderCache, usize)>,
+    kept: Option<(&mut HeaderCache, usize, MainKey)>,
 ) -> Result<()> {
-    let (mut cache, start) = kept.map_or((None, 0), |(kept, start)| (Some(kept), start));
-    // Hashed only for a call that keeps, as a read from the start has no use
-    // for it.
-    let main = cache.is_some().then(|| MainKey::of(bytes, parsed));
+    let (mut cache, start, main) = match kept {
+        Some((kept, start, main)) => (Some(kept), start, Some(main)),
+        None => (None, 0, None),
+    };
     let mut faults = Faults {
         keeps: cache.is_some(),
         closed: false,
@@ -751,13 +759,13 @@ impl Over {
 /// under the main header, and what the count read of each tile-part that
 /// is whole in the input ([`Own`]), and, apart, the walk for the decode's
 /// error for the tile-parts ([`Faults`]), where a header cut short
-/// stopped ([`KeptCut`]), the walk to where the codestream ends that keys
-/// the count under the largest cap ([`KeptEnd`]), and in a JP2 file the
-/// walks past the boxes before the codestream ([`jp2::Walks`]). The bytes
-/// fed only grow, so what a call found in them stays so, and a call gives
-/// what a read from the start gives. That
-/// holds for every field here: any future way to truncate, reset or rewrite
-/// the bytes fed must clear the whole cache.
+/// stopped ([`KeptCut`]), the main header once it is whole ([`KeptMain`]),
+/// the walk to where the codestream ends that keys the count under the
+/// largest cap ([`KeptEnd`]), and in a JP2 file the walks past the boxes
+/// before the codestream ([`jp2::Walks`]). The bytes fed only grow, so
+/// what a call found in them stays so, and a call gives what a read from
+/// the start gives. That holds for every field here: any future way to
+/// truncate, reset or rewrite the bytes fed must clear the whole cache.
 ///
 /// # Key rules
 ///
@@ -774,6 +782,7 @@ impl Over {
 /// | [`KeptLargest`] | start, main header, area, reduction and [`Extent`] `==`; no extent for a count that passed on the main header alone | The count under the largest cap reads up to the codestream's end, so it holds for a codestream that closed at the same `EOC`. One that grows has another extent at each call and does not reuse it, unless the count read no tile-part: then it holds for any bytes after the main header. |
 /// | [`KeptEnd`] | start and first `SOT` `==`; length `<=` | The walk that finds where the codestream ends goes on over the bytes fed since. It gives the [`Extent`] that keys [`KeptLargest`]. |
 /// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. |
+/// | [`KeptMain`] | codestream start `==`; codestream length `<=`; a sample hash of the main header's bytes `==` | The parse reads nothing past the first `SOT`, so a codestream at the same start that extends the one parsed holds the same main header. A main header refused once whole is kept the same way, as its error. The sample costs the same for any header. It carries the [`MainKey`] hashed once, which keys the parts above. |
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
@@ -795,6 +804,12 @@ impl Over {
 ///
 /// - [`KeptCut`]: what the main header's segments read so far set, about
 ///   13 MB at most;
+/// - [`KeptMain`]: the parsed main header, about 80 bytes for each
+///   component plus the steps and precinct sizes of its overrides (8.7 MB
+///   for 16384 components each with a `COC` of 33 precinct sizes, a 97-step
+///   `QCC` and an `RGN`), and 16 bytes for each `PPM` segment, at most 256:
+///   none of the `PPM` data ([`codestream::Ppm`]). For a main header
+///   refused once whole, its error;
 /// - [`Kept`], [`KeptLargest`] and [`KeptEnd`]: about 140 bytes for each
 ///   tile counted under its own header and up to 9 bytes for each other tile,
 ///   plus a few hundred bytes;
@@ -850,6 +865,9 @@ pub(crate) struct HeaderCache {
     /// Where the last call stopped, if it found the main header cut short.
     /// It depends on no option, so a change of options keeps it.
     cut: Option<Box<KeptCut>>,
+    /// The main header, once a call has read it whole ([`KeptMain`]). It
+    /// depends on no option, so a change of options keeps it.
+    main: Option<Box<KeptMain>>,
 }
 
 /// What a header read that found the input ending before the main header
@@ -896,10 +914,95 @@ pub(crate) struct KeptCut {
     /// it.
     #[cfg(debug_assertions)]
     prefix: u64,
+    /// [`HeaderCache::main`], lent to [`Self::parse_main`] for the length
+    /// of a read, and handed back whatever the read gives. It is not what
+    /// [`Self::keeps`] counts.
+    whole: Option<Box<KeptMain>>,
+}
+
+/// [`HeaderCache::main`]: a main header a read found whole, for the
+/// codestream at `start` of the input, and the key of it. The parse reads
+/// nothing past the first `SOT`, and the bytes fed only grow (see
+/// [`HeaderCache`]), so the codestream at the same start in an input no
+/// shorter holds the same main header, and a later call shares it instead
+/// of parsing it, or hashing it for its key, again. A main header the walk
+/// ran through to `SOT` and the parse refused is kept the same way, as its
+/// error, which a later call gives again. It holds no copy of the `PPM`
+/// data ([`codestream::Ppm`]).
+struct KeptMain {
+    /// Where the codestream starts in the input.
+    start: usize,
+    /// The bytes of the codestream the parse had.
+    len: usize,
+    key: MainKey,
+    /// The parse, or the error of a main header read whole.
+    parsed: Result<Arc<codestream::ParsedHeader>>,
+    /// A hash of a sample of the main header's bytes ([`sample_hash`]), to
+    /// check that a codestream it is shared for starts with them.
+    sample: u64,
+}
+
+impl KeptMain {
+    /// Keep `parsed`, what the parse of the main header of `codestream`,
+    /// the first `main` bytes of it, gave. `codestream` starts at `start` of
+    /// the input.
+    fn of(
+        codestream: &[u8],
+        start: usize,
+        main: usize,
+        parsed: Result<Arc<codestream::ParsedHeader>>,
+    ) -> Self {
+        let main = &codestream[..main.min(codestream.len())];
+        KeptMain {
+            start,
+            len: codestream.len(),
+            key: MainKey::over(main),
+            sample: sample_hash(main),
+            parsed,
+        }
+    }
+
+    /// Whether this holds for `codestream`, which starts at `start` of the
+    /// input: it starts there too, is no shorter than the one parsed, and
+    /// its main header's bytes hash the same at both ends ([`sample_hash`]).
+    /// That is enough only because the bytes fed only grow (see
+    /// [`HeaderCache`]). The sample costs the same for any main header, and
+    /// is a cheap defense against a read of another input on the same cache,
+    /// as [`MainKey`]'s hash was where each call hashed the whole header.
+    fn holds_for(&self, start: usize, codestream: &[u8]) -> bool {
+        let holds = self.start == start
+            && self.len <= codestream.len()
+            && codestream
+                .get(..self.key.len)
+                .is_some_and(|main| sample_hash(main) == self.sample);
+        // The whole hash, in a debug build: a change between the sampled
+        // ends is a caller that rewrote the bytes fed.
+        debug_assert!(
+            !holds || MainKey::over(&codestream[..self.key.len]) == self.key,
+            "bytes fed changed under the kept main header"
+        );
+        holds
+    }
+}
+
+/// The key of `parsed`, the main header of `codestream`, which starts at
+/// `start` of the input: the one kept with it where `cut` lends it
+/// ([`KeptMain`]), else its hash.
+fn main_key(
+    cut: Option<&KeptCut>,
+    start: usize,
+    codestream: &[u8],
+    parsed: &codestream::ParsedHeader,
+) -> MainKey {
+    cut.and_then(|cut| cut.whole.as_deref())
+        .filter(|whole| {
+            whole.start == start
+                && (whole.parsed.as_ref()).is_ok_and(|kept| std::ptr::eq(&**kept, parsed))
+        })
+        .map_or_else(|| MainKey::of(codestream, parsed), |whole| whole.key)
 }
 
 /// How many bytes [`sample_hash`] takes from each end of its input.
-#[cfg(debug_assertions)]
 const SAMPLE: usize = 4096;
 
 #[cfg(test)]
@@ -910,10 +1013,9 @@ thread_local! {
 
 /// A hash of the length of `bytes` and its first and last [`SAMPLE`] bytes
 /// (all of it if it is no longer than twice that), for the debug check of
-/// [`KeptCut`]. It costs the same for any length, so a call is no dearer as
-/// the input grows. It is a sample, so a probabilistic tripwire: a change
-/// between the two ends goes unseen.
-#[cfg(debug_assertions)]
+/// [`KeptCut`] and the check of [`KeptMain`]. It costs the same for any
+/// length, so a call is no dearer as the input grows. It is a sample, so a
+/// probabilistic tripwire: a change between the two ends goes unseen.
 fn sample_hash(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let (head, tail) = if bytes.len() <= 2 * SAMPLE {
@@ -1018,7 +1120,7 @@ impl KeptCut {
         let (at, main) = self.main.take()?;
         let tail = bytes.get(start..).filter(|_| at == start)?;
         match codestream::parse_header_resumed(tail, Some(main)) {
-            Err((error @ Error::Incomplete(_), Some(main))) => {
+            Err((error @ Error::Incomplete(_), Some(main), _)) => {
                 self.main = Some((start, main));
                 Some(error)
             }
@@ -1029,17 +1131,45 @@ impl KeptCut {
     /// Parse the main header of `codestream`, which starts at `start` in the
     /// input, going on from where an earlier parse of the same codestream
     /// stopped, and keep where this one stops, if the input ends inside the
-    /// header.
-    fn parse_main(&mut self, codestream: &[u8], start: usize) -> Result<codestream::ParsedHeader> {
+    /// header. A main header read whole is kept ([`KeptMain`]), and a later
+    /// call on the same codestream shares it instead of parsing it again.
+    fn parse_main(
+        &mut self,
+        codestream: &[u8],
+        start: usize,
+    ) -> Result<Arc<codestream::ParsedHeader>> {
+        if let Some(whole) = self
+            .whole
+            .as_deref()
+            .filter(|whole| whole.holds_for(start, codestream))
+        {
+            return whole.parsed.clone();
+        }
+        self.whole = None;
         let from = self
             .main
             .take()
             .filter(|(at, main)| *at == start && main.len() <= codestream.len())
             .map(|(_, main)| main);
-        codestream::parse_header_resumed(codestream, from).map_err(|(error, main)| {
-            self.main = main.map(|main| (start, main));
-            error
-        })
+        let (main, parsed) = match codestream::parse_header_resumed(codestream, from) {
+            Ok(parsed) => (parsed.main_header_len(), Ok(Arc::new(parsed))),
+            Err((error, main, ended)) => {
+                self.main = main.map(|main| (start, main));
+                // A fault once the walk reached `SOT` is for good; a cut
+                // header is kept as where its parse stopped, above.
+                match ended.filter(|_| !matches!(error, Error::Incomplete(_))) {
+                    Some(main) => (main, Err(error)),
+                    None => return Err(error),
+                }
+            }
+        };
+        self.whole = Some(Box::new(KeptMain::of(
+            codestream,
+            start,
+            main,
+            parsed.clone(),
+        )));
+        parsed
     }
 }
 
@@ -1123,16 +1253,17 @@ struct KeptFault {
 }
 
 /// What a main header is keyed on: its length and a hash of its bytes, so
-/// that the cache holds two integers for it, not a copy of the parsed header
-/// (whose `PPM` chunks run to several times the input). It is sound because
+/// that each part keyed on it holds two integers for it, not a copy of the
+/// parsed header. It is hashed once, when [`KeptMain`] keeps the header,
+/// and a call that shares that header takes its key. It is sound because
 /// the bytes fed only grow (see [`HeaderCache`]), so a main header read
 /// whole stays the same. A change of options, which is of the reduction,
 /// the layer cap or the region, drops only what was kept for the selection
 /// and the reduction ([`HeaderCache::clear_selection`]): what it keeps
-/// (the fault walk, the end of the codestream, the JP2 walks and the cut
-/// main header) depends on none of those, and the header read always reads
-/// with `strict` off. The hash is a cheap defense against a read of
-/// another input on the same cache, and probabilistic.
+/// (the fault walk, the end of the codestream, the JP2 walks and the main
+/// header, cut or whole) depends on none of those, and the header read
+/// always reads with `strict` off. The hash is a cheap defense against a
+/// read of another input on the same cache, and probabilistic.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MainKey {
     len: usize,
@@ -1142,12 +1273,16 @@ struct MainKey {
 impl MainKey {
     /// The key of the main header `parsed` read from the start of `bytes`.
     fn of(bytes: &[u8], parsed: &codestream::ParsedHeader) -> Self {
+        Self::over(&bytes[..parsed.main_header_len().min(bytes.len())])
+    }
+
+    /// The key of the main header `main`, all of its bytes.
+    fn over(main: &[u8]) -> Self {
         use std::hash::{Hash, Hasher};
-        let len = parsed.main_header_len();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        bytes[..len.min(bytes.len())].hash(&mut hasher);
+        main.hash(&mut hasher);
         MainKey {
-            len,
+            len: main.len(),
             hash: hasher.finish(),
         }
     }
@@ -1588,7 +1723,8 @@ fn max_reduction(header: &codestream::MainHeader) -> u8 {
 /// [`decode`](crate::decode) share it and report a header fault the same way.
 pub(super) struct Jp2Prefix<'a> {
     pub(super) codestream: &'a [u8],
-    pub(super) parsed: codestream::ParsedHeader,
+    /// Shared with what a header read keeps ([`KeptMain`]).
+    pub(super) parsed: Arc<codestream::ParsedHeader>,
     pub(super) plans: jp2::ChannelPlans,
     pub(super) metadata: Jp2Metadata,
     /// The sRGB step, when the caller asked for it.
@@ -1756,7 +1892,7 @@ fn read_jp2_file<'a>(
             }
             parsed?
         }
-        None => codestream::parse_header(file.codestream)?,
+        None => Arc::new(codestream::parse_header(file.codestream)?),
     };
     let siz = &parsed.header.siz;
     let cap = samples::cap(&options.sample_limit, bytes.len());
@@ -2235,6 +2371,70 @@ mod tests {
         }
         bytes.extend_from_slice(&[0xFF, 0xD9]);
         bytes
+    }
+
+    /// A main header read whole is kept, and a later read of a codestream at
+    /// the same start that extends the one parsed shares it, with the key
+    /// hashed once. A codestream at another start, a shorter one, or one
+    /// whose main header's bytes differ is parsed again, and its header
+    /// kept instead.
+    #[test]
+    fn a_whole_main_header_is_kept_for_one_codestream() {
+        let main = [
+            crate::synth::seg(0xFF52, &crate::synth::cod_body(1, 1, 4, 0)),
+            crate::synth::seg(0xFF5C, &crate::synth::qcd_none_body(2, &[8; 4])),
+        ];
+        let whole = tiles_of([64, 64, 0, 0, 64, 64, 0, 0], &main, |_| Vec::new());
+        let mut cut = KeptCut::default();
+        let first = cut.parse_main(&whole, 0).expect("a main header");
+        let kept = |cut: &KeptCut, start: usize| main_key(Some(cut), start, &whole, &first);
+        assert!(kept(&cut, 0) == MainKey::of(&whole, &first));
+        let longer = [&whole[..], &[0; 64]].concat();
+        let again = cut.parse_main(&longer, 0).expect("a main header");
+        assert!(Arc::ptr_eq(&first, &again), "not shared");
+        // The key is the one kept: a codestream whose main header hashes
+        // otherwise is never asked for it with this parse.
+        let other = vec![0; whole.len()];
+        let key = main_key(Some(&cut), 0, &other, &first);
+        assert!(key == MainKey::of(&whole, &first) && key != MainKey::of(&other, &first));
+
+        // Another start.
+        let moved = cut.parse_main(&whole, 8).expect("a main header");
+        assert!(!Arc::ptr_eq(&first, &moved));
+        // Shorter than the codestream parsed.
+        let short = cut
+            .parse_main(&whole[..whole.len() - 1], 8)
+            .expect("a main header");
+        assert!(!Arc::ptr_eq(&moved, &short));
+        // Another main header of the same length: one guard bit, not two.
+        let mut changed = whole.clone();
+        let qcd = changed
+            .windows(2)
+            .position(|code| code == [0xFF, 0x5C])
+            .expect("the QCD");
+        changed[qcd + 4] = 1 << 5;
+        let first = cut.parse_main(&whole, 0).expect("a main header");
+        let other = cut.parse_main(&changed, 0).expect("a main header");
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert_ne!(first.header, other.header);
+
+        // A main header refused once whole is kept as its error, keyed on
+        // its own bytes: here one without its `QCD`, of the same length as
+        // `whole`, padded with a `COM`.
+        let qcd_len = main[1].len();
+        let com = crate::synth::seg(0xFF64, &vec![0; qcd_len - 4]);
+        let refused = tiles_of(
+            [64, 64, 0, 0, 64, 64, 0, 0],
+            &[main[0].clone(), com],
+            |_| Vec::new(),
+        );
+        assert_eq!(refused.len(), whole.len());
+        let error = cut.parse_main(&refused, 0).expect_err("no `QCD`");
+        assert!(cut.whole.is_some(), "the refusal is kept");
+        let again = cut.parse_main(&refused, 0).expect_err("no `QCD`");
+        assert_eq!(format!("{again:?}"), format!("{error:?}"));
+        // Another codestream at the same start is parsed again.
+        cut.parse_main(&whole, 0).expect("a main header");
     }
 
     /// The debug check sees a change in the first or last 4 KiB of a long

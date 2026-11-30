@@ -367,9 +367,12 @@ main header, in `pipeline::header::HeaderCache`: the walk of the tile-parts,
 where it stopped, the first tile-part offset of each tile it reached, and the
 counts of each tile's own header once that tile-part is whole. A later call
 goes on from there, so the calls after each feed read each `SOT` about once in
-all. Once the main header is whole, each call also parses it again, and in a
-JP2 file reads the boxes before the codestream again. The walk of the segment
-and tile-part lengths that finds where the codestream ends
+all. Once the main header is whole, the first call that finds it so keeps its
+parse (`pipeline::header::KeptMain`), and each later call shares it, so it
+parses, hashes and copies nothing of the main header again. The `PPM` data is
+checked where it is in the bytes fed (`codestream::Ppm`), never copied. In a
+JP2 file each call still reads the boxes before the codestream again. The
+walk of the segment and tile-part lengths that finds where the codestream ends
 (`jp2::after::codestream_end_from`) and the walk of the boxes after it
 (`jp2::boxes::walk_after_codestream_kept`) go on from where the last call left
 them, in `jp2::Walks`. The walk after the codestream reads each whole header
@@ -404,12 +407,12 @@ length 0 of 16 MiB takes 6 to 14 ms over 4097 calls, about one read of the
 file (4.4 to 5.0 s before, when each call copied it), and a million 8-byte
 `xml ` boxes take 37 to 75 ms over 2049 calls, under one read of the file
 (about 7 s before, when each call built the lists of every box so far). So a
-call costs the main header (`PPM` data included), the boxes before the
-codestream, and the child of a last `jp2h` of length 0 that the input ends
-inside, plus the tile-parts, boxes and children fed since. The lists as the
-boxes before the codestream left them, with the `ftyp`, the palette and the
-`cdef`, are kept apart (`jp2::Walks::before`) for as long as the `jp2c` box
-starts at the same place, so the walk after the codestream, which starts
+call costs the boxes before the codestream, and the child of a last `jp2h`
+of length 0 that the input ends inside, plus the tile-parts, boxes and
+children fed since. The lists as the boxes before the codestream left them,
+with the `ftyp`, the palette and the `cdef`, are kept apart
+(`jp2::Walks::before`) for as long as the `jp2c` box starts at the same
+place, so the walk after the codestream, which starts
 again on each call while the codestream's end is not yet fed, starts from
 them and reads only the boxes after it. The walk of the boxes before the
 codestream runs on each call to check them, with nothing allocated for
@@ -483,7 +486,7 @@ a million 24-byte `xml ` boxes keep 1.7 fed 4 KiB at a time and 2.4 fed one box
 at a time (counted by a test allocator over the bytes fed, release build, at a
 1-minute load of about 9).
 Each header returned shares the lists, and holds 44 bytes of its own for them.
-A call with nothing new fed peaks at 592 bytes allocated, with 2^17 + 319
+A call with nothing new fed peaks at 56 bytes allocated, with 2^17 + 319
 boxes of each type kept, so that every list has blocks and a tail
 (`tests/incremental_header_list_alloc.rs`).
 

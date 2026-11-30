@@ -598,32 +598,50 @@ about 1.
 | header boxes, 3 columns | 1.8 ms, 4.5 MB | 0.37 ms, 29 KB | 0.34 ms, 1304 bytes | 1716318 | 98 |
 | header boxes, 255 columns | 2.8 ms, 7.7 MB | 0.39 ms, 58 KB | 0.36 ms, 31 KB | 2755566 | 6650 |
 
-Since #789 a later call makes no record of a header box. These were measured
-the same way, on the base file with each shape added, at a 1-minute load of
-about 1; the header holds what it did. "Before" is #786's merge (ad5db35).
-The time is that of the walk that checks the boxes, which both still run.
+Since #789 a later call makes no record of a header box, and since #788 it
+neither parses nor hashes the main header again. These were measured the
+same way, on the base file with each shape added, at a 1-minute load of
+about 1; the header holds what it did. "Before #789" is #786's merge
+(ad5db35), and "after #789" its merge (20642cd), measured again with #788
+on the same program. The time is that of the walk that checks the boxes,
+which all three still run.
 
-| File | Later call before #789 | Later call now |
-| ---- | ---------------------- | -------------- |
-| base (390 bytes) | 1.5 µs, 1052 bytes | 1.5 µs, 892 bytes |
-| 50000 `colr` children (550 KB) | 0.63 ms, 5.2 MB (3.1 MB peak) | 0.55 ms, 892 bytes |
-| 100000 `bpcc` children (1.1 MB) | 1.10 ms, 6.3 MB (4.7 MB peak) | 1.07 ms, 892 bytes |
-| 100000 `free` children (800 KB) | 0.69 ms, 1052 bytes | 0.68 ms, 892 bytes |
-| 100000 `colr` after the `jp2h` (1.5 MB) | 1.54 ms, 10.5 MB (6.3 MB peak) | 1.26 ms, 892 bytes |
-| 100000 `jp2h` boxes (4.5 MB) | 3.95 ms, 10.5 MB (6.3 MB peak) | 3.49 ms, 892 bytes |
-| header boxes, 3 columns | 1304 bytes | 888 bytes |
-| header boxes, 255 columns | 30536 bytes | 30120 bytes |
+| File | Later call before #789 | Later call after #789 | Later call now |
+| ---- | ---------------------- | --------------------- | -------------- |
+| base (390 bytes) | 1.5 µs, 1052 bytes | 1.5 µs, 892 bytes | 0.96 µs, 104 bytes |
+| 50000 `colr` children (550 KB) | 0.63 ms, 5.2 MB (3.1 MB peak) | 0.50 ms, 892 bytes | 0.58 ms, 104 bytes |
+| 100000 `bpcc` children (1.1 MB) | 1.10 ms, 6.3 MB (4.7 MB peak) | 0.92 ms, 892 bytes | 1.08 ms, 104 bytes |
+| 100000 `free` children (800 KB) | 0.69 ms, 1052 bytes | 0.69 ms, 892 bytes | 0.69 ms, 104 bytes |
+| 100000 `colr` after the `jp2h` (1.5 MB) | 1.54 ms, 10.5 MB (6.3 MB peak) | 1.22 ms, 892 bytes | 1.32 ms, 104 bytes |
+| 100000 `jp2h` boxes (4.5 MB) | 3.95 ms, 10.5 MB (6.3 MB peak) | 3.78 ms, 892 bytes | 3.93 ms, 104 bytes |
+| 16384 components | 1.5 ms, 2.0 MB | 1.7 ms, 2.0 MB | 0.41 ms, 655 KB |
+| header boxes, 3 columns | 1304 bytes | 888 bytes | 296 bytes |
+| header boxes, 255 columns | 30536 bytes | 30120 bytes | 29528 bytes |
 
-| Streaming, 200 calls | Before #786 | First #786 head | Now |
-| -------------------- | ----------- | --------------- | --- |
+Of the bytes a later call allocates, 788 were the main header's parse,
+which it no longer makes. The walks of the box rows take 0.1 to 0.16 ms
+more than at #789's merge on this machine, about 1.5 ns a box, though #788
+does not change that walk. That is a code-layout effect of the default
+build: with one codegen unit the gap is about 0.3 ns a box, and both trees
+walk about 20% slower. The 16384 components take 1.3 ms less.
+
+| Streaming, 200 calls | Before #786 | First #786 head | After #786 |
+| -------------------- | ----------- | --------------- | ---------- |
 | header boxes, 3 columns | 2.0 ms, 6.5 MB a call; 690 MB held | 2.8 ms, 6.0 MB a call; 733 MB held | 0.34 ms, 1752 bytes a call; 2.5 MB held |
 | header boxes, 255 columns | 3.4 ms, 9.6 MB a call; 898 MB held | 3.6 ms, 7.0 MB a call; 941 MB held | 0.36 ms, 31 KB a call; 4.0 MB held |
 
+Since #789 and #788, the most a call allocates after the first header,
+counted the way `tests/header_boxes_alloc.rs` counts it, is 296 bytes with 3
+columns and 29528 with 255 (888 and 30120 at #789's merge), in 0.37 and
+0.38 ms a call; the decoder holds 480 bytes more, the main header's parse.
+
 The 0.81 to 0.89 ms of the 100000 boxes is the walk that checks them, which
 took about 6 ms before, as it built a name for each box it read, for an
-error it might give. The 16384
-components cost the same in every column, as the main header is parsed again
-on each call, and the 320 KiB a header holds are its entries for the
+error it might give. The 16384 components cost the same in every column of
+the first table, as the main header was parsed again on each call. Since
+#788 the decoder keeps the main header whole, and a call allocates only the
+entries for the channels, in the header and the plans (0.41 ms and 655 KB,
+in the second table). The 320 KiB a header holds are its entries for the
 channels.
 
 ### Segment records
@@ -846,19 +864,43 @@ that ends early or runs on past the last packet), or, with `strict` off, the
 charge of a step for each tile-component of the tiles read that have no
 tile-part, past the packet work bound. The header read decodes no packet, so
 it does not follow the decode there; `tests/tile_geometry_cap.rs` shows a case
-of the first and of the last. The main header is parsed into memory, and its
-`PPM` data is held as one `Vec` for each `Nppm` record, 24 bytes of header
-each however short the record. A main header of 16.8 MB of `PPM` markers
-holding 4.19 million empty records is 100 MB parsed, and `read_header_with`
-peaks at 168 MB on it, about 10 times the input. The decode holds the same
-parse. `IncrementalDecoder::header` keeps the walk and the counts of the
-tiles' own headers between calls, and goes on from where the last call
-stopped. Calls after each feed walk the tile-parts about once in all, and each
-call is charged the budgets as a read from the start is: after each 256 KiB
+of the first and of the last. The main header is parsed into memory, but
+its `PPM` data is checked where it is in the input, not copied: the parse
+holds 16 bytes for each `PPM` segment, at most 256. On a main header of
+16.8 MB of `PPM` markers holding 4.19 million empty records,
+`read_header_with` peaks at 31 KB (168 MB before) and takes 63 ms (105 ms
+before), and on the same 16.8 MB as one record 31 KB (34 MB) in 29 µs (27
+ms). The decode builds each tile's packet headers from the `PPM` data as it
+walks the tile-parts.
+
+`IncrementalDecoder::header` keeps the walk and the counts of the tiles' own
+headers between calls, and goes on from where the last call stopped. Calls
+after each feed walk the tile-parts about once in all, and each call is
+charged the budgets as a read from the start is: after each 256 KiB
 fed of the 235 MB file above, 66 ms in all. Once the main header is whole,
-each call also parses it again, and in a JP2 file reads the boxes before the
-codestream again. The walk that finds where the codestream ends and the walk
-of the boxes after it go on from where the last call left them. The header
+the decoder keeps its parse, and each later call shares it instead of
+parsing it, or hashing it for the keys of what is kept, again. The parse
+holds about 80 bytes for each component plus the steps and precinct sizes of
+its overrides (8.7 MB for 16384 components each with a `COC` of 33 precinct
+sizes, a 97-step `QCC` and an `RGN`), and none of the `PPM` data. A later
+call with nothing new fed, measured in a release build with a counting
+allocator (`tests/main_header_alloc.rs` holds the allocations to bounds):
+
+| Main header | Before | Now |
+| ----------- | ------ | --- |
+| 16.8 MB of `PPM`, 4.19 million empty records | 252 MB allocated, 168 MB peak, 109 ms | 25 bytes, 2 µs |
+| 16.8 MB of `PPM` as one record | 67 MB, 34 MB peak, 30 ms | 25 bytes, 2 µs |
+| 16384 components, each with `COC`, `QCC` and `RGN` (541 KB) | 11.7 MB, 6.4 MB peak, 8.5 ms | 393 KB, 0.43 ms |
+| 16.7 MB of `TLM` | 33 KB, 27 ms | 25 bytes, 2 µs |
+
+What a call on the components allocates is the header's entries for them.
+Fed 64 KiB at a time with a 1 MiB tile-part, the file of 4.19 million
+records takes 16 calls after the one that finds the main header whole: 4.0
+GB allocated and 1.76 s before, 400 bytes and 34 µs in all now.
+
+In a JP2 file each call still reads the boxes before the codestream again.
+The walk that finds where the codestream ends and the walk of the boxes after
+it go on from where the last call left them. The header
 boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG checks) are
 read once, as the walk reaches them, and nothing is kept of them. Each box
 after it that the metadata reports (`xml `, `jp2i`, `uinf`, a `uuid` of 16
@@ -891,9 +933,9 @@ to 75 ms over 2049 calls, under one read of the file, where they took about 7
 s when each call built the lists of every box so far, and a million 9-byte
 boxes about the same
 (`header_after_each_feed_of_a_million_xml_boxes_costs_about_one_read`; all at
-1-minute loads of 3 to 9). So the cost of a call is the main header, the boxes
-before the codestream, and the child of such a `jp2h` that the input ends
-inside, plus the tile-parts, boxes and children fed since, up to the budgets.
+1-minute loads of 3 to 9). So the cost of a call is the boxes before the
+codestream, and the child of such a `jp2h` that the input ends inside, plus
+the tile-parts, boxes and children fed since, up to the budgets.
 Fed 4 KiB at a time, a JP2 file of a million empty tile-parts and then a 4 MB
 `colr` of length 0 takes about 120 ms in all. One of a million 8-byte `free`
 or `uuid` boxes after its `EOC` takes 6 to 8 ms, and one of a million 15-byte
@@ -904,8 +946,12 @@ with a `pclr` of length 0 of 1024 entries of 255 columns, then 8 MiB more,
 takes about 5 ms. None of these keeps anything between calls past the walks.
 One of a million 8-byte `xml ` boxes there takes 37 to 75 ms, as above, and
 keeps 25.8 MB between calls, 3.1 bytes for each byte of those boxes, in the
-lists the headers share. A main header of megabytes of `PPM` data is parsed on
-every call from then on. Before that, while the bytes fed end inside the main
+lists the headers share. A main header of megabytes of `PPM` data is parsed
+once, and so is one refused once it is whole: a later call gives the error
+kept. On the 4.19 million records with the last `Nppm` one byte past the
+data, a later call allocates 55 bytes in about 3 µs (64 KB and 63 ms when
+each call parsed it again), and 16 calls fed 64 KiB at a time 880 bytes and
+26 µs in all (1.0 s). Before that, while the bytes fed end inside the main
 header or before a JP2 file's `jp2c`, each call goes on from the last whole
 marker segment or box, so the calls read them about once in all (a 256 KiB
 `PPM` main header fed 256 bytes at a time: 506 times over before, once now).

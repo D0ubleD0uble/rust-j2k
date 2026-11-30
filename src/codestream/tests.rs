@@ -1716,6 +1716,15 @@ fn ppm_chunks_reject_malformed_framing() {
         decode_ppm_chunks(three),
         Err(Error::Marker(m)) if m.message().starts_with("`PPM` with `Zppm` 0 ends 2 byte(s)")
     ));
+    // The last `Nppm`, split across two markers, ending the payload: its 4
+    // bytes are all there, so it is the split, not an overrun.
+    let last = vec![(0, vec![0; 6]), (1, vec![0; 2])];
+    let e = decode_ppm_chunks(last).unwrap_err();
+    assert!(
+        matches!(&e, Error::Marker(m)
+            if m.message().starts_with("`PPM` with `Zppm` 0 ends 2 byte(s) into an `Nppm` field")),
+        "{e:?}"
+    );
 }
 
 /// PPT moves the tile's packet headers into the tile-part header (A.7.5): it
@@ -6122,7 +6131,7 @@ fn check_resumed_at(name: &str, codestream: &[u8], mut points: Vec<usize>) {
                 (Ok(fresh), Ok(resumed)) => {
                     assert_eq!(fresh, &resumed, "{name} at {point}, stride {stride}");
                 }
-                (Err(fresh), Err((resumed, kept))) => {
+                (Err(fresh), Err((resumed, kept, _))) => {
                     assert_eq!(
                         format!("{fresh:?}"),
                         format!("{resumed:?}"),
@@ -6130,7 +6139,7 @@ fn check_resumed_at(name: &str, codestream: &[u8], mut points: Vec<usize>) {
                     );
                     cut = kept;
                 }
-                (fresh, Err((resumed, _))) => {
+                (fresh, Err((resumed, ..))) => {
                     panic!("{name} at {point}, stride {stride}: {fresh:?}, resumed {resumed:?}")
                 }
                 (fresh, Ok(resumed)) => {

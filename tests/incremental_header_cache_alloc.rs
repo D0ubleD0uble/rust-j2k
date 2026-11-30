@@ -1,13 +1,13 @@
-//! `IncrementalDecoder::header` keeps nothing between calls for a file whose
-//! tiles' sizes show them within the caps, whatever its main header holds,
-//! only the counts of a file whose tiles' sizes do not, and the decoder
-//! itself stays small.
+//! `IncrementalDecoder::header` keeps only the parsed main header between
+//! calls for a file whose tiles' sizes show them within the caps, and that
+//! holds no copy of its `PPM` data; for a file whose tiles' sizes do not,
+//! it also keeps their counts; and the decoder itself stays small.
 //!
-//! The file is the worst main header for the parsed form: one tile of
+//! The file is the worst main header for the `PPM` data: one tile of
 //! 64 x 64 samples and 256 `PPM` markers of about 64 KiB each, 16.8 MB in
 //! all, holding about 4.19 million `Nppm` records of no packet headers.
-//! Parsed, each record is a `Vec` of 24 bytes, so a copy of the parsed
-//! header would be 100 MB, six times the input.
+//! The parsed header holds where each `PPM` segment is, 16 bytes each, and
+//! the count of records, so the decoder keeps 4576 bytes for it, measured.
 //!
 //! While the bytes fed end inside the main header, a call keeps what the
 //! segments read so far set, so the next goes on from there. That is measured
@@ -290,8 +290,8 @@ fn header_holds_what_the_files_tiles_need() {
     assert!(size <= 512, "{size} bytes");
     let lenient = DecodeOptions::default().with_strict(false);
 
-    // Tiles whose sizes show them within the caps: nothing is kept, though
-    // the main header is 16.8 MB of `PPM` data.
+    // Tiles whose sizes show them within the caps: only the main header is
+    // kept, though it is 16.8 MB of `PPM` data.
     let bytes = ppm_file();
     assert!(bytes.len() > 16_000_000, "{} bytes", bytes.len());
     let want = read_header_with(&bytes, &lenient).expect("a header");
@@ -336,7 +336,12 @@ fn header_holds_what_the_files_tiles_need() {
          {joint} (16381 components and 16385 PPM), \
          {box_cut} then {box_ended} (a jp2c box ending in 65000 PPM)"
     );
-    assert_eq!(none, [0; 3]);
+    // 16 bytes for each of the 256 `PPM` segments, and under 1 KiB more.
+    assert!(
+        none[0] > 0 && none.iter().all(|&held| held == none[0]),
+        "{none:?}"
+    );
+    assert!(none[0] <= 256 * 16 + 1024, "{none:?}");
     for held in counts {
         assert!((1..=4096).contains(&held), "{held} bytes held");
     }
