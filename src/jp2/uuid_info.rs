@@ -20,12 +20,15 @@
 //! `docs/openjpeg-departures.md` records the choices.
 
 use super::boxes::{Boxes, Jp2Box};
+use super::list::{Extender, MetadataList};
 use super::{Payload, UuidInfo};
 
 /// Read a `uinf` box's contents, or `None` when it is malformed. The
-/// location is built with `copy` from its bytes, a slice of `payload`.
+/// location is built with `copy` from its bytes, a slice of `payload`. With
+/// `keeps` off the box is only checked, and the UUIDs are left out.
 pub(crate) fn parse<'a>(
     payload: &'a [u8],
+    keeps: bool,
     copy: impl FnOnce(&'a [u8]) -> Payload,
 ) -> Option<UuidInfo> {
     let mut ulst: Option<Jp2Box<'_>> = None;
@@ -41,7 +44,7 @@ pub(crate) fn parse<'a>(
             return None;
         }
     }
-    let ids = parse_ulst(ulst?.payload)?;
+    let ids = parse_ulst(ulst?.payload, keeps)?;
     let [version, f0, f1, f2, location @ ..] = url?.payload else {
         return None;
     };
@@ -53,8 +56,9 @@ pub(crate) fn parse<'a>(
     })
 }
 
-/// Read a `ulst` box's contents: `NU`, then exactly `NU` UUIDs.
-fn parse_ulst(payload: &[u8]) -> Option<Vec<[u8; 16]>> {
+/// Read a `ulst` box's contents: `NU`, then exactly `NU` UUIDs. With
+/// `keeps` off they are only checked.
+fn parse_ulst(payload: &[u8], keeps: bool) -> Option<MetadataList<[u8; 16]>> {
     let (count, ids) = payload.split_first_chunk::<2>()?;
     // `NU * 16` is at most 2^20, so the product cannot overflow.
     if ids.len() != usize::from(u16::from_be_bytes(*count)) * 16 {
@@ -62,13 +66,13 @@ fn parse_ulst(payload: &[u8]) -> Option<Vec<[u8; 16]>> {
     }
     // The count was checked against the bytes, so the list is bounded by the
     // input.
-    Some(
-        ids.chunks_exact(16)
-            .map(|id| {
-                let mut out = [0; 16];
-                out.copy_from_slice(id);
-                out
-            })
-            .collect(),
-    )
+    let mut list = Extender::default();
+    if keeps {
+        for id in ids.chunks_exact(16) {
+            let mut out = [0; 16];
+            out.copy_from_slice(id);
+            list.push(out);
+        }
+    }
+    Some(list.finish())
 }

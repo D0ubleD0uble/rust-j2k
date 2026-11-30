@@ -53,8 +53,12 @@
 //! `docs/srgb-output.md` ("Every input and its result") gives every case, what
 //! OpenJPEG does with it, and the rule behind the choice.
 
+use std::sync::Arc;
+
 use super::lcms::{Format, InputProfile, ToneCurve, Transform};
-use super::metadata::{Association, ChannelDefinition, ChannelType, ColorSpace, Jp2Metadata};
+use super::metadata::{
+    Association, ChannelDefinition, ChannelType, ColorSpace, Jp2Metadata, Payload,
+};
 use crate::codestream::markers::Siz;
 use crate::samples;
 use crate::{Component, ComponentInfo, Error, Result};
@@ -80,7 +84,7 @@ pub(crate) enum SrgbPlan {
     /// A matrix/TRC profile applied to the R, G, B channels at these positions.
     IccRgb {
         channels: [usize; 3],
-        transform: Box<Transform>,
+        transform: Arc<Transform>,
     },
     /// A monochrome profile applied to the gray channel at this position,
     /// through the RGB each 8-bit gray level maps to. When every level maps
@@ -91,6 +95,90 @@ pub(crate) enum SrgbPlan {
         table: Box<[[u8; 3]; 256]>,
         neutral: bool,
     },
+}
+
+/// What the sRGB plans read and built from an ICC profile, for later plans
+/// of the same profile to share: reading its curves and building a
+/// transform take up to milliseconds and a few hundred KB, and an
+/// `IncrementalDecoder` plans on each `header` call. It holds the profile
+/// they are of (shared with the metadata), what was read of it for each
+/// form, a refusal included, and a transform for each format built, at
+/// most three, with the 768-byte table of a gray one. A plan of another
+/// profile drops them. None of this depends on the options: the checks
+/// that do run on each plan.
+#[derive(Debug, Default)]
+pub(crate) struct IccMemo {
+    profile: Option<Payload>,
+    inputs: Vec<(Form, std::result::Result<Arc<InputProfile>, Icc>)>,
+    built: Vec<(Format, Arc<Transform>)>,
+    gray: Option<(Box<[[u8; 3]; 256]>, bool)>,
+}
+
+impl IccMemo {
+    /// Keep what is held only if it is of `profile`'s bytes.
+    fn fit(&mut self, profile: &Payload) {
+        if self.profile.as_deref() != Some(&profile[..]) {
+            *self = IccMemo {
+                profile: Some(profile.clone()),
+                ..IccMemo::default()
+            };
+        }
+    }
+
+    /// What `read` gives of `profile` for `form`: what it gave before for
+    /// the same profile bytes and form, or a new read.
+    fn input(
+        &mut self,
+        profile: &Payload,
+        form: Form,
+        read: impl FnOnce() -> std::result::Result<InputProfile, Icc>,
+    ) -> std::result::Result<Arc<InputProfile>, Icc> {
+        self.fit(profile);
+        if let Some((_, input)) = self.inputs.iter().find(|(read, _)| *read == form) {
+            return input.clone();
+        }
+        let input = read().map(Arc::new);
+        self.inputs.push((form, input.clone()));
+        input
+    }
+
+    /// The transform of `input`, read from `profile`, for `format`: the one
+    /// built before for the same profile bytes and format, or a new one.
+    fn transform(
+        &mut self,
+        profile: &Payload,
+        input: &InputProfile,
+        format: Format,
+    ) -> Arc<Transform> {
+        self.fit(profile);
+        if let Some((_, transform)) = self.built.iter().find(|(built, _)| *built == format) {
+            return transform.clone();
+        }
+        let transform = Arc::new(Transform::new(input, format));
+        self.built.push((format, transform.clone()));
+        transform
+    }
+
+    /// The RGB each 8-bit gray level maps to through `input`, a gray
+    /// profile read from `profile`, and whether each is a gray.
+    fn gray_table(
+        &mut self,
+        profile: &Payload,
+        input: &InputProfile,
+    ) -> (Box<[[u8; 3]; 256]>, bool) {
+        self.fit(profile);
+        if let Some(gray) = &self.gray {
+            return gray.clone();
+        }
+        let transform = self.transform(profile, input, Format::Gray8);
+        let mut table = Box::new([[0u8; 3]; 256]);
+        for (gray, rgb) in (0..=255u8).zip(table.iter_mut()) {
+            *rgb = transform.gray8(gray);
+        }
+        let neutral = table.iter().all(|&[r, g, b]| r == g && g == b);
+        self.gray = Some((table.clone(), neutral));
+        (table, neutral)
+    }
 }
 
 /// How sYCC chroma is sampled relative to luma (always at full resolution).
@@ -115,6 +203,7 @@ pub(crate) fn plan(
     siz: &Siz,
     reduction: u8,
     cap: samples::Cap,
+    memo: &mut IccMemo,
 ) -> Result<SrgbPlan> {
     match color {
         // OpenJPEG reads any image of two or fewer components as gray (and
@@ -138,7 +227,7 @@ pub(crate) fn plan(
         ColorSpace::Sycc if outputs.len() <= 2 => Ok(SrgbPlan::PassThrough),
         ColorSpace::Sycc => plan_sycc(channels, outputs, siz, reduction, cap),
         ColorSpace::RestrictedIcc(profile) => {
-            plan_icc(profile, channels, outputs, siz, reduction, cap)
+            plan_icc(profile, channels, outputs, siz, reduction, cap, memo)
         }
         // One or two channels with no color space this step converts:
         // OpenJPEG reads any image of two or fewer components as gray (and
@@ -339,12 +428,13 @@ fn check_budget(
 }
 
 fn plan_icc(
-    profile: &[u8],
+    profile: &Payload,
     channels: &[ChannelDefinition],
     outputs: &[ComponentInfo],
     siz: &Siz,
     reduction: u8,
     cap: samples::Cap,
+    memo: &mut IccMemo,
 ) -> Result<SrgbPlan> {
     // OpenJPEG converts a 4:2:0 or 4:2:2 image as sYCC before it opens the
     // profile, so this holds whatever the profile is, even one LittleCMS
@@ -355,7 +445,7 @@ fn plan_icc(
         uniform(&[0, 1, 2], outputs)?;
         return Err(converted_as_sycc_error());
     }
-    match plan_icc_or_refuse(profile, channels, outputs, siz, reduction, cap) {
+    match plan_icc_or_refuse(profile, channels, outputs, siz, reduction, cap, memo) {
         Ok(plan) => Ok(plan),
         // OpenJPEG skips the conversion when LittleCMS refuses the profile
         // and writes the samples as coded, and so does this step. The
@@ -372,17 +462,18 @@ fn plan_icc(
 /// own checks on the profile and the channels, so a profile OpenJPEG leaves
 /// as coded passes through whatever the channels are.
 fn plan_icc_or_refuse(
-    profile: &[u8],
+    profile: &Payload,
     channels: &[ChannelDefinition],
     outputs: &[ComponentInfo],
     siz: &Siz,
     reduction: u8,
     cap: samples::Cap,
+    memo: &mut IccMemo,
 ) -> std::result::Result<SrgbPlan, Icc> {
     let icc = Profile::parse(profile)?;
     match &icc.space {
         b"GRAY" => {
-            let input = icc.input_profile(Form::Gray)?;
+            let input = memo.input(profile, Form::Gray, || icc.input_profile(Form::Gray))?;
             let colors = color_channels(channels, outputs, 0);
             let [channel] = colors[..] else {
                 return Err(Error::unsupported(format!(
@@ -403,12 +494,7 @@ fn plan_icc_or_refuse(
                 .into());
             }
             check_icc_format(&outputs[channel], &[8], "monochrome")?;
-            let transform = Transform::new(&input, Format::Gray8);
-            let mut table = Box::new([[0u8; 3]; 256]);
-            for (gray, rgb) in (0..=255u8).zip(table.iter_mut()) {
-                *rgb = transform.gray8(gray);
-            }
-            let neutral = table.iter().all(|&[r, g, b]| r == g && g == b);
+            let (table, neutral) = memo.gray_table(profile, &input);
             if !neutral {
                 check_gray_budget(outputs, channel, siz, reduction, cap)?;
             }
@@ -428,7 +514,7 @@ fn plan_icc_or_refuse(
             if first_four_differ(outputs) {
                 return Err(Icc::Refused);
             }
-            let input = icc.input_profile(Form::Rgb)?;
+            let input = memo.input(profile, Form::Rgb, || icc.input_profile(Form::Rgb))?;
             let colors = three_colors(channels, outputs, "an RGB ICC profile")?;
             uniform(&colors, outputs)?;
             let info = &outputs[colors[0]];
@@ -440,14 +526,14 @@ fn plan_icc_or_refuse(
             };
             Ok(SrgbPlan::IccRgb {
                 channels: colors,
-                transform: Box::new(Transform::new(&input, format)),
+                transform: memo.transform(profile, &input, format),
             })
         }
         // OpenJPEG applies a YCbCr profile only to three or more components,
         // and LittleCMS refuses first, as for RGB.
         b"YCbr" if outputs.len() <= 2 => Ok(SrgbPlan::PassThrough),
         b"YCbr" => {
-            icc.input_profile(Form::Rgb)?;
+            memo.input(profile, Form::Rgb, || icc.input_profile(Form::Rgb))?;
             // OpenJPEG runs the transform as 16-bit YCbCr whatever the
             // depth: it converts 16-bit samples and crashes on 8-bit ones.
             // YCbCr is not one of Annex I's restricted forms, so this step
@@ -521,7 +607,7 @@ const CORBIS_XYZ: [u8; 4] = 0x17A5_05B8u32.to_be_bytes();
 const MONACO_CURVE: [u8; 4] = 0x9478_EE00u32.to_be_bytes();
 
 /// Why a profile is not applied.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Icc {
     /// OpenJPEG writes the samples as coded: LittleCMS refuses to open the
     /// profile or to build a transform from it, OpenJPEG has no transform
@@ -546,7 +632,7 @@ fn unsupported_profile(what: &str) -> Icc {
 }
 
 /// The color space of a profile this step applies.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Form {
     Gray,
     Rgb,
@@ -1243,5 +1329,86 @@ pub(crate) fn replicate(
                 row(put, &mut luma, None, &mut chroma);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    /// The profile of the case `name` in `icc/profiles.json`, one that
+    /// OpenJPEG converts.
+    fn converted(name: &str) -> Payload {
+        let text = include_str!("../../tests/fixtures/icc/profiles.json");
+        let profiles: serde_json::Value = serde_json::from_str(text).unwrap();
+        let case = profiles["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap();
+        assert!(case.get("planes").is_some(), "{name} is converted");
+        let hex = case["profile"].as_str().unwrap();
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        Payload::copy_of(&bytes)
+    }
+
+    /// The memo is keyed on the profile's bytes: a plan of another profile
+    /// reads that profile and builds its own transform, and does not get
+    /// the first one's.
+    #[test]
+    fn the_memo_reads_and_builds_again_for_another_profile() {
+        let (first, second) = (converted("identity"), converted("gamma22"));
+        let read = |profile: &Payload| Profile::parse(profile).unwrap().input_profile(Form::Rgb);
+        let mut memo = IccMemo::default();
+        let mut reads = 0;
+
+        let input = memo
+            .input(&first, Form::Rgb, || {
+                reads += 1;
+                read(&first)
+            })
+            .unwrap();
+        let built = memo.transform(&first, &input, Format::Rgb8);
+        // The same profile again is held, not read or built again.
+        let again = memo
+            .input(&first, Form::Rgb, || {
+                reads += 1;
+                read(&first)
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&again, &input));
+        assert!(Arc::ptr_eq(
+            &memo.transform(&first, &again, Format::Rgb8),
+            &built
+        ));
+        assert_eq!(reads, 1);
+
+        // Another profile is read, and its own transform built.
+        let other = memo
+            .input(&second, Form::Rgb, || {
+                reads += 1;
+                read(&second)
+            })
+            .unwrap();
+        assert_eq!(reads, 2);
+        assert!(!Arc::ptr_eq(&other, &input));
+        let rebuilt = memo.transform(&second, &other, Format::Rgb8);
+        assert!(!Arc::ptr_eq(&rebuilt, &built));
+        let fresh = Transform::new(&read(&second).unwrap(), Format::Rgb8);
+        let samples = [[64, 128, 192], [10, 20, 30], [200, 100, 50]];
+        for rgb in samples {
+            assert_eq!(rebuilt.rgb8(rgb), fresh.rgb8(rgb), "{rgb:?}");
+        }
+        // The two profiles convert differently, so the first transform is
+        // not the second's.
+        assert!(
+            samples
+                .iter()
+                .any(|&rgb| built.rgb8(rgb) != rebuilt.rgb8(rgb))
+        );
     }
 }

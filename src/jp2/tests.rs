@@ -233,7 +233,11 @@ fn a_jp2_decode_carries_the_metadata_skeleton() {
             file_type: FileType {
                 brand: *b"jp2 ",
                 minor_version: 0,
-                compatibility: vec![*b"jp2 "],
+                compatibility: {
+                    let mut list = crate::MetadataList::default();
+                    list.extend([*b"jp2 "]);
+                    list
+                },
             },
             reader_requirements: None,
         })
@@ -1638,6 +1642,9 @@ fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
         ),
         // A shorter file.
         file(&[], &codestream(1), &xml),
+        // A box the metadata reports before the codestream, which moves
+        // the box 12 bytes on.
+        file(std::slice::from_ref(&xml), &codestream(1), &xml),
     ];
     let work = crate::WorkLimit::default();
     for (index, then) in pairs.iter().enumerate() {
@@ -1645,6 +1652,9 @@ fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
         let mut walks = Walks::default();
         let parsed = parse_boxes_kept(&first, &work, &mut walks).expect("parses");
         walks.give_back(parsed);
+        // As a header read leaves them: the walk before the codestream then
+        // only counts the boxes it reports, unless the box moved.
+        walks.before = Some(super::Lists::default());
         assert_eq!(
             format!("{:?}", parse_boxes_kept(then, &work, &mut walks)),
             format!("{:?}", parse_boxes(then, &work)),

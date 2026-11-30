@@ -7,6 +7,7 @@
 
 use super::BoxFault;
 use super::boxes::{Boxes, Jp2Box, type_name};
+use super::list::Extender;
 use super::metadata::FileType;
 use crate::{Error, Result};
 
@@ -16,12 +17,50 @@ const JP2_BRAND: [u8; 4] = *b"jp2 ";
 /// The brand and compatibility code of a JPH file (ISO/IEC 15444-15 D.3).
 const JPH_BRAND: [u8; 4] = *b"jph ";
 
+/// A File Type box (`ftyp`, I.5.2) as the file holds it: its fields, with the
+/// compatibility list left in the input. It is read once into the metadata's
+/// [`FileType`] ([`FileTypeBox::to_metadata`]), so a walk of the boxes
+/// copies nothing of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileTypeBox<'a> {
+    /// `BR`: the brand.
+    pub(crate) brand: [u8; 4],
+    /// `MinV`: the minor version.
+    pub(crate) minor_version: u32,
+    /// `CLi`: the compatibility codes, whole 4-byte codes.
+    pub(crate) compatibility: &'a [u8],
+    /// Whether `jph ` is the brand or in the list ([`is_jph`]).
+    jph: bool,
+}
+
+impl FileTypeBox<'_> {
+    /// The compatibility codes, in box order.
+    fn codes(&self) -> impl Iterator<Item = [u8; 4]> + '_ {
+        self.compatibility
+            .chunks_exact(4)
+            .map(|code| [code[0], code[1], code[2], code[3]])
+    }
+
+    /// The box's fields, as the metadata reports them.
+    pub(crate) fn to_metadata(self) -> FileType {
+        let mut compatibility = Extender::default();
+        for code in self.codes() {
+            compatibility.push(code);
+        }
+        FileType {
+            brand: self.brand,
+            minor_version: self.minor_version,
+            compatibility: compatibility.finish(),
+        }
+    }
+}
+
 /// Check a File Type box: `BR` (4 bytes), `MinV` (4 bytes), then any number of
 /// 4-byte compatibility codes. A file is read only if `jp2 ` or `jph ` is its
 /// brand or in its compatibility list (I.5.2, ISO/IEC 15444-15 D.3); anything
 /// else is a JPX, JPM or MJ2 file that claims neither, and is
-/// [`Error::Unsupported`]. Returns the box's fields.
-pub(crate) fn check_file_type(ftyp: &Jp2Box<'_>) -> Result<FileType> {
+/// [`Error::Unsupported`]. Returns the box's fields, allocating nothing.
+pub(crate) fn check_file_type<'a>(ftyp: &Jp2Box<'a>) -> Result<FileTypeBox<'a>> {
     let payload = ftyp.payload;
     if payload.len() < 8 || !payload.len().is_multiple_of(4) {
         return Err(Error::file_format(format!(
@@ -30,33 +69,34 @@ pub(crate) fn check_file_type(ftyp: &Jp2Box<'_>) -> Result<FileType> {
             payload.len()
         )));
     }
-    let brand = [payload[0], payload[1], payload[2], payload[3]];
-    let minor_version = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
-    // Whole 4-byte codes, as checked above, so nothing is dropped.
-    let compatibility: Vec<[u8; 4]> = payload[8..]
-        .chunks_exact(4)
-        .map(|code| [code[0], code[1], code[2], code[3]])
-        .collect();
-    let readable = |code: &[u8; 4]| *code == JP2_BRAND || *code == JPH_BRAND;
-    let compatible = readable(&brand) || compatibility.iter().any(readable);
-    if !compatible {
+    let mut file_type = FileTypeBox {
+        brand: [payload[0], payload[1], payload[2], payload[3]],
+        minor_version: u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]),
+        // Whole 4-byte codes, as checked above, so nothing is dropped.
+        compatibility: &payload[8..],
+        jph: false,
+    };
+    // One pass over the list for both codes.
+    let (mut jp2, mut jph) = (file_type.brand == JP2_BRAND, file_type.brand == JPH_BRAND);
+    for code in file_type.codes() {
+        jp2 |= code == JP2_BRAND;
+        jph |= code == JPH_BRAND;
+    }
+    file_type.jph = jph;
+    if !jp2 && !jph {
         return Err(Error::unsupported(format!(
             "file brand `{}` without `jp2 ` or `jph ` compatibility (a JPX, JPM or MJ2 \
              file that does not claim to be readable as JP2 or JPH)",
-            type_name(brand)
+            type_name(file_type.brand)
         )));
     }
-    Ok(FileType {
-        brand,
-        minor_version,
-        compatibility,
-    })
+    Ok(file_type)
 }
 
 /// Whether a file is a JPH file: `jph ` is its brand or in its
 /// compatibility list (ISO/IEC 15444-15 D.3).
-pub(crate) fn is_jph(file_type: &FileType) -> bool {
-    file_type.brand == JPH_BRAND || file_type.compatibility.contains(&JPH_BRAND)
+pub(crate) fn is_jph(file_type: &FileTypeBox<'_>) -> bool {
+    file_type.jph
 }
 
 /// The most components `ihdr` may declare: `NC` is 1..=16384 (I.5.3.1), the

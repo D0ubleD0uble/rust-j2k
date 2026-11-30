@@ -513,3 +513,29 @@ fn a_damaged_cdef_never_panics() {
         }
     }
 }
+
+/// The entry sizes the rustdoc and `docs/resource-bounds.md` give for the
+/// lists a header builds for each output channel, and for a `cdef` entry,
+/// on any target.
+#[test]
+fn a_channel_entry_is_the_size_the_docs_give() {
+    use crate::{ChannelDefinition, ChannelDefinitionEntry, ChannelMapping, ComponentInfo};
+    assert_eq!(
+        [
+            size_of::<ChannelDefinition>(),
+            size_of::<ChannelDefinitionEntry>(),
+            size_of::<ChannelMapping>(),
+            size_of::<ComponentInfo>(),
+        ],
+        [8, 10, 6, 12]
+    );
+}
+
+/// The size the `IncrementalDecoder::header` rustdoc, `SECURITY.md` and
+/// `docs/incremental-decoding.md` give for the JP2 walks a decoder keeps,
+/// which hold the lists of the header boxes, on a 64-bit target.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn the_kept_walks_are_the_size_the_docs_give() {
+    assert_eq!(size_of::<crate::jp2::Walks>(), 2448);
+}

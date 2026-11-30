@@ -46,8 +46,8 @@ the setters) return either a result or a typed `Error` for any input. They
 never panic, read out of bounds or hang, and they allocate at most what the
 limits allow. For the one-shot functions that is about 6.4 GiB at peak for an
 input of up to 64 MiB, and about 102 bytes per byte of input past that, plus
-up to about 3.2 bytes for each byte of JP2 metadata boxes and about 4.6 MiB
-more for the first `rreq` (step 1 of [Running a decode
+up to about 3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB
+more for the first `rreq` and about 1 MiB more for a palette (step 1 of [Running a decode
 service](#running-a-decode-service)). An `IncrementalDecoder` holds
 one decode's peak plus the packet walks it keeps, at most twice the image's
 samples plus twice the walk of the largest tile walked so far, plus up to
@@ -68,14 +68,14 @@ docs](https://docs.rs/rust-j2k/latest/rust_j2k/fn.decode.html)). A file
 that spends its bytes on code-block segments peaks past 43 with square
 tiles too: a 96 MB file of one such tile after 39 tiles of samples peaked
 at about 77 bytes per byte. About 102 is the bound for any file, plus up to
-about 3.2 for each byte of JP2 metadata boxes and about 4.6 MiB more for
-the first `rreq`. Padding counts as input, even in
+about 3.2 for each byte of JP2 metadata boxes, about 4.6 MiB more for
+the first `rreq` and about 1 MiB more for a palette. Padding counts as input, even in
 a conformant file (`COM` segments, a JP2 `xml ` box, bytes after `EOC`), and it
 compresses well: 67 MB of zeros gzips to 65 KB. Bound the input's size (step 1
 of [Running a decode service](#running-a-decode-service)).
 Past 64 MiB the worst-case peak is about 102 times that size, plus up to about
 3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB more for the first
-`rreq`, and, for an `IncrementalDecoder`, one decode's peak plus the packet
+`rreq`, about 1 MiB more for a palette, and, for an `IncrementalDecoder`, one decode's peak plus the packet
 walks it keeps and the bytes fed (see below). A one-tile 1 x 2^30 image
 followed by 128 MiB of zeros after `EOC` (134,283,241 bytes) decodes at the
 defaults (`strict` on) in 23.5 s with a peak RSS of 8.30 GiB, measured. The
@@ -105,10 +105,10 @@ its calls, `header` also holds:
 - once a call has walked the tile-parts for the decode's error, that walk's
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
-- in a JP2 file, the walks past the boxes before the codestream, 1424 bytes
+- in a JP2 file, the walks past the boxes before the codestream, 2448 bytes
   and up to four error messages. Of a box after the codestream it holds
   nothing but, for a last box of length 0, a fixed record of where its read
-  stopped, 152 of those 1424 bytes, and, for a box the metadata reports, a
+  stopped, 152 of those 2448 bytes, and, for a box the metadata reports, a
   24-byte record until the box is in the lists below;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
@@ -120,10 +120,18 @@ its calls, `header` also holds:
   ones, and 2.4 for 24-byte ones fed one box a call. The first `rreq` holds
   an entry of 32 or 40 bytes (24 or 36 on a 32-bit target) for each
   feature, at most about 4.6 MiB more, read once and shared the same way;
+- in a JP2 file, the `ftyp` codes (4 bytes each), the `cdef` entries (10
+  bytes each) and the palette (4 bytes for each entry of a column, at most
+  about 1 MiB), read once and shared the same way;
 - in a JP2 file, the `colr` list (`jp2::Lists::colr`, a `MetadataList`): an
   entry of 32 bytes (24 on a 32-bit target) for each `colr` box before the
   codestream, so bounded by the header boxes there, with its payload held as
-  above.
+  above;
+- in a JP2 file decoded under `ColorOutput::Srgb` with an ICC profile, what
+  the plan read of the profile and built from it, kept so that a later call
+  builds none of it again: its curves and a transform for each output
+  format, at most three, of 50 to 400 KB each, until a call plans another
+  profile.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see also
 "Work and memory" in
@@ -168,7 +176,8 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
    through the decode and after it, measured (a `jp2c` box longer than its
    codestream makes the boxes after it walked twice, which adds time but no
    records). The first `rreq` keeps an entry for each of its features, up
-   to about 4.6 MiB more, which it also peaks at. A box before the
+   to about 4.6 MiB more, which it also peaks at, and a palette 4 bytes for
+   each entry of a column, up to about 1 MiB more. A box before the
    codestream that is neither read nor reported holds nothing (see "JP2 box
    records" in [`docs/resource-bounds.md`](docs/resource-bounds.md)).
 2. **Set a fixed sample ceiling.** Set `DecodeOptions::sample_limit` to

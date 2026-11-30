@@ -6,18 +6,24 @@
 //! `opj_jp2_read_cdef`), so the first fault in file order is the one
 //! reported. What the boxes say about the components is checked later, by
 //! the plans.
+//!
+//! The boxes are read once ([`super::box_layout`]): the plans and the
+//! metadata share what this read builds, and a clone of it copies nothing.
 
-use super::channels::{self, Entry};
+use super::channels;
 use super::header::Jp2Header;
+use super::list::MetadataList;
+use super::metadata::ChannelDefinitionEntry;
 use super::palette::{self, Palette, PaletteBoxes};
 use crate::{Error, Result};
 
 /// What the palette and channel definition boxes hold.
-pub(super) struct BoxLayout {
+#[derive(Debug, Clone, Default)]
+pub(crate) struct BoxLayout {
     /// The palette, and its `cmap` entries when the file has a `cmap`.
     pub(super) palette: Option<PaletteBoxes>,
     /// The `cdef` entries, when the file has a `cdef`.
-    pub(super) cdef: Option<Vec<Entry>>,
+    pub(super) cdef: Option<MetadataList<ChannelDefinitionEntry>>,
 }
 
 /// Read the boxes' layout, refusing its first fault in file order. `jph`

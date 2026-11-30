@@ -245,8 +245,8 @@ has the value R, which is how eccodes and NCEP's g2clib read it.
 Every failure comes back as an `Error`. With the default limits, decoding never
 panics or hangs, whatever the input, and needs at most about 6.4 GiB of memory
 for an input of up to 64 MiB, or about 102 bytes per byte of input past that,
-plus up to about 3.2 bytes for each byte of JP2 metadata boxes and about 4.6
-MiB more for the first `rreq`. If the machine
+plus up to about 3.2 bytes for each byte of JP2 metadata boxes, about 4.6
+MiB more for the first `rreq` and about 1 MiB more for a palette. If the machine
 can't supply that, the allocation fails and the process aborts, as in any Rust
 program. Those figures cover the one-shot decode functions;
 `IncrementalDecoder` keeps per-tile state and can hold one decode's peak plus

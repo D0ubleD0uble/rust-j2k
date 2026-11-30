@@ -406,7 +406,18 @@ file (4.4 to 5.0 s before, when each call copied it), and a million 8-byte
 (about 7 s before, when each call built the lists of every box so far). So a
 call costs the main header (`PPM` data included), the boxes before the
 codestream, and the child of a last `jp2h` of length 0 that the input ends
-inside, plus the tile-parts, boxes and children fed since. While the bytes fed
+inside, plus the tile-parts, boxes and children fed since. The lists as the
+boxes before the codestream left them, with the `ftyp`, the palette and the
+`cdef`, are kept apart (`jp2::Walks::before`) for as long as the `jp2c` box
+starts at the same place, so the walk after the codestream, which starts
+again on each call while the codestream's end is not yet fed, starts from
+them and reads only the boxes after it. The walk of the boxes before the
+codestream runs on each call to check them, about 9 ns a box at the top
+level with nothing allocated for them, and a 24-byte record for each child
+of a `jp2h` for the length of the call. Under `ColorOutput::Srgb` the
+decoder also keeps what the plan read of an ICC profile and the transform it
+built (`jp2::IccMemo`), at most three transforms of 50 to 400 KB, until a
+call plans another profile. `docs/resource-bounds.md` gives the figures. While the bytes fed
 end before the main header is whole, a call goes on from where the last one
 stopped instead, in `pipeline::header::KeptCut`: after the last whole box
 before a JP2 file's `jp2c`, and after the main header's last whole marker
@@ -448,7 +459,7 @@ finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
 over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
-decoder lives: 1424 bytes (`size_of::<jp2::Walks>()`) and up to four error
+decoder lives: 2448 bytes (`size_of::<jp2::Walks>()`) and up to four error
 messages, plus the reported boxes in `jp2::Lists`. The walk lets go of the
 record of a box once the lists hold it. Each box is an entry of 24 bytes (40
 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36 for both), a
@@ -457,14 +468,17 @@ allocation shared with the payloads read in the same call, behind a 16-byte
 header (8 on a 32-bit target). The first `rreq` is an entry for each of its
 features, 32 bytes for a standard one and 40 for a vendor one (24 and 36 on a
 32-bit target), with its masks held as payloads are, so it keeps at most about
-4.6 MiB more. So the lists keep at most about 3 bytes for each byte of the
+4.6 MiB more. The lists also keep the `ftyp` codes (4 bytes each), the
+`cdef` entries (10 bytes each) and the palette (4 bytes for each entry of a
+column, at most about 1 MiB more), read once by the first call that finds the
+`jp2c` box, as the boxes before it are then fixed. So the lists keep at most about 3 bytes for each byte of the
 other boxes fed, whatever the pieces: a million 8-byte `xml ` boxes after the
 codestream keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9
 bytes 2.7, fed 4 KiB or one box at a time; a million 24-byte `xml ` boxes keep
 1.7 fed 4 KiB at a time and 2.4 fed one box at a time (counted by a test
 allocator over the bytes fed, release build, at a 1-minute load of about 9).
-Each header returned shares the lists, and holds 48 bytes of its own for them.
-A call with nothing new fed peaks at 692 bytes allocated, with 2^17 + 319
+Each header returned shares the lists, and holds 44 bytes of its own for them.
+A call with nothing new fed peaks at 688 bytes allocated, with 2^17 + 319
 boxes of each type kept, so that every list has blocks and a tail
 (`tests/incremental_header_list_alloc.rs`).
 
