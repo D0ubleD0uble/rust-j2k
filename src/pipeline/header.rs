@@ -109,9 +109,6 @@ fn read_header_cut(
             if let Some(ended) = cut.main_still_cut(bytes) {
                 return Err(ended);
             }
-            if let Some(ended) = cut.unstarted_still(bytes) {
-                return Err(ended);
-            }
         }
         let walks = kept
             .as_deref_mut()
@@ -784,15 +781,15 @@ impl Over {
 /// | [`KeptFault`] | codestream start and main header `==` | The error for the tile-parts does not depend on the selection or the reduction. The walk checks itself that the input has not shrunk. |
 /// | [`KeptLargest`] | start, main header, area, reduction and [`Extent`] `==`; no extent for a count that passed on the main header alone | The count under the largest cap reads up to the codestream's end, so it holds for a codestream that closed at the same `EOC`. One that grows has another extent at each call and does not reuse it, unless the count read no tile-part: then it holds for any bytes after the main header. |
 /// | [`KeptEnd`] | start and first `SOT` `==`; length `<=` | The walk that finds where the codestream ends goes on over the bytes fed since. It gives the [`Extent`] that keys [`KeptLargest`]. |
-/// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start; [`KeptCut::unstarted`] length `==` | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. A codestream of fewer than 2 bytes left no parse to go on from, and the bytes after the `jp2c` box header can change where it ends and the boxes after it, so its error holds only for the same bytes. |
+/// | [`KeptCut`] | length `<=`, and a sample hash of the prefix in a debug build; the parse of the main header also keyed on the codestream start | The parse read only bytes that a longer input keeps unchanged, so it goes on from where it stopped. `parse_main` also re-checks that the kept parse is no longer than the codestream. |
 /// | [`KeptMain`] | codestream start `==`; codestream length `<=`; a sample hash of the main header's bytes `==` | The parse reads nothing past the first `SOT`, so a codestream at the same start that extends the one parsed holds the same main header. A main header refused once whole is kept the same way, as its error. The sample costs the same for any header. It carries the [`MainKey`] hashed once, which keys the parts above. |
 /// | [`jp2::Walks`] | start of the `jp2c` box's contents `==`; length `<=` | The walks read only bytes before the end of the input they were taken on. The `packets_end_at` probe is keyed on the slice length `==` and the packet work limit, the one option it depends on. |
 /// | `jp2::AfterWalk` (in [`jp2::Walks`]) | start of the walk, and the report and check flags `==`; position within the input; not lent out | A box read whole by its length reads the same in a longer input, so the walk goes on past it. A box of length 0 or one cut short is never kept past. |
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
 /// | `jp2::Lists` (in `jp2::AfterWalk`) | dropped with the walk; how many boxes before the codestream and how many of the walk's records it holds `==` | The bytes fed only grow and the walk is kept for one start, so a longer input holds the same boxes before the codestream, the same header and the same boxes after it up to where the walk stood. Each call reads the records the walk made since, and the walk lets go of those the lists hold. A box of length 0 runs to the end of the input, so the header leaves it out and it is never kept. A debug build checks each payload it copies against the input. |
-/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. The first read whose palette, `cmap` and `cdef` pass builds them (`jp2::box_layout`), so a file at fault there keeps none. A read that ends in an error more bytes cannot lift, before the metadata, lets go of them (`jp2::Walks::release_lists`), unless boxes after the codestream are in the lists, and marks what the walk read as taken without them. A refusal of the options or a limit, a fixed limit included, keeps them. The metadata builds them again for a later read that reaches it, from the walk's records or, where it kept none, from a walk of the boxes once more. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them, and reads each `colr` as it meets it without a record (`jp2::color::ColrScan`), so the `colr` list here is the one copy kept; one that finds the `jp2c` box at another start reads them again. |
-/// | `jp2::Walks::walked` (in [`jp2::Walks`]) | offset of the `jp2c` box header `==`, with a `jp2c` box there; start of its contents `==`; length `<=`; a sample hash of the bytes before the box `==`; dropped with the walks | The bytes before the `jp2c` box are fixed once it is found, so what the walk read of them (the `ftyp` and `ihdr` fields, the `colr` scan, how many boxes the metadata reports) or the fault it found there is kept, and a later call takes it in place of walking those boxes again. It is taken with the records of `jp2::Walks::header` and the lists of `jp2::Walks::before`, only while both are held, and the checks after the walk run on it as on a walk, in the same order. A fault of the palette, `cmap` or `cdef` the first read of the layout found (`layout_fault`) is kept with it, and is taken without the lists, which such a fault never builds: the read gives that fault again before anything needs them. What the walk read depends only on the bytes before the box and on the `jp2c` box there, which the type and the sample cover; the offset, start and length checks are defense in depth, as for `KeptMain`, which the bytes only growing makes unreachable. The sample catches another input of the same layout in a test, not a hostile one: like every part here, it relies on the bytes only growing. |
-/// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes other than `colr` in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later walk checks them and shares these records in place of making new ones. Records past the end of the input are refused as `Error::Inconsistent`. |
+/// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. The first read whose palette, `cmap` and `cdef` pass builds them (`jp2::box_layout`), so a file at fault there keeps none. A read that ends in an error more bytes cannot lift, before the metadata, lets go of them (`jp2::Walks::release_lists`), unless boxes after the codestream are in the lists: every later read gives that error again before the metadata. A refusal of the options or a limit, a fixed limit included, keeps them, as a later read can lift it. The metadata refuses a read that finds neither these lists nor the boxes as `Error::Inconsistent` (`jp2::read_before`), which no read reaches. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. A later read takes what the walk read (`jp2::Walks::walked`) and records none of these boxes, so the `colr` list here is the one copy kept. |
+/// | `jp2::Walks::walked` (in [`jp2::Walks`]) | offset of the `jp2c` box header `==`, with a `jp2c` box there; start of its contents `==`; length `<=`; a sample hash of the bytes before the box `==`; dropped with the walks | The bytes before the `jp2c` box are fixed once it is found, so what the walk read of them (the `ftyp` and `ihdr` fields, the `colr` scan, how many boxes the metadata reports) or the fault it found there is kept, and a later call takes it in place of walking those boxes again. What the walk read is taken with the records of `jp2::Walks::header`, which are kept with it, whether or not the lists of `jp2::Walks::before` are held, and the checks after the walk run on it as on a walk, in the same order; a fault the walk found is given again without them. The lists are not held where the palette, `cmap` or `cdef` is at fault, or after a read let them go; in both cases the read gives its error again before anything needs them. A fault of the palette, `cmap` or `cdef` the first read of the layout found (`layout_fault`) is kept with it. What the walk read depends only on the bytes before the box and on the `jp2c` box there, which the type and the sample cover; the offset, start and length checks are defense in depth, as for `KeptMain`, which the bytes only growing makes unreachable. The sample catches another input of the same layout in a test, not a hostile one: like every part here, it relies on the bytes only growing. |
+/// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes other than `colr` in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later call shares these records with what the walk read (`jp2::Walks::walked`) in place of making new ones. A walk of those boxes for another input of the same `jp2c` start, which only a test makes, checks them and shares these records. Records past the end of the input are refused as `Error::Inconsistent`. |
 /// | `jp2::IccMemo` (in [`jp2::Walks`]) | the ICC profile's bytes `==`; the form read (gray or RGB) and the transform's format `==` | Reading a profile's curves and building a transform depend on the profile and the format alone. The checks that depend on the options run on each plan. A plan of another profile drops what is held. |
 ///
 /// [`KeptMain`] checks a sample of the main header's bytes, and [`KeptCut`]
@@ -821,7 +818,7 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 2512 bytes and up to five error messages, a 192-byte
+/// - [`jp2::Walks`]: 2512 bytes and up to five error messages, a 184-byte
 ///   record of the walk before the codestream (`jp2::Walks::walked`), and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
@@ -916,11 +913,6 @@ pub(crate) struct KeptCut {
     /// the codestream is the box's payload, and every read gives that error
     /// (see [`Self::main_still_cut`]).
     unended: Option<(jp2::EndWalk, Error)>,
-    /// In a JP2 file whose codestream holds fewer than the 2 bytes of its
-    /// `SOC` and whose `jp2c` box the input cuts short, the error the read
-    /// gave. It holds only for an input of the same length, which the bytes
-    /// fed only growing make the same input (see [`Self::unstarted_still`]).
-    unstarted: Option<Error>,
     /// A hash of a sample of the input when it was kept ([`sample_hash`]),
     /// to check in a debug build that a no shorter input still starts with
     /// it.
@@ -1075,7 +1067,6 @@ impl KeptCut {
             || self.main.is_some()
             || self.ended.is_some()
             || self.unended.is_some()
-            || self.unstarted.is_some()
     }
 
     /// The error a read of `bytes` gives where the walk of the boxes before
@@ -1088,22 +1079,6 @@ impl KeptCut {
             self.boxes = None;
         }
         ended
-    }
-
-    /// The error a read of `bytes` gives where an earlier read of the same
-    /// input found the codestream holding fewer than the 2 bytes of its
-    /// `SOC` ([`Self::unstarted`]). The bytes fed only grow (see
-    /// [`HeaderCache`]), so an input of the same length is the same input,
-    /// and a read of it from the start walks the same boxes to the same
-    /// error. `None` for a longer input, which drops the error: the bytes
-    /// after the `jp2c` box header can change where the codestream ends and
-    /// the boxes after it, so the read goes from the start.
-    fn unstarted_still(&mut self, bytes: &[u8]) -> Option<Error> {
-        let error = self.unstarted.take()?;
-        (bytes.len() == self.len).then(|| {
-            self.unstarted = Some(error.clone());
-            error
-        })
     }
 
     /// The error a read of the JP2 file `bytes` gives where the main header
@@ -1966,11 +1941,6 @@ fn read_jp2_file<'a>(
                     cut.ended = Some(error.clone());
                 } else if let Some(walk) = file.end_walk {
                     cut.unended = Some((walk, error.clone()));
-                } else if file.codestream.len() < 2 {
-                    // The parse found no `SOC` to go on from, so a repeat
-                    // read of the same input gives this error without the
-                    // walk of the boxes ([`KeptCut::unstarted_still`]).
-                    cut.unstarted = Some(error.clone());
                 }
             }
             parsed?
@@ -2007,7 +1977,7 @@ fn read_jp2_file<'a>(
     // From here on the read has built the metadata's lists, so a later
     // fault does not let them go ([`jp2::Walks::release_lists`]).
     *listed = true;
-    let mut metadata = jp2::metadata(bytes, file, &plans, siz, kept, before, open_last)?;
+    let mut metadata = jp2::metadata(file, &plans, siz, kept, before, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }
@@ -2623,6 +2593,51 @@ mod tests {
         assert!(matches!(first, Err(Error::Incomplete(_))), "{first:?}");
         assert!(kept.cut.is_some(), "the cut was not kept");
         let _ = read_header_kept(&other, &options, Some(&mut kept));
+    }
+
+    /// A read that reaches the metadata after the walks let go of the lists
+    /// of the boxes before the codestream ([`jp2::Walks::release_lists`]) is
+    /// refused as [`Error::Inconsistent`], not read as a file with none of
+    /// those boxes. No call reaches it: only an error that every later read
+    /// gives again before the metadata lets go of them.
+    #[test]
+    fn a_read_without_the_kept_lists_is_refused_as_inconsistent() {
+        use crate::synth;
+        let siz = synth::siz_body([4, 4, 0, 0, 4, 4, 0, 0], &[[7, 1, 1]]);
+        let mut codestream = vec![0xFF, 0x4F];
+        codestream.extend(synth::seg(0xFF51, &siz));
+        codestream.extend(synth::seg(0xFF52, &synth::cod_body(1, 0, 0, 0)));
+        codestream.extend(synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8])));
+        codestream.extend(synth::tile_part(0, 0, 1, &[], &[0]));
+        codestream.extend([0xFF, 0xD9]);
+        let header = [
+            synth::ihdr_for(&codestream),
+            synth::bx(b"colr", &synth::colr_enum(16)),
+        ];
+        let options = DecodeOptions::default().with_strict(false);
+        // A `jp2h` without a `colr` records none either way: only the count
+        // of the boxes the metadata reports tells the read apart.
+        let no_colr = [synth::ihdr_for(&codestream)];
+        let xml = || vec![synth::bx(b"xml ", b"<a/>")];
+        for (header, between) in [
+            (&header[..], vec![]),
+            (&header[..], xml()),
+            (&no_colr[..], xml()),
+        ] {
+            let bytes = synth::jp2_file(header, &between, &codestream, &[]);
+            let mut kept = HeaderCache::default();
+            let first = read_header_streamed(&bytes, &options, Some(&mut kept));
+            assert!(first.is_ok(), "{first:?}");
+            // A repeat read takes what the walk read, with the lists.
+            let again = read_header_streamed(&bytes, &options, Some(&mut kept));
+            assert_eq!(format!("{again:?}"), format!("{first:?}"));
+            kept.jp2.as_deref_mut().expect("walks kept").release_lists();
+            let released = read_header_streamed(&bytes, &options, Some(&mut kept));
+            assert!(
+                matches!(released, Err(Error::Inconsistent(_))),
+                "{released:?}"
+            );
+        }
     }
 
     /// What a header read keeps is for one area and reduction, and its walk

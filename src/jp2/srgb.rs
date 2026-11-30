@@ -322,11 +322,13 @@ fn color_channels(
         channels.len().min(usize::from(need))
     };
     // `first[n - 1]` is the first position of color `n`, or `NONE`.
-    // `channels` has one label for each output channel: at most 16384 (`Csiz`)
-    // or 255 (palette columns). A position is far below `u16::MAX`, which is
-    // free to mean none.
+    // `channels` has one label for each output channel: at most 16384
+    // (`Csiz`) or 255 (palette columns). So a position is below 16384, and
+    // `u16::MAX` is free to mean none; the build fails if the cap reaches
+    // it. A slot of 2 bytes keeps the table at 32 KB for 16384 channels,
+    // half what a `u32` or an `Option<u16>` would take on each sRGB plan.
     const NONE: u16 = u16::MAX;
-    debug_assert!(channels.len() <= usize::from(u16::MAX));
+    const _: () = assert!(crate::codestream::markers::MAX_COMPONENTS < NONE);
     let mut first = vec![NONE; wanted];
     for (at, channel) in channels.iter().enumerate() {
         #[cfg(test)]

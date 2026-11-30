@@ -539,5 +539,5 @@ fn a_channel_entry_is_the_size_the_docs_give() {
 #[test]
 fn the_kept_walks_are_the_size_the_docs_give() {
     assert_eq!(size_of::<crate::jp2::Walks>(), 2512);
-    assert_eq!(size_of::<crate::jp2::Walked>(), 192);
+    assert_eq!(size_of::<crate::jp2::Walked>(), 184);
 }
