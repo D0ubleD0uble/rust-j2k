@@ -76,8 +76,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ReaderRequirements::fully_understand` and `decode_completely`, and
   `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload`
   derefs to `[u8]`, so slice methods work as before, and it compares equal
-  to a `[u8]`, `&[u8]`, `Vec<u8>` or
-  byte array of the same bytes, either way round. Write `&payload[..]` where
+  to a `[u8]`, `&[u8]`, `Vec<u8>` or byte array of the same bytes, either way
+  round. Write `&payload[..]` where
   you passed a `&Vec<u8>`, and `payload.to_vec()` or `Vec::from(payload)`
   where you need one you own. Cloning a `Payload` shares its bytes. It has no
   public constructor, so code can no longer build a
@@ -92,7 +92,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.get(i)` for one item, `.len()` and `.is_empty()` as before, and
   `.to_vec()` or `Vec::from(list)` where you need a `Vec`. It compares equal
   to a slice, `Vec` or array of the same items, either way round. It has no
-  public constructor but `Default`, an empty list (#769, #780, #783).
+  public constructor but `Default`, an empty list. It cannot be changed in
+  place: assign `Default::default()` to empty it, or edit a `.to_vec()` (#769,
+  #780, #783).
 - `IncrementalDecoder::header` leaves out of the metadata a last box of length
   0 after the codestream of a type the metadata reports (`xml `, `uuid`,
   `jp2i`, `uinf`, `rreq`), as more bytes can still change it. `finish`,
@@ -239,7 +241,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   than one read of the file. A payload of up to 15 bytes is held in its
   entry and the longer ones read together share one allocation, so the
   metadata holds up to about 3.2 bytes for each byte of metadata boxes
-  (about 6.5 before), and a header's lists about 3 for each byte of them
+  (about 6.5 before; see the #783 entry for the first `rreq`), and a header's lists about 3 for each byte of them
   fed, whatever the pieces. The decode holds an ICC profile once (#769).
 - The first `rreq` is read once too, and a later header shares it. An
   `rreq` of 65535 standard and 65535 vendor features with masks of no

@@ -383,8 +383,8 @@ and `colr` box, through the decode and after it, with a copy of its payload
 `uuid` and 56 for a `uinf`, in lists of blocks of 64 entries. A payload of up
 to 15 bytes is held in the entry. The longer ones up to 4 KiB that a read
 copies go in one allocation, behind one 16-byte header (8 on a 32-bit
-target), and a longer one has its own. So a box costs its entry and the bytes of its payload past 15, and
-the smallest box costs the most for its size: an 8-byte `xml ` box (no
+target), and a longer one has its own. So a box costs its entry and the bytes
+of its payload past 15, and the smallest box costs the most for its size: an 8-byte `xml ` box (no
 payload) holds 24 bytes, 3.0 bytes for each byte of the box, a 9-byte one 2.7,
 an 11-byte `colr` (its three header fields alone) 2.9, a 25-byte `uuid` 1.6.
 With the lists' blocks, the metadata holds up to about 3.2 bytes for each byte
@@ -750,9 +750,8 @@ walk of the boxes after it go on from where the last call left them. The
 header boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG
 checks) are read once, as the walk reaches them, and nothing is kept of
 them. Each box after it that the metadata reports (`xml `, `jp2i`, `uinf`,
-a `uuid` of 16 bytes or more, the first `rreq`) is kept as a record of 24
-bytes, in a list that grows by doubling, so 24 to 48 bytes such a box, for as
-long as the decoder lives, and each call lists those boxes in the header it
+a `uuid` of 16 bytes or more, the first `rreq`) is kept as a 24-byte record
+until the lists hold it, and each call lists those boxes in the header it
 returns. Their payloads are copied once, by the first call that reads the box
 whole, and each later header shares them and the lists of the boxes
 (`jp2::Lists`, kept with the walk, which lets go of the records the lists

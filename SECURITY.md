@@ -119,10 +119,13 @@ its calls, `header` also holds:
   whatever the pieces: 3.1 measured for 8-byte `xml ` boxes, 2.7 for 9-byte
   ones, and 2.4 for 24-byte ones fed one box a call. The first `rreq` holds
   an entry of 32 or 40 bytes (24 or 36 on a 32-bit target) for each
-  feature, at most about 4.6 MiB more, read once and shared the same way.
+  feature, at most about 4.6 MiB more, read once and shared the same way;
+- in a JP2 file, the `colr` list (`jp2::Lists::colr`, a `MetadataList`): an
+  entry of 32 bytes (24 on a 32-bit target) for each `colr` box before the
+  codestream, so bounded by the header boxes there, with its payload held as
+  above.
 
-The `IncrementalDecoder::header` rustdoc gives each of these in full (see
-also "Work and memory" in
+The `IncrementalDecoder::header` rustdoc gives each of these in full (see also "Work and memory" in
 [`docs/incremental-decoding.md`](docs/incremental-decoding.md)).
 
 For input from a source you trust, `DecodeOptions` can raise these limits

@@ -401,9 +401,8 @@ each block set once, so a header that shares it keeps what it had while a
 later call adds blocks after it. An old header also keeps alive the blocks that
 later calls set in its shared table, at most about twice its own blocks. Fed 4
 KiB at a time, a last `xml ` box of length 0 of 16 MiB takes 6 to 14 ms over
-4097 calls, about one read of the
-file (4.4 to 5.0 s before, when each call copied it), and a million 8-byte
-`xml ` boxes take 37 to 75 ms over 2049 calls, under one read of the file
+4097 calls, about one read of the file (4.4 to 5.0 s before, when each call
+copied it), and a million 8-byte `xml ` boxes take 37 to 75 ms over 2049 calls, under one read of the file
 (about 7 s before, when each call built the lists of every box so far). So a
 call costs the main header (`PPM` data included), the boxes before the
 codestream, and the child of a last `jp2h` of length 0 that the input ends
@@ -464,8 +463,7 @@ codestream keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9
 bytes 2.7, fed 4 KiB or one box at a time; a million 24-byte `xml ` boxes keep
 1.7 fed 4 KiB at a time and 2.4 fed one box at a time (counted by a test
 allocator over the bytes fed, release build, at a 1-minute load of about 9).
-Each header
-returned shares the lists, and holds 48 bytes of its own for them. A call with
+Each header returned shares the lists, and holds 48 bytes of its own for them. A call with
 nothing new fed peaks at 692 bytes allocated, with 2^17 + 319 boxes of each
 type kept, so that every list has blocks and a tail
 (`tests/incremental_header_list_alloc.rs`).
