@@ -342,12 +342,10 @@ impl<'a> Jp2Header<'a> {
     }
 
     /// The records, apart from the input, for a later walk to take
-    /// ([`adopt`](Self::adopt)). They are kept for as long as the walks
-    /// are, so the list is shrunk to fit first, and then shared.
-    pub(crate) fn records(&mut self) -> Records {
-        if let Some(children) = self.children.as_mut().and_then(Arc::get_mut) {
-            children.shrink_to_fit();
-        }
+    /// ([`adopt`](Self::adopt)), sharing the list. It is kept as it grew,
+    /// with room for at most twice as many: shrinking it to fit would hold
+    /// both lists at once and raise the first call's peak.
+    pub(crate) fn records(&self) -> Records {
         Records {
             end: self
                 .children
