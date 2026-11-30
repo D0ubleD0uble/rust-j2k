@@ -541,7 +541,7 @@ the checks and the metadata each read a copy of these boxes and each
 Each box now peaks at what it holds. The `ftyp` holds a little more than
 before, as its codes are in a `MetadataList` (1.16 bytes a byte where a `Vec`
 held 1.00), and the `cdef` a little more for the same reason, so that a later
-header shares them. A later call still checks the boxes before the
+header shares them. A later call then still checked the boxes before the
 codestream, which is the 0.5 ms of the `ftyp` and `cdef` rows; it holds 68
 to 80 bytes of its own for them, and for the 255 channels of the palette
 6.6 KB, the entries built for the options.
@@ -551,28 +551,30 @@ from the first call that finds the `jp2c` box, for as long as that box
 starts at the same place (`jp2::Walks::before`). While the codestream's end
 is not yet fed, the walk of the boxes after it starts again on each call,
 as the bytes it last read as boxes are now codestream; it starts from these
-lists, which it shares, and reads only the boxes after the codestream. A
-call still walks the boxes before the codestream to check them, but keeps no
-record of a box the metadata reports there, only a count. The first call also
-keeps a 24-byte record (12 on a 32-bit target) for each header box (`bpcc`,
-`pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it,
-in blocks of 64 (`jp2::Walks::header`): a type and a range of the input, which
-borrows nothing. A child of another type, such as `free`, gets none, and
-neither does a `colr`: the walk reads each `colr` as it meets it, and the
-`colr` list in `jp2::Walks::before` is the one copy kept. A later
-call checks the header boxes and shares these records instead of making new
-ones. So a call costs about 9 ns and nothing allocated for each box at the top
-level before the codestream, about 11 to 13 ns for each header box, plus the
-contents it checks (the `ftyp` codes, the `cdef`, `pclr` and `cmap` entries).
-The decoder holds the records for as long as the walks: 24 bytes a record, at
-most 64 more for each block of 64 (its 16-byte header and up to two 24-byte
-slots of the table of blocks), and 128 bytes more, so at most 3.2 bytes for each
-byte of those boxes plus 128 bytes (an empty `res ` is 8 bytes). A full block
-never moves or grows, so no record is held twice, and the list needs no
-shrinking: 100000 `bpcc` children keep 2.47 MB, 2.75 bytes for each byte of
-them, and their first call peaks at 2.48 MB. A `colr` is held once, as its
-32-byte entry in the `colr` list: 1M 11-byte `colr` boxes, inside `jp2h` or
-misplaced after it, keep 2.97 bytes for each byte of them, 15-byte ones 2.18,
+lists, which it shares, and reads only the boxes after the codestream. The
+first call that finds the `jp2c` box walks the boxes before it, and the walks
+keep what it read of them, or the fault it found there, in 184 bytes
+(`jp2::Walks::walked`): the `ftyp` and `ihdr` fields, what it read of the
+`colr` boxes and how many boxes the metadata reports. A later call takes that
+and walks none of those boxes again. The first call also keeps a 24-byte
+record (12 on a 32-bit target) for each header box (`bpcc`, `pclr`, `cmap`,
+`cdef`) in or after `jp2h`, and for each `res ` in it, in blocks of 64
+(`jp2::Walks::header`): a type and a range of the input, which borrows nothing.
+A child of another type, such as `free`, gets none, and neither does a `colr`:
+the walk reads each `colr` as it meets it, and the `colr` list in
+`jp2::Walks::before` is the one copy kept. A later call shares these records
+instead of making new ones, and goes over them, about 0.5 ns each, but walks no
+box before the codestream and checks none of the contents again. The first call
+walks them at about 7.7 ns and nothing allocated for each box at the top level,
+as `read_header` does. The decoder holds the records for as long as the walks:
+24 bytes a record, at most 64 more for each block of 64 (its 16-byte header and
+up to two 24-byte slots of the table of blocks), and 128 bytes more, so at most
+3.2 bytes for each byte of those boxes plus 128 bytes (an empty `res ` is 8
+bytes). A full block never moves or grows, so no record is held twice, and the
+list needs no shrinking: 100000 `bpcc` children keep 2.47 MB, 2.75 bytes for
+each byte of them, and their first call peaks at 2.48 MB. A `colr` is held once,
+as its 32-byte entry in the `colr` list: 1M 11-byte `colr` boxes, inside `jp2h`
+or misplaced after it, keep 2.97 bytes for each byte of them, 15-byte ones 2.18,
 and 9-byte `bpcc` children 2.74 (`tests/header_kept_bound_alloc.rs`). The
 first call records each `colr` for the length of the call, to build the list,
 so it peaks at 5.21 for the 11-byte boxes, as `read_header` does. A list of
@@ -616,7 +618,7 @@ same way, on the base file with each shape added, at a 1-minute load of
 about 1; the header holds what it did. "Before #789" is #786's merge
 (ad5db35), and "after #789" its merge (20642cd), measured again with #788
 on the same program. The time is that of the walk that checks the boxes,
-which all three still run.
+which all three ran.
 
 | File | Later call before #789 | Later call after #789 | Later call now |
 | ---- | ---------------------- | --------------------- | -------------- |
@@ -661,6 +663,36 @@ raw channels. Under `Srgb` with a `cdef` that labels all
 16384 channels as color, each call takes about 1.4 ms (1.3 ms when only 3 are
 color, 0.8 ms under `AsCoded`), as the plan reads the `cdef` once for the color
 numbers.
+
+Since #794 a later call walks none of the boxes before the codestream: it
+takes what the first call that found the `jp2c` box read of them, or the
+fault it found there. These were measured on a JP2 file of one 4 x 4 tile
+with an `ihdr` and a `colr` in its `jp2h`, with each shape added, cut 3
+bytes before its end, at a 1-minute load of about 1: the median of 21 calls
+with nothing new fed, and what the last allocated. "Before #794" is its
+parent (147a171). The first call and a `read_header_with` of the whole file
+take what they did, within the run-to-run spread of about 10%: 15.4 ms for
+the 2 million `free` boxes, 4.8 ms for the 100000 `colr` boxes.
+
+| File | Later call before #794 | Later call after #794 |
+| ---- | ---------------------- | --------------------- |
+| base (139 bytes) | 0.89 µs, 56 bytes | 0.88 µs, 56 bytes |
+| 100000 `xml ` (800 KB) | 0.84 ms, 56 bytes | 2.4 µs, 56 bytes |
+| 100000 `free` (800 KB) | 0.76 ms, 56 bytes | 2.4 µs, 56 bytes |
+| 2 million `free` (16 MB) | 15.4 ms, 56 bytes | 2.4 µs, 56 bytes |
+| 100000 `bpcc` children (900 KB) | 1.07 ms, 56 bytes | 50 µs, 56 bytes |
+| 100000 `colr` after the `jp2h` (1.5 MB) | 1.01 ms, 56 bytes | 2.4 µs, 56 bytes |
+| 99999 more `jp2h` boxes (3.2 MB) | 4.0 ms, 56 bytes | 2.4 µs, 56 bytes |
+
+The `bpcc` row goes over the 100000 records the walks keep, about 0.5 ns
+each. A file whose boxes before the codestream are at fault gives the error
+again the same way: with a 1024-entry `pclr`, a `cmap` too short for it and
+100000 empty `xml ` boxes, a repeat call fed 8 to 70 bytes into the `jp2c`
+box allocated 6.3 MB before #794, as it walked the boxes, and 328 bytes after
+(`tests/header_box_fault_repeat_alloc.rs`). To keep this, `jp2::Walks`
+grows by 8 bytes, to 2512, and holds a 184-byte record once a call has found
+the `jp2c` box, with one more error message when the first read of the
+palette, `cmap` or `cdef` found a fault.
 
 ### Segment records
 
@@ -918,24 +950,24 @@ Fed 64 KiB at a time with a 1 MiB tile-part, the file of 4.19 million
 records takes 16 calls after the one that finds the main header whole: 4.0
 GB allocated and 1.76 s before, 400 bytes and 34 µs in all now.
 
-In a JP2 file each call still reads the boxes before the codestream again.
-The walk that finds where the codestream ends and the walk of the boxes after
-it go on from where the last call left them. The header
-boxes after the codestream (`colr`, `jp2h` and the others OpenJPEG checks) are
-read once, as the walk reaches them, and nothing is kept of them. Each box
-after it that the metadata reports (`xml `, `jp2i`, `uinf`, a `uuid` of 16
-bytes or more, the first `rreq`) is kept as a 24-byte record until the lists
-hold it, and each call lists those boxes in the header it returns. Their
-payloads are copied once, by the first call that reads the box whole, and each
-later header shares them and the lists of the boxes (`jp2::Lists`, kept with
-the walk, which lets go of the records the lists hold: an entry of 24 to 56
-bytes a box, 20 to 36 on a 32-bit target, and a payload of over 15 bytes in an
-allocation shared with those read in the same call, behind a 16-byte header (8
-on a 32-bit target); about 3 bytes at most for each byte of the boxes fed, and
-about 4.6 MiB more for the first `rreq` and about 1 MiB more for a palette).
-The `ftyp`, `pclr`, `cmap` and `cdef` boxes and the `uinf` UUIDs are read
-once too, by the first call that finds the `jp2c` box, and shared the same
-way. A last box of length 0 runs to the
+In a JP2 file the calls walk the boxes before the codestream until one finds
+the `jp2c` box, and no call after it walks them. The walk that finds where
+the codestream ends and the walk of the boxes after it go on from where the
+last call left them. The header boxes after the codestream (`colr`, `jp2h` and
+the others OpenJPEG checks) are read once, as the walk reaches them, and nothing
+is kept of them. Each box after it that the metadata reports (`xml `, `jp2i`,
+`uinf`, a `uuid` of 16 bytes or more, the first `rreq`) is kept as a 24-byte
+record until the lists hold it, and each call lists those boxes in the header it
+returns. Their payloads are copied once, by the first call that reads the box
+whole, and each later header shares them and the lists of the boxes
+(`jp2::Lists`, kept with the walk, which lets go of the records the lists hold:
+an entry of 24 to 56 bytes a box, 20 to 36 on a 32-bit target, and a payload of
+over 15 bytes in an allocation shared with those read in the same call, behind a
+16-byte header (8 on a 32-bit target); about 3 bytes at most for each byte of
+the boxes fed, and about 4.6 MiB more for the first `rreq` and about 1 MiB more
+for a palette). The `ftyp`, `pclr`, `cmap` and `cdef` boxes and the `uinf` UUIDs
+are read once too, by the first call that finds the `jp2c` box, and shared the
+same way. A last box of length 0 runs to the
 end of the bytes fed, so each call reads it, but only as far as it has not
 been read: a `jp2h` there is read on from its last whole child, so each child
 is read once in all, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not
