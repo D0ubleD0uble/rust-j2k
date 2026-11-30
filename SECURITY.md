@@ -99,6 +99,10 @@ its calls, `header` also holds:
 
 - while the main header is cut short, what its segments read so far set,
   about 13 MB at most;
+- once the main header is whole, its parse: about 80 bytes for each
+  component plus the steps and precinct sizes of its overrides, 8.7 MB for
+  16384 components with the most a component can hold, and 16 bytes for
+  each `PPM` segment, but none of the `PPM` data;
 - for the tiles over a cap, about 140 bytes for each tile counted under its
   own header and up to 9 bytes for each other tile, plus a few hundred
   bytes;

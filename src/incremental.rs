@@ -204,8 +204,10 @@ pub struct IncrementalDecoder {
     /// longer input: `tried`, `decoded`, `spent` and its packet walks,
     /// `refused`, `refused_by_repeats`, `repeat_bound`, `failed` and all of
     /// [`header_kept`](Self::header_kept). A way to truncate, reset or
-    /// rewrite the bytes must reset every one of them. Only a debug build
-    /// checks it, by a sample of the bytes a cut main header was kept for
+    /// rewrite the bytes must reset every one of them. A sample of the bytes
+    /// of the main header, cut or whole, is checked against the one it was
+    /// kept for: a whole one in every build (`KeptMain::holds_for`), which
+    /// parses again on a change, and a cut one in a debug build only
     /// (`KeptCut::holds_for`).
     bytes: Vec<u8>,
     /// How many bytes had been fed at the last refine that decoded, or
@@ -436,10 +438,19 @@ impl IncrementalDecoder {
     /// each `PPM` segment, as their table grows by doubling. That is about
     /// 13 MB at most under the 65536 segments a main header may have.
     ///
-    /// Once the main header is whole, each call parses it again (its `PPM` data
-    /// included). In a JP2 file it also walks the boxes before the codestream
-    /// again, to check them, but builds none of what they hold again: the
-    /// `ftyp` codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads
+    /// Once the main header is whole, the decoder keeps its parse for as long
+    /// as it lives, and each later call shares it: nothing of the main header
+    /// is parsed, hashed or copied again, so with nothing new fed a call on a
+    /// main header of 16.8 MB of `PPM` data allocates 25 bytes in about 2 µs.
+    /// The parse holds about 80 bytes for each component, plus the steps and
+    /// precinct sizes of its overrides (8.7 MB for 16384 components each with
+    /// a `COC` of 33 precinct sizes, a 97-step `QCC` and an `RGN`), and 16
+    /// bytes for each `PPM` segment, but none of the `PPM` data, which is read
+    /// where it is in the bytes fed. A main header refused once read whole
+    /// is kept as its error, which each later call gives again. In a JP2
+    /// file a call still walks the boxes before the codestream again, to
+    /// check them, but builds none of what they hold again: the `ftyp`
+    /// codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads
     /// and the boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and
     /// its UUIDs, the first `rreq`) are read once, by the first call that
     /// finds the `jp2c` box, and each later header shares their lists
@@ -461,11 +472,11 @@ impl IncrementalDecoder {
     /// `components`, `channels` and `channel_mapping`, which the header holds,
     /// 20 to 26 bytes a channel. There are at most 16384 output channels, one
     /// for each component without a palette: such a header holds 320 KiB, and
-    /// with the parse of its main header a call allocates 2.0 MB. A palette's
-    /// 255 columns take 6.5 KB. The walk that finds where the codestream ends
-    /// and the walk of the boxes after it go on from where the last call left
-    /// them, and the header boxes after the codestream (`colr`, `jp2h` and the
-    /// like) are read once, as the walk reaches them. A last box of length 0
+    /// a call allocates 655 KB. A palette's 255 columns take 6.5 KB. The walk
+    /// that finds where the codestream ends and the walk of the boxes after
+    /// it go on from where the last call left them, and the header boxes
+    /// after the codestream (`colr`, `jp2h` and the like) are read once, as
+    /// the walk reaches them. A last box of length 0
     /// there runs to the end of the bytes fed: a `jp2h` is read on from its
     /// last whole child, a `colr`, `pclr`, `cmap` or `cdef` that passed is not
     /// read again, and any other is checked on at most its first 258 bytes.
@@ -476,13 +487,13 @@ impl IncrementalDecoder {
     /// takes 6 to 14 ms over 4097 calls, one to a few reads of the file, most
     /// of it the calls' own cost of about 2 µs each, and a million 8-byte
     /// `xml ` boxes take 37 to 75 ms over 2049 calls, under one read. So a call
-    /// costs the main header, the boxes before the codestream, and the child of
-    /// such a `jp2h` the input ends inside, plus the tile-parts, boxes and
-    /// children fed since. A caller who feeds a file with a large main header
-    /// in small pieces can stop calling `header` once it has a header, or call
-    /// it less often. For the tiles over a cap under it, the decoder keeps what
-    /// the last call found: the walk of the tile-parts and the counts of the
-    /// tiles' own headers. A call goes on from there, so the calls after each
+    /// costs the boxes before the codestream, and the child of such a `jp2h`
+    /// the input ends inside, plus the tile-parts, boxes and children fed
+    /// since. A caller who feeds a file in small pieces can stop calling
+    /// `header` once it has a header, or call it less often. For the tiles
+    /// over a cap under the main header, the decoder keeps what the last call
+    /// found: the walk of the tile-parts and the counts of the tiles' own
+    /// headers. A call goes on from there, so the calls after each
     /// feed walk the tile-parts about once in all, and each call costs up to
     /// the read's budget besides. The header of a tile-part not yet fed in
     /// full, or of a last tile-part whose `Psot` is 0, is read again on each
@@ -527,7 +538,7 @@ impl IncrementalDecoder {
     /// metadata reports. Each such box is read once, by the first call that
     /// finds it whole, and kept in the lists that every later header shares
     /// ([`MetadataList`](crate::MetadataList)), so a call reads only the
-    /// boxes fed since the last, and one with nothing new peaks at 592 bytes
+    /// boxes fed since the last, and one with nothing new peaks at 56 bytes
     /// allocated, and the header it returns holds 44 bytes of its own for the
     /// lists, measured. A box is kept as an entry of 24 bytes (40 for a `uuid`,
     /// 56 for a `uinf`; on a 32-bit target 20, and 36 for both) and, for a

@@ -12,17 +12,17 @@
 //! call of `IncrementalDecoder::header` with nothing new fed must allocate
 //! a few KiB, and each header held must add a few hundred bytes, whatever
 //! the boxes hold and however many there are: under 4 KiB and 1 KiB with 3
-//! palette columns (888 and 98 bytes, measured). Each column is an output
+//! palette columns (296 and 98 bytes, measured). Each column is an output
 //! channel, which the plans and the header hold an entry of in a `Vec`
 //! built for the options, so with 255 columns a call allocates under 40
-//! KiB and a header holds under 8 KiB (30120 and 6650 bytes). The same
+//! KiB and a header holds under 8 KiB (29528 and 6650 bytes). The same
 //! holds while the codestream is fed 4 KiB at a time, and each header then
 //! shares the first one's lists.
 //!
 //! The header boxes the walk before the codestream records are recorded
 //! once too: a `jp2h` of 10000 `bpcc` children, 10000 `jp2h` boxes and
 //! 10000 `colr` boxes misplaced at the top level after the `jp2h` each
-//! cost a later call what a file of one `jp2h` does (648 bytes), not a
+//! cost a later call what a file of one `jp2h` does (56 bytes), not a
 //! 24-byte record a box (787 KB to 1.3 MB a call before).
 //!
 //! The bytes are counted with a counting global allocator, so this file holds
@@ -212,7 +212,7 @@ fn many_header_boxes(n: usize) -> [(&'static str, Vec<u8>); 3] {
 #[test]
 fn every_header_box_is_read_once_and_shared() {
     // The header boxes are recorded once: a later call allocates what one
-    // of a file with one `jp2h` does, 648 bytes measured.
+    // of a file with one `jp2h` does, 56 bytes measured.
     for (name, bytes) in many_header_boxes(10_000) {
         let (_, once, _) = measure(|| drop(read_header(&bytes).unwrap()));
         eprintln!("{name}: read_header allocated {once} bytes");

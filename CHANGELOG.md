@@ -142,25 +142,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     for each byte of `COC`, `QCC` and `RGN` segments, plus under 1 KB and 4
     bytes for each component, and 24 to 48 bytes for each `PPM` segment,
     about 13 MB at most.
-  - Once the main header is whole, each call parses it again. The decoder
-    keeps a key of it, not a copy. In a JP2 file a call also reads the boxes
-    before the codestream again, goes on with the walk to the codestream's
-    end and the walk of the boxes after it from where the last call left
-    them, reads each header box after the codestream once, and reads each
-    box the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the first
-    `rreq`) once, into lists that later headers share (see the #769 entries
-    below). The decoder keeps the walks past the boxes before the
-    codestream for as long as it lives, a change of options included. Of
-    the boxes after it, it keeps a 24-byte record for each box the metadata
-    reports only until the lists hold it, and of the other boxes there
-    nothing but, for a last box of length 0, a fixed record of where its
-    read stopped. A last box of length 0 after the codestream runs to the
-    end of the bytes fed: a `jp2h` there is read on from its last whole
-    child, and a `colr`, `pclr`, `cmap` or `cdef` that passed is not read
-    again. Any other box there, or one of those four that has not passed,
-    is checked on at most its first 258 bytes. Fed 4 KiB at a time, a file
-    with such a `jp2h` of a million 8-byte children takes about 50 ms in
-    all (#756, #758).
+  - Once the main header is whole, the decoder keeps its parse, and each later
+    call shares it instead of parsing or hashing it again. No header read
+    copies the `PPM` data: it is checked where it is in the input, so
+    `read_header` on a main header of 16.8 MB of `PPM` data peaks at 31 KB
+    (168 MB before), and a later `header` call allocates 25 bytes (252 MB
+    before), or on a small JP2 file 104 bytes (892 before). A main header
+    refused once whole is kept as its error. In a JP2 file a call also reads
+    the boxes before the codestream again, goes on with the walk to the
+    codestream's end and the walk of the boxes after it from where the last
+    call left them, reads each header box after the codestream once, and reads
+    each box the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the
+    first `rreq`) once, into lists that later headers share (see the #769
+    entries below). The decoder keeps the walks past the boxes before the
+    codestream for as long as it lives, a change of options included. Of the
+    boxes after it, it keeps a 24-byte record for each box the metadata
+    reports only until the lists hold it, and of the other boxes there nothing
+    but, for a last box of length 0, a fixed record of where its read stopped.
+    A last box of length 0 after the codestream runs to the end of the bytes
+    fed: a `jp2h` there is read on from its last whole child, and a `colr`,
+    `pclr`, `cmap` or `cdef` that passed is not read again. Any other box
+    there, or one of those four that has not passed, is checked on at most its
+    first 258 bytes. Fed 4 KiB at a time, a file with such a `jp2h` of a
+    million 8-byte children takes about 50 ms in all (#756, #758).
   - For the tiles over a cap, the decoder keeps the walk of the
     tile-parts and the counts of the tiles' own headers, about 140 bytes for
     each tile counted under its own header and up to 9 bytes for each other

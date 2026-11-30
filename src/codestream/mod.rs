@@ -277,8 +277,9 @@ pub struct ParsedHeader {
     pub header: MainHeader,
     /// Offset of the first `SOT` marker, where the tile walk starts.
     sot_offset: usize,
-    /// The main header's `PPM` packet headers, one chunk per tile-part.
-    ppm: Vec<Vec<u8>>,
+    /// The main header's `PPM` packet headers, one chunk per tile-part,
+    /// as where they are in the codestream ([`Ppm`]), not a copy.
+    ppm: Ppm,
 }
 
 /// Parse a codestream's main header, from `SOC` up to the first `SOT` marker,
@@ -1192,7 +1193,7 @@ fn walk_tiles<'a>(
     bytes: &'a [u8],
     sot_offset: usize,
     main: &MainHeader,
-    ppm: &[Vec<u8>],
+    ppm: &Ppm,
     strict: bool,
     check_headers: bool,
     first_parts: usize,
@@ -1202,6 +1203,7 @@ fn walk_tiles<'a>(
     // `PPM` (main header) supplies one packet-header chunk per tile-part in
     // codestream order; this counter walks them as the tile-parts are read.
     let mut ppm_seq = 0usize;
+    let mut ppm_chunks = ppm.reader(bytes);
     // A tile's record is made when its first tile-part arrives, in `tiles`,
     // and `slots` maps each tile of the grid to its record there, or holds
     // `NO_RECORD` for a tile no tile-part has named. A codestream may declare
@@ -1386,13 +1388,13 @@ fn walk_tiles<'a>(
             if packed.is_some() {
                 return Err(both_packed_headers());
             }
-            let chunk = ppm.get(ppm_seq).ok_or_else(|| {
-                Error::codestream(
+            if ppm_seq >= ppm.len() {
+                return Err(Error::codestream(
                     "`PPM` carries fewer packet-header chunks than the codestream has tile-parts",
-                )
-            })?;
+                ));
+            }
             ppm_seq += 1;
-            tile.packed_headers.extend_from_slice(chunk);
+            ppm_chunks.next_into(&mut tile.packed_headers)?;
         }
         let data_start = cur.pos;
 
@@ -2475,12 +2477,15 @@ impl MainCut {
 }
 
 /// A parsed main header, the offset of its first `SOT`, and its `PPM`
-/// chunks.
-type MainParts = (MainHeader, usize, Vec<Vec<u8>>);
+/// data, checked in place.
+type MainParts = (MainHeader, usize, Ppm);
 
-/// A parse of a main header that failed: the error, and where the input
-/// ends inside the header, where the parse stopped, to go on from.
-pub(crate) type Stopped = (Error, Option<Box<MainCut>>);
+/// A parse of a main header that failed: the error, where the input ends
+/// inside the header, where the parse stopped, to go on from, and the
+/// offset of the first `SOT` where the walk reached it. A parse that fails
+/// once the walk reached `SOT` read only the bytes before it, so the same
+/// bytes there give the same error, however many follow.
+pub(crate) type Stopped = (Error, Option<Box<MainCut>>, Option<usize>);
 
 /// What the main header's segments set as [`parse_main_header`] judges
 /// them in codestream order: its `SIZ`, and what the segments after it set.
@@ -2502,8 +2507,8 @@ struct Judged {
     cap: Option<Option<Ccap15>>,
     cpf: Option<Cpf>,
     /// Packed packet headers (A.7.4), collected as `Zppm` and where its
-    /// `Ippm` is in the input, and split into per-tile-part chunks after the
-    /// walk by `decode_ppm_chunks`.
+    /// `Ippm` is in the input, and checked in place after the walk by
+    /// `check_ppm`.
     ppm: Vec<(u8, std::ops::Range<usize>)>,
 }
 
@@ -2575,7 +2580,7 @@ impl Judged {
 
                 // Packed packet headers in the main header (A.7.4): `Zppm` orders
                 // this marker among the header's PPM markers, and the rest is `Ippm`.
-                // Collected here and split per tile-part after the walk; a tile-part
+                // Collected here and checked after the walk; a tile-part
                 // then sources its packet headers from its chunk (see `walk_tiles`).
                 marker::PPM => {
                     let mut b = body();
@@ -2654,7 +2659,7 @@ impl Judged {
 /// The header is walked by [`walk_main_header`] first, then each located
 /// segment is interpreted in codestream order.
 fn parse_main_header(bytes: &[u8]) -> Result<MainParts> {
-    parse_main_header_from(bytes, None).map_err(|(error, _)| error)
+    parse_main_header_from(bytes, None).map_err(|(error, ..)| error)
 }
 
 /// [`parse_main_header`], going on from `from`, where a parse of the start
@@ -2664,7 +2669,7 @@ fn parse_main_header_from(
     bytes: &[u8],
     from: Option<Box<MainCut>>,
 ) -> std::result::Result<MainParts, Stopped> {
-    let fail = |error: Error| (error, None);
+    let fail = |error: Error| (error, None, None);
     let (pos, located, judge, unsupported) = match from.map(|cut| *cut) {
         Some(cut) => (cut.pos, cut.located, cut.judge, cut.unsupported),
         None => {
@@ -2689,6 +2694,9 @@ fn parse_main_header_from(
     // once those all pass. OpenJPEG reads the header in the same order.
     let walk = walk_main_header(bytes, pos, located);
     let located = located + walk.segments.len();
+    // A fault in a header the walk ran through to `SOT`.
+    let ended = walk.end.as_ref().ok().copied();
+    let fail = |error: Error| (error, None, ended);
     // Where the input ends inside the header, where to go on from.
     let cut = |error: Error, judge: Option<Box<Judge>>, unsupported: Option<Error>| {
         let cut = matches!(error, Error::Incomplete(_)).then(|| {
@@ -2700,7 +2708,7 @@ fn parse_main_header_from(
                 unsupported,
             })
         });
-        (error, cut)
+        (error, cut, None)
     };
 
     let mut segments = walk.segments.as_slice();
@@ -2795,12 +2803,8 @@ fn parse_main_header_from(
         overrides.lay_over(&mut header.components);
 
         validate_resolved(&header, None)?;
-        let ppm = ppm
-            .into_iter()
-            .map(|(zppm, at)| (zppm, bytes[at].to_vec()))
-            .collect();
-        let ppm_chunks = decode_ppm_chunks(ppm)?;
-        Ok((header, sot_offset, ppm_chunks))
+        let ppm = check_ppm(bytes, ppm)?;
+        Ok((header, sot_offset, ppm))
     };
     finish().map_err(fail)
 }
@@ -3631,14 +3635,131 @@ fn decode_plt(mut b: Cursor<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Split the main header's packed packet headers (`PPM`, A.7.4) into one chunk
-/// per tile-part, in codestream order.
+/// The main header's packed packet headers (`PPM`, A.7.4), checked where
+/// they are in the codestream: where each segment's `Ippm` is, in `Zppm`
+/// order, and how many chunks, one per tile-part, they hold. It holds no
+/// copy of them: 16 bytes for each `PPM` segment (8 on a 32-bit target),
+/// at most 256 of them. A tile walk that needs a chunk's bytes reads them
+/// from the codestream in turn ([`PpmChunks`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Ppm {
+    /// Where each segment's `Ippm` is in the codestream, in `Zppm` order.
+    segments: Vec<std::ops::Range<usize>>,
+    /// The `(Nppm, Ippm)` records the joined payload holds.
+    chunks: usize,
+}
+
+impl Ppm {
+    /// The chunks, one per tile-part. A `PPM` present holds at least one
+    /// ([`check_ppm`]), so this is 0 only where there is none.
+    pub(crate) fn len(&self) -> usize {
+        self.chunks
+    }
+
+    /// Whether there is no `PPM`.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.chunks == 0
+    }
+
+    /// The chunks in turn, read from `bytes`, the codestream the main header
+    /// was parsed from.
+    fn reader<'a>(&'a self, bytes: &'a [u8]) -> PpmChunks<'a> {
+        PpmChunks {
+            joined: Joined::new(bytes, &self.segments),
+        }
+    }
+}
+
+/// The payloads of the `PPM` segments as one run of bytes, read in place
+/// from the codestream: a chunk's bytes may continue in the next segment.
+struct Joined<'a> {
+    bytes: &'a [u8],
+    segments: &'a [std::ops::Range<usize>],
+    /// The segment the next byte is in, and how far into it.
+    segment: usize,
+    within: usize,
+}
+
+impl<'a> Joined<'a> {
+    fn new(bytes: &'a [u8], segments: &'a [std::ops::Range<usize>]) -> Self {
+        Joined {
+            bytes,
+            segments,
+            segment: 0,
+            within: 0,
+        }
+    }
+
+    /// Step over the next `n` bytes, giving `piece` each run of them that
+    /// lies in one segment. False where fewer than `n` are left, or a
+    /// segment is not in `bytes`.
+    fn take(&mut self, mut n: usize, mut piece: impl FnMut(&'a [u8])) -> bool {
+        while n > 0 {
+            let Some(range) = self.segments.get(self.segment) else {
+                return false;
+            };
+            let Some(payload) = self.bytes.get(range.clone()) else {
+                return false;
+            };
+            let here = &payload[self.within..];
+            let step = here.len().min(n);
+            piece(&here[..step]);
+            n -= step;
+            self.within += step;
+            if self.within == payload.len() {
+                self.segment += 1;
+                self.within = 0;
+            }
+        }
+        true
+    }
+
+    /// The next 4 bytes as a big-endian `u32`, where 4 are left.
+    fn u32(&mut self) -> Option<u32> {
+        let mut field = [0u8; 4];
+        let mut filled = 0;
+        let whole = self.take(4, |piece| {
+            field[filled..filled + piece.len()].copy_from_slice(piece);
+            filled += piece.len();
+        });
+        whole.then_some(u32::from_be_bytes(field))
+    }
+}
+
+/// [`Ppm`]'s chunks in turn, read from the codestream.
+pub(crate) struct PpmChunks<'a> {
+    joined: Joined<'a>,
+}
+
+impl PpmChunks<'_> {
+    /// Append the next chunk's bytes to `out`. [`check_ppm`] checked the
+    /// records, so this fails only on a codestream other than the one the
+    /// main header was parsed from, or past the last chunk.
+    fn next_into(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        let joined = &mut self.joined;
+        let read = joined
+            .u32()
+            .is_some_and(|nppm| joined.take(nppm as usize, |piece| out.extend_from_slice(piece)));
+        if read {
+            Ok(())
+        } else {
+            Err(Error::inconsistent(
+                "a `PPM` chunk checked with the main header does not read",
+            ))
+        }
+    }
+}
+
+/// Check the main header's packed packet headers (`PPM`, A.7.4) where they
+/// are in `bytes`, and count their chunks, one per tile-part, in codestream
+/// order. `markers` holds each segment's `Zppm` and where its `Ippm` is in
+/// `bytes`. Nothing is copied or joined: the payloads are read in place.
 ///
 /// Each `PPM` marker carries `Zppm` (its position) and `Ippm` (payload). Joined
 /// across every marker in `Zppm` order, the payload is a run of `(Nppm, bytes)`
 /// records — `Nppm` a 4-byte length, `bytes` that tile-part's packet headers —
-/// one record per tile-part. The payloads are concatenated before the
-/// records are read, so a chunk's bytes may continue in the next segment, as
+/// one record per tile-part. The records are read across the payloads, so a
+/// chunk's bytes may continue in the next segment, as
 /// A.7.4 allows. A segment may end right after a whole `Nppm`, or partway
 /// through a packet header: both break A.7.4's "end with a completed packet
 /// header", and both are read, as OpenJPEG reads them. A segment may not end
@@ -3646,7 +3767,7 @@ fn decode_plt(mut b: Cursor<'_>) -> Result<()> {
 /// split `Nppm` is a `Marker` error. OpenJPEG's `opj_j2k_merge_ppm` refuses
 /// it too. A `PPM` whose `Nppm`s are all 0 is
 /// read as written, every chunk empty; OpenJPEG refuses that one, as
-/// `opj_malloc(0)` returns NULL. Each returned chunk feeds a tile-part's
+/// `opj_malloc(0)` returns NULL. Each chunk feeds a tile-part's
 /// packet-header stream in [`walk_tiles`], the same role `PPT` plays for a
 /// single tile-part. An empty chunk is still packed: the tile-part has no
 /// packet header, not inline ones.
@@ -3655,12 +3776,12 @@ fn decode_plt(mut b: Cursor<'_>) -> Result<()> {
 /// `opj_j2k_read_ppm` refuses it, so a `PPM` present gives at least one chunk
 /// or an error. The walks key their `PPT` check on the chunks being there,
 /// which is then the same as a `PPM` being present.
-fn decode_ppm_chunks(mut markers: Vec<(u8, Vec<u8>)>) -> Result<Vec<Vec<u8>>> {
+fn check_ppm(bytes: &[u8], mut markers: Vec<(u8, std::ops::Range<usize>)>) -> Result<Ppm> {
     if markers.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Ppm::default());
     }
     // `Zppm` orders the markers; a repeated index is a malformed main header.
-    markers.sort_by_key(|&(z, _)| z);
+    markers.sort_by_key(|(z, _)| *z);
     if markers.windows(2).any(|w| w[0].0 == w[1].0) {
         return Err(Error::codestream(
             "duplicate `PPM` index `Zppm` in the main header",
@@ -3670,26 +3791,31 @@ fn decode_ppm_chunks(mut markers: Vec<(u8, Vec<u8>)>) -> Result<Vec<Vec<u8>>> {
     // after the records below, so a fault in them is still the one reported.
     let short = markers
         .iter()
-        .find(|(_, bytes)| bytes.is_empty())
+        .find(|(_, at)| at.is_empty())
         .map(|&(zppm, _)| zppm);
-    // Where each segment's payload ends in the joined payload, with its `Zppm`.
+    // Where each segment's payload ends in the joined payload, with its
+    // `Zppm`: at most 256, as the indices are distinct.
     let ends: Vec<(usize, u8)> = markers
         .iter()
-        .scan(0, |end, (zppm, bytes)| {
-            *end += bytes.len();
+        .scan(0, |end, (zppm, at)| {
+            *end += at.len();
             Some((*end, *zppm))
         })
         .collect();
-    let joined: Vec<u8> = markers.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    let total = ends.last().map_or(0, |&(end, _)| end);
+    // Reserved, not collected in place, which would keep the 24-byte slots.
+    let mut segments = Vec::with_capacity(markers.len());
+    segments.extend(markers.into_iter().map(|(_, at)| at));
+    let runs_past = || Error::codestream("a `PPM` packet-header chunk runs past the `PPM` payload");
 
-    let mut cur = Cursor::at(&joined, 0);
-    let mut chunks = Vec::new();
-    while cur.remaining() > 0 {
+    let mut joined = Joined::new(bytes, &segments);
+    let mut at = 0usize;
+    let mut chunks = 0usize;
+    while at < total {
         // A segment that ends inside the 4-byte `Nppm` field (A.7.4). Only a
         // field the joined payload holds whole: one cut short by the last
         // segment is the overrun below.
-        let at = cur.pos;
-        if at + 4 <= joined.len() {
+        if total - at >= 4 {
             let next = ends.partition_point(|&(end, _)| end <= at);
             if let Some(&(end, zppm)) = ends.get(next).filter(|&&(end, _)| end < at + 4) {
                 return Err(Error::marker(format!(
@@ -3699,20 +3825,43 @@ fn decode_ppm_chunks(mut markers: Vec<(u8, Vec<u8>)>) -> Result<Vec<Vec<u8>>> {
             }
         }
         // Nppm: the byte count of this tile-part's packet headers (may be 0).
-        let chunk = cur
-            .u32()
-            .and_then(|nppm| cur.take(nppm as usize))
-            .map_err(|_| {
-                Error::codestream("a `PPM` packet-header chunk runs past the `PPM` payload")
-            })?;
-        chunks.push(chunk.to_vec());
+        let nppm = joined.u32().ok_or_else(runs_past)? as usize;
+        at += 4;
+        if nppm > total - at || !joined.take(nppm, |_| {}) {
+            return Err(runs_past());
+        }
+        at += nppm;
+        chunks += 1;
     }
     if let Some(zppm) = short {
         return Err(Error::marker(format!(
             "`PPM` with `Zppm` {zppm} carries no `Nppm` or `Ippm` byte; `Lppm` must be at least 4"
         )));
     }
-    Ok(chunks)
+    Ok(Ppm { segments, chunks })
+}
+
+/// The chunks [`check_ppm`] finds in `markers`, each given as its `Zppm` and
+/// its `Ippm` bytes, read into one `Vec` each.
+#[cfg(test)]
+fn decode_ppm_chunks(markers: Vec<(u8, Vec<u8>)>) -> Result<Vec<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    let markers = markers
+        .into_iter()
+        .map(|(zppm, payload)| {
+            let at = bytes.len()..bytes.len() + payload.len();
+            bytes.extend(payload);
+            (zppm, at)
+        })
+        .collect();
+    let ppm = check_ppm(&bytes, markers)?;
+    let mut reader = ppm.reader(&bytes);
+    (0..ppm.len())
+        .map(|_| {
+            let mut chunk = Vec::new();
+            reader.next_into(&mut chunk).map(|()| chunk)
+        })
+        .collect()
 }
 
 /// Decode the quantization body shared by QCD (A.6.4) and QCC (A.6.5): style,
