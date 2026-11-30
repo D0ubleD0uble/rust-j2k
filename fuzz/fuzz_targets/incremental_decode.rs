@@ -52,6 +52,12 @@
 //! draw. They stay as drawn through the refines, as the decoder has no
 //! setter for either.
 //!
+//! `header()` is also called, twice, after each feed and option change,
+//! after each refine and after `finish`, and each call is held to
+//! `read_header_with` on the bytes fed (`header_oracle::check_call`), so
+//! the walks it keeps of the boxes and the main header are read between the
+//! refines and the changes of options.
+//!
 //! The first six input bytes steer the options, as `tile_body`'s first bytes
 //! steer its shape, so a small mutation of the file keeps them; the rest is
 //! the file (seed it with six zero bytes in front, which mean the default
@@ -91,11 +97,17 @@
 
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../../tests/support/header_oracle.rs"]
+mod header_oracle;
 #[path = "../../tests/support/held.rs"]
 mod held;
 #[path = "../../tests/support/inconsistent.rs"]
 mod inconsistent;
 use inconsistent::checked;
+#[path = "../../tests/support/pieces.rs"]
+mod pieces;
+#[path = "../../tests/support/replaceable.rs"]
+mod replaceable;
 
 #[path = "../common/budget.rs"]
 mod budget;
@@ -257,11 +269,19 @@ fuzz_target!(|input: &[u8]| {
                 failed = None;
             }
         }
+        // `header()` after each feed and option change, before the refine
+        // and again after it: it takes the walk of the boxes before the
+        // codestream, and the kept lists, that the refine and the earlier
+        // calls built. Each call is held to `read_header_with` on the bytes
+        // fed, from both sides, and a second call to the first
+        // (`header_oracle::check_call`, as `header_split` does).
+        header_oracle::check_call(&decoder, data, fed, true, &format!("{fed} bytes"));
         let (spent, _) = incremental_code_block_work(&decoder);
         if !packets.allows(1) {
             return;
         }
         let refine = checked(decoder.refine());
+        header_oracle::check_call(&decoder, data, fed, true, &format!("{fed} bytes, refined"));
         let waiting = match &refine {
             Ok(Refined::Waiting(why)) => Some(why.clone()),
             _ => None,
@@ -487,6 +507,7 @@ fuzz_target!(|input: &[u8]| {
         return;
     }
     let finished = checked(decoder.finish());
+    header_oracle::check_call(&decoder, data, data.len(), true, "finished");
     if !packets.allows(1) {
         return;
     }

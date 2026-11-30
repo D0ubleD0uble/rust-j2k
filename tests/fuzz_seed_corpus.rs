@@ -14,12 +14,14 @@
 //! - `jp2_boxes` takes a variant byte, then the `body`. Each file is one seed
 //!   with variant `0x30` (no pinned prefix, the three-component 8-bit
 //!   codestream), so `body` is the whole file and the pinned `jp2c` comes
-//!   after it, a second one. The `minimal_form*` seeds, one per `jp2c` form
-//!   (`0x3C` to `0x3F`), have an empty body, and the others of those variants
-//!   put one shape in the pinned `jp2h` (`0x3C`, `0x3D`) or in the boxes
+//!   after it, a second one (the `psot0_*` files are left out of it: a `Psot`
+//!   of 0 runs the last tile-part into the box the target appends). The
+//!   `minimal_form*` seeds, one per `jp2c` form (`0x3C` to `0x3F`), have an
+//!   empty body, and the others of those variants put one shape in the pinned `jp2h` (`0x3C`, `0x3D`) or in the boxes
 //!   before and after the codestream (`0x3F`).
-//! - `incremental_decode` takes six control bytes, then the file. A file that
-//!   starts with the JP2 signature or `SOC` takes all-zero control bytes, so
+//! - `incremental_decode` also gets the files of `tests/fixtures/incremental`
+//!   of 4096 bytes or less, as they are (they carry their control bytes).
+//!   It takes six control bytes, then the file. A file that starts with the JP2 signature or `SOC` takes all-zero control bytes, so
 //!   it is a seed as it is; `set_<name>` is the same behind `40 00 00 00 00
 //!   00`, which changes the options between refines. The target runs with
 //!   `-max_len=4096`, so a longer file (the palette of 1024 entries) is a
@@ -44,6 +46,14 @@ const MAX_LEN: usize = 4096;
 
 /// Largest fixture copied into a seed.
 const MAX_FIXTURE: usize = 3072;
+
+/// Fixtures the targets' sample budget (`fuzz/common/budget.rs`) skips, so
+/// as seeds they only cost a replay.
+const OVER_BUDGET: [&str; 3] = [
+    "header_lower_tile_data_long",
+    "header_lower_tile_data_short",
+    "header_sycc_422_lower_tile_data_fault",
+];
 
 /// `jp2_boxes` variant: no pinned prefix, the codestream of three 8-bit
 /// components, `jp2c` as a 32-bit `LBox`.
@@ -186,6 +196,11 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
             if stem.contains("t2_sweep") {
                 continue;
             }
+            // Three files, each its own seed in both targets, that the
+            // target's budget refuses: they declare more than it decodes.
+            if OVER_BUDGET.contains(&format!("{dir}_{stem}").as_str()) {
+                continue;
+            }
             let name = if dir.is_empty() {
                 stem.to_string()
             } else {
@@ -195,6 +210,14 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
         }
     }
     out
+}
+
+/// Add a seed, and fail on a name that is already taken.
+fn put(seeds: &mut BTreeMap<String, Vec<u8>>, name: String, bytes: Vec<u8>) {
+    assert!(
+        seeds.insert(name.clone(), bytes).is_none(),
+        "two seeds are named {name}"
+    );
 }
 
 fn prefixed(control: &[u8], bytes: &[u8]) -> Vec<u8> {
@@ -220,25 +243,33 @@ fn seeds() -> Seeds {
 
     let boxes = out.entry("jp2_boxes").or_default();
     for (name, bytes) in &jp2_files {
-        boxes.insert(name.clone(), prefixed(&[WHOLE], bytes));
+        // A `Psot` of 0 makes the last tile-part run to the end of the file,
+        // so it would swallow the `jp2c` box the target appends.
+        if name.starts_with("psot0_") {
+            continue;
+        }
+        put(boxes, name.clone(), prefixed(&[WHOLE], bytes));
     }
     // The variants with the signature, `ftyp` and a matching `ihdr` pinned
     // (`0x3C` to `0x3F`, one per `jp2c` form), and shapes in the boxes the
     // target leaves to `body`.
     for form in 0..4u8 {
-        boxes.insert(format!("minimal_form{form}"), vec![0x3C | form]);
+        put(boxes, format!("minimal_form{form}"), vec![0x3C | form]);
     }
     let srgb = synth::bx(b"colr", &synth::colr_enum(16));
-    boxes.insert("colr_form3".into(), prefixed(&[0x3F], &srgb));
-    boxes.insert(
+    put(boxes, "colr_form3".into(), prefixed(&[0x3F], &srgb));
+    put(
+        boxes,
         "many_xml_form3".into(),
         prefixed(&[0x3F], &synth::bx(b"xml ", &[]).repeat(300)),
     );
-    boxes.insert(
+    put(
+        boxes,
         "short_cmap_form0".into(),
         prefixed(&[0x3C], &palette_and_short_cmap().concat()),
     );
-    boxes.insert(
+    put(
+        boxes,
         "bad_bpcc_form1".into(),
         prefixed(&[0x3D], &synth::bx(b"bpcc", &[7, 7])),
     );
@@ -255,11 +286,26 @@ fn seeds() -> Seeds {
         if bytes.len() + 6 > MAX_LEN {
             continue;
         }
-        incremental.insert(
+        put(
+            incremental,
             format!("set_{name}"),
             prefixed(&[0x40, 0, 0, 0, 0, 0], &bytes),
         );
-        incremental.insert(name, bytes);
+        put(incremental, name, bytes);
+    }
+    // The fuzzer-made seeds of the incremental tests carry their own control
+    // bytes, so they go in as they are.
+    let mut made: Vec<PathBuf> = std::fs::read_dir(synth::fixtures("incremental"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    made.sort();
+    for path in made {
+        let bytes = synth::read_file(&path);
+        if bytes.len() <= MAX_LEN {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            put(incremental, format!("incremental_{name}"), bytes);
+        }
     }
     out
 }
@@ -275,6 +321,12 @@ fn seed_dir() -> PathBuf {
 #[test]
 #[ignore = "writes fuzz/seeds"]
 fn write_seeds() {
+    // In the published package the fixtures are missing and `fuzz/` is
+    // absent: refuse rather than write a partial corpus.
+    assert!(
+        !skip::excluded(),
+        "write_seeds needs the repository checkout"
+    );
     let dir = seed_dir();
     for (target, files) in seeds() {
         let target_dir = dir.join(target);
@@ -301,10 +353,18 @@ fn committed_seeds_are_what_the_generator_writes() {
             .collect();
         on_disk.sort();
         let wanted: Vec<String> = files.keys().cloned().collect();
-        assert_eq!(on_disk, wanted, "{target}: the seed names differ");
+        assert_eq!(
+            on_disk, wanted,
+            "{target}: the seed names differ: regenerate with \
+             `cargo test --test fuzz_seed_corpus -- --ignored write_seeds`"
+        );
         for (name, bytes) in &files {
             let committed = synth::read_file(target_dir.join(name));
-            assert!(committed == *bytes, "{target}/{name} differs");
+            assert!(
+                committed == *bytes,
+                "{target}/{name} differs: regenerate with \
+                 `cargo test --test fuzz_seed_corpus -- --ignored write_seeds`"
+            );
         }
     }
 }
