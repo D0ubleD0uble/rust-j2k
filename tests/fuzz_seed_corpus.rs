@@ -21,11 +21,17 @@
 //!   before and after the codestream (`0x3F`).
 //! - `incremental_decode` also gets the files of `tests/fixtures/incremental`
 //!   of 4096 bytes or less, as they are (they carry their control bytes).
-//!   It takes six control bytes, then the file. A file that starts with the JP2 signature or `SOC` takes all-zero control bytes, so
+//!   It takes six control bytes, then the file. A file that starts with the
+//!   JP2 signature or `SOC` takes all-zero control bytes, so
 //!   it is a seed as it is; `set_<name>` is the same behind `40 00 00 00 00
 //!   00`, which changes the options between refines. The target runs with
 //!   `-max_len=4096`, so a longer file (the palette of 1024 entries) is a
 //!   `jp2_boxes` seed only.
+//!
+//! No seed may share a run of 256 bytes with a file under `conformance`,
+//! `jp2_real` or `openjph` (`assert_no_restricted_run`, where those exist),
+//! and `LEFT_OUT` names the `tests/fixtures/incremental` files that are not
+//! seeds.
 //!
 //! `committed_seeds_are_what_the_generator_writes` fails when `fuzz/seeds`
 //! differs from what is built here. Rewrite them with
@@ -38,7 +44,7 @@ mod skip;
 #[path = "support/synth.rs"]
 mod synth;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The longest seed `incremental_decode` keeps: its `-max_len`.
@@ -54,6 +60,27 @@ const OVER_BUDGET: [&str; 3] = [
     "header_lower_tile_data_short",
     "header_sycc_422_lower_tile_data_fault",
 ];
+
+/// Files of `tests/fixtures/incremental` that are not seeds, with why.
+const LEFT_OUT: [&str; 4] = [
+    // Near-copies (3206 of 3211 bytes, 1871 of 1872) of the conformance-only
+    // `conformance/ht/codestreams/ds1_ht_06_b11.j2k`.
+    "spent_bound_tier1_then_eph.j2k",
+    "spent_bound_tier1_then_eph_2.j2k",
+    // 4.1 s and 3.7 s a decode, which would use up a run replaying seeds
+    // (as the packet-order sweeps do).
+    "layers_65535_pass_packet_bound.seed",
+    "at_most_work_bound_waits.seed",
+];
+
+/// A run of this many bytes in common with a file of a restricted fixture
+/// directory fails [`assert_no_restricted_run`]. The longest run a seed has
+/// with one of them today, apart from padding, is under that.
+const RESTRICTED_RUN: usize = 256;
+
+/// The fixture directories whose files are not ours to copy: conformance-only
+/// (`conformance`), unconfirmed (`jp2_real`) or third-party (`openjph`).
+const RESTRICTED_DIRS: [&str; 3] = ["conformance", "jp2_real", "openjph"];
 
 /// `jp2_boxes` variant: no pinned prefix, the codestream of three 8-bit
 /// components, `jp2c` as a 32-bit `LBox`.
@@ -302,12 +329,107 @@ fn seeds() -> Seeds {
     made.sort();
     for path in made {
         let bytes = synth::read_file(&path);
-        if bytes.len() <= MAX_LEN {
-            let name = path.file_name().unwrap().to_str().unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if bytes.len() <= MAX_LEN && !LEFT_OUT.contains(&name) {
             put(incremental, format!("incremental_{name}"), bytes);
         }
     }
     out
+}
+
+/// Every file under `dir`, sorted.
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            files_under(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// Whether `window` is mostly one byte (more than three quarters of it),
+/// padding such as a zero fill or a stretch of `0x80`, not something copied.
+fn padding(window: &[u8]) -> bool {
+    let mut counts = [0usize; 256];
+    for &b in window {
+        counts[usize::from(b)] += 1;
+    }
+    counts.iter().any(|&c| c * 4 > window.len() * 3)
+}
+
+/// Fail if a seed has a run of [`RESTRICTED_RUN`] bytes in common with a file
+/// under [`RESTRICTED_DIRS`] (a codestream or JP2 family file), apart from
+/// windows that are mostly one byte ([`padding`]). Every window of each seed is hashed, and each
+/// restricted file is scanned with a rolling hash; a hash hit is compared
+/// byte for byte. Only where those directories exist: not in the package.
+fn assert_no_restricted_run(seeds: &Seeds) {
+    const BASE: u64 = 0x100_0000_01b3;
+    let n = RESTRICTED_RUN;
+    // base^(n - 1), to take the oldest byte out of the rolling hash.
+    let top = (1..n).fold(1u64, |p, _| p.wrapping_mul(BASE));
+    let hash = |w: &[u8]| {
+        w.iter().fold(0u64, |h, &b| {
+            h.wrapping_mul(BASE).wrapping_add(u64::from(b) + 1)
+        })
+    };
+    let mut windows: HashMap<u64, Vec<(&str, &str, usize)>> = HashMap::new();
+    for (target, files) in seeds {
+        for (name, bytes) in files {
+            for (at, w) in bytes.windows(n).enumerate() {
+                if padding(w) {
+                    continue;
+                }
+                windows.entry(hash(w)).or_default().push((target, name, at));
+            }
+        }
+    }
+    let mut shared: Vec<String> = Vec::new();
+    let mut restricted = Vec::new();
+    for dir in RESTRICTED_DIRS {
+        files_under(&synth::fixtures(dir), &mut restricted);
+    }
+    for path in restricted {
+        // Codestreams and JP2 family files: the reference images (`.pgx`)
+        // and the notes are not what a seed could be made from.
+        let coded = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e, "j2k" | "j2c" | "jp2" | "jph" | "jpf" | "jpx"));
+        if !coded {
+            continue;
+        }
+        let bytes = synth::read_file(&path);
+        if bytes.len() < n {
+            continue;
+        }
+        let mut h = hash(&bytes[..n]);
+        for at in 0..=bytes.len() - n {
+            if at > 0 {
+                h = h
+                    .wrapping_sub((u64::from(bytes[at - 1]) + 1).wrapping_mul(top))
+                    .wrapping_mul(BASE)
+                    .wrapping_add(u64::from(bytes[at + n - 1]) + 1);
+            }
+            for &(target, name, from) in windows.get(&h).into_iter().flatten() {
+                if seeds[target][name][from..from + n] == bytes[at..at + n] {
+                    let found = format!("{target}/{name} shares {n} bytes with {}", path.display());
+                    if !shared.contains(&found) {
+                        shared.push(found);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        shared.is_empty(),
+        "do not copy a restricted fixture into a seed: {shared:#?}"
+    );
 }
 
 fn seed_dir() -> PathBuf {
@@ -322,11 +444,11 @@ fn seed_dir() -> PathBuf {
 #[ignore = "writes fuzz/seeds"]
 fn write_seeds() {
     // In the published package the fixtures are missing and `fuzz/` is
-    // absent: refuse rather than write a partial corpus.
-    assert!(
-        !skip::excluded(),
-        "write_seeds needs the repository checkout"
-    );
+    // absent: there is nothing to write.
+    if skip::excluded() {
+        return;
+    }
+    assert_no_restricted_run(&seeds());
     let dir = seed_dir();
     for (target, files) in seeds() {
         let target_dir = dir.join(target);
@@ -345,6 +467,7 @@ fn committed_seeds_are_what_the_generator_writes() {
         return;
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds");
+    assert_no_restricted_run(&seeds());
     for (target, files) in seeds() {
         let target_dir = dir.join(target);
         let mut on_disk: Vec<String> = std::fs::read_dir(&target_dir)

@@ -239,9 +239,12 @@ and `tests/fixtures/partial/*.j2k`; the recipe is below.
 `incremental_decode` feeds each input to an `IncrementalDecoder` in pieces
 whose sizes a hash of the file picks, and refines after each piece. `header()` is
 called twice after each feed and option change, after each refine and after
-`finish`, each call held to `read_header_with` on the bytes fed
-(`tests/support/header_oracle.rs`, as `header_split` does), so the kept walks
-of the boxes and the main header are read through the refines' option changes. The first
+`finish`, and the two calls must agree. About one step in four, and `finish`,
+also hold the call to `read_header_with` on the bytes fed
+(`tests/support/header_oracle.rs`, as `header_split` does). After a refusal
+that is final, an option is changed (a reduction, a layer cap or a region) and
+`header()` read again, and no call may give `Error::Inconsistent`, so the kept
+walks of the boxes and the main header are read through the option changes. The first
 six input bytes steer the options, so a small mutation of the file keeps them.
 The rest is the file, so seed it with six zero bytes in front (the default
 limit, no other option), or with a plain fixture: an input that starts with
@@ -557,8 +560,8 @@ cargo +nightly fuzz run jp2_boxes -- -dict=fuzz/jp2.dict -max_total_time=300
 # after the codestream, an `XLBox`, a length-0 and a second `jp2c`, a bad
 # `bpcc`, `Csiz` 0, 300 `xml ` boxes). Pass the seed directory after the
 # corpus directory: a run grows only the first (git ignores it), so the seeds
-# stay as committed. In 60 s runs, an empty corpus reached cov 5257 ft 13282
-# and these seeds cov 7897 ft 29825:
+# stay as committed. In 60 s runs, an empty corpus reached cov 5248 ft 11648
+# and these seeds cov 8027 ft 29539:
 mkdir -p fuzz/corpus/jp2_boxes
 cargo +nightly fuzz run jp2_boxes fuzz/corpus/jp2_boxes fuzz/seeds/jp2_boxes -- \
   -dict=fuzz/jp2.dict -max_total_time=60
@@ -609,10 +612,11 @@ cargo +nightly fuzz run incremental_decode -- -dict=fuzz/j2k.dict -max_len=4096 
 # Or from the committed seeds: the synthetic fixtures `tests/fuzz_seed_corpus.rs`
 # reads (`tests/fixtures`, `psot0`, `header`; not the packet-order sweeps, which
 # take seconds each, nor three files over the sample budget), the files of
-# `tests/fixtures/incremental` of 4096 bytes or less, and the hostile JP2 shapes
-# above, each plain and behind the option-changing control bytes. In 60 s runs
-# an empty corpus reached cov 1560 ft 5789 (143145 runs), and these seeds cov
-# 14691 ft 56812 (851 runs: each seed replays every `header()` call).
+# `tests/fixtures/incremental` of 4096 bytes or less (less four: two copy a
+# conformance-only file, two take about 4 s to decode), and the hostile JP2
+# shapes above, each plain and behind the option-changing control bytes. In 60 s
+# runs an empty corpus reached cov 1618 ft 6492 (199434 runs), and these seeds
+# cov 14815 ft 71701 (11454 runs).
 mkdir -p fuzz/corpus/incremental_decode
 cargo +nightly fuzz run incremental_decode fuzz/corpus/incremental_decode fuzz/seeds/incremental_decode -- \
   -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=60 -rss_limit_mb=4096
