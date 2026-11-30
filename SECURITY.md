@@ -118,8 +118,8 @@ its calls, `header` also holds:
   target). That is at most about 3 bytes for each byte of such boxes fed,
   whatever the pieces: 3.1 measured for 8-byte `xml ` boxes, 2.7 for 9-byte
   ones, and 2.4 for 24-byte ones fed one box a call. The first `rreq` holds
-  an entry of 32 or 40 bytes (24 or 36) for each feature, at most about
-  4.6 MiB more, read once and shared the same way.
+  an entry of 32 or 40 bytes (24 or 36 on a 32-bit target) for each
+  feature, at most about 4.6 MiB more, read once and shared the same way.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see
 also "Work and memory" in
