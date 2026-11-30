@@ -551,8 +551,8 @@ fn a_second_jp2h_is_merged_into_the_first() {
     assert_decodes_like_raw(&bytes);
     let parsed = super::parse(&bytes, &crate::WorkLimit::Default).expect("parses");
     assert_eq!(parsed.header.ihdr.width, WIDTH, "the first ihdr wins");
-    assert_eq!(parsed.header.colr().len(), 2, "both colr boxes, in order");
-    assert_eq!(parsed.header.colr()[0], &colr()[8..]);
+    assert_eq!(parsed.header.colr().count(), 2, "both colr boxes, in order");
+    assert_eq!(parsed.header.colr().next().unwrap(), &colr()[8..]);
 }
 
 /// A `cdef` is applied wherever OpenJPEG applies it: in a second `jp2h`, or
@@ -632,7 +632,7 @@ fn header_boxes_misplaced_before_jp2h_are_ignored() {
     ]);
     assert_decodes_like_raw(&bytes);
     let parsed = super::parse(&bytes, &crate::WorkLimit::Default).expect("parses");
-    assert_eq!(parsed.header.colr(), vec![&colr()[8..]]);
+    assert_eq!(parsed.header.colr().collect::<Vec<_>>(), vec![&colr()[8..]]);
     // Nothing reads them, so the walk keeps no record of them.
     assert!(parsed.other.is_empty());
 }
@@ -1049,12 +1049,16 @@ fn the_walk_records_header_boxes_and_the_bytes_around_the_codestream() {
         (HEIGHT, WIDTH, COMPONENTS)
     );
     let first_colr = colr();
-    assert_eq!(header.colr(), vec![&first_colr[8..], &[3, 0, 0][..]]);
+    assert_eq!(header.colr().collect::<Vec<_>>(), vec![&first_colr[8..], &[3, 0, 0][..]]);
     assert_eq!(header.bpcc(), vec![&[7, 7, 7][..]]);
-    assert_eq!(header.res(), vec![&[1, 2][..]]);
-    assert!(header.pclr().is_empty() && header.cmap().is_empty() && header.cdef().is_empty());
+    assert_eq!(header.res().collect::<Vec<_>>(), vec![&[1, 2][..]]);
+    assert!(
+        header.pclr().next().is_none()
+            && header.cmap().next().is_none()
+            && header.cdef().next().is_none()
+    );
     // The unknown `zzzz` is skipped without a record.
-    assert_eq!(header.children.len(), 4);
+    assert_eq!(header.count(), 4);
     assert_eq!(parsed.codestream, CODESTREAM);
     assert_eq!(parsed.other.len(), 1);
     assert_eq!(parsed.other[0].payload, b"<before/>");

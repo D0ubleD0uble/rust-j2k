@@ -273,7 +273,7 @@ fn the_conformance_files_declare_the_expected_color_spaces() {
                     assert_eq!(profile.len(), *len, "file{n}");
                     // The profile is the first `colr` box's payload less its
                     // three header bytes.
-                    assert_eq!(*profile, &parsed.header.colr()[0][3..], "file{n}");
+                    assert_eq!(*profile, &parsed.header.colr().next().unwrap()[3..], "file{n}");
                 }
                 other => panic!("file{n}: expected RestrictedIcc, got {other:?}"),
             },

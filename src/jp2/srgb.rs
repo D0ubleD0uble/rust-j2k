@@ -97,6 +97,13 @@ pub(crate) enum SrgbPlan {
     },
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times [`IccMemo::fit`] compared a profile's bytes on this
+    /// thread.
+    static COMPARED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// What the sRGB plans read and built from an ICC profile, for later plans
 /// of the same profile to share: reading its curves and building a
 /// transform take up to milliseconds and a few hundred KB, and an
@@ -115,9 +122,19 @@ pub(crate) struct IccMemo {
 }
 
 impl IccMemo {
-    /// Keep what is held only if it is of `profile`'s bytes.
+    /// Keep what is held only if it is of `profile`'s bytes. The profile a
+    /// plan passes is shared with the metadata's list, which later calls
+    /// share too, so the same bytes in the same place are known equal
+    /// without comparing them.
     fn fit(&mut self, profile: &Payload) {
-        if self.profile.as_deref() != Some(&profile[..]) {
+        let same = self.profile.as_deref().is_some_and(|held| {
+            core::ptr::eq(held, &profile[..]) || {
+                #[cfg(test)]
+                COMPARED.with(|compared| compared.set(compared.get() + 1));
+                held == &profile[..]
+            }
+        });
+        if !same {
             *self = IccMemo {
                 profile: Some(profile.clone()),
                 ..IccMemo::default()
@@ -1354,6 +1371,29 @@ mod memo_tests {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
         Payload::copy_of(&bytes)
+    }
+
+    /// The profile a plan passes is the one the memo holds, shared, so the
+    /// memo knows it without comparing its bytes; the same bytes in another
+    /// allocation are compared once and still match.
+    #[test]
+    fn the_memo_compares_no_bytes_of_the_profile_it_shares() {
+        let first = converted("identity");
+        let read = |profile: &Payload| Profile::parse(profile).unwrap().input_profile(Form::Rgb);
+        let mut memo = IccMemo::default();
+        let input = memo.input(&first, Form::Rgb, || read(&first)).unwrap();
+        let compared = || COMPARED.with(std::cell::Cell::get);
+        let before = compared();
+        let shared = first.clone();
+        let built = memo.transform(&shared, &input, Format::Rgb8);
+        memo.transform(&shared, &input, Format::Rgb8);
+        memo.input(&shared, Form::Rgb, || unreachable!("held")).unwrap();
+        assert_eq!(compared(), before, "a shared profile is not compared");
+
+        let copy = Payload::copy_of(&first);
+        let again = memo.transform(&copy, &input, Format::Rgb8);
+        assert!(Arc::ptr_eq(&again, &built), "the same bytes are still held");
+        assert_eq!(compared(), before + 1);
     }
 
     /// The memo is keyed on the profile's bytes: a plan of another profile
