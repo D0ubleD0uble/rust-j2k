@@ -157,7 +157,7 @@ pub(crate) struct Lists {
     pub(crate) rreq: Option<Option<ReaderRequirements>>,
     /// The header's `colr` specifications, and which one holds the ICC
     /// profile the color space is, once read.
-    pub(crate) colr: Option<(Vec<ColorSpecification>, Option<usize>)>,
+    pub(crate) colr: Option<(MetadataList<ColorSpecification>, Option<usize>)>,
 }
 
 #[cfg(test)]

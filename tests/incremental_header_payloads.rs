@@ -5,7 +5,8 @@
 //!   and `finish` and `read_header_with` on the same bytes report it whole.
 //! - A whole box is copied once: each later call shares the bytes the first
 //!   copied, and so does a call on more bytes. The ICC profile shares the
-//!   bytes of its `colr` box's payload.
+//!   bytes of its `colr` box's payload, and a later call shares the `colr`
+//!   list itself.
 //! - Fed in pieces of 1 to 13 bytes, each call gives what a new decoder
 //!   gives on the same bytes, payload bytes included, and what the
 //!   two-sided oracle allows (`tests/support/header_oracle.rs`).
@@ -287,6 +288,46 @@ fn header_shares_the_payloads_of_whole_boxes_across_calls() {
         assert_eq!(icc.as_ptr(), jp2.color_specifications[0].payload.as_ptr());
         assert_eq!(icc.len(), 300);
     }
+}
+
+/// A call with no new `colr` shares the `colr` list of the last call: every
+/// entry is where it was, across full blocks and the tail, while the boxes
+/// after the codestream grow. The ICC profile shares the first entry's
+/// payload in each header.
+#[test]
+fn header_shares_the_colr_list_across_calls() {
+    let codestream = codestream();
+    let mut children = vec![
+        synth::ihdr_for(&codestream),
+        synth::bx(b"colr", &synth::colr_icc(&profile(300))),
+    ];
+    // Two full blocks of 64 entries and a tail of 2.
+    children.extend((0..129).map(|_| synth::bx(b"colr", &synth::colr_enum(17))));
+    let bytes = synth::jp2_file(&children, &[], &codestream, &reported(b"a"));
+    let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+    decoder.feed(&bytes);
+    let first = header_of(&decoder).jp2.unwrap();
+    let again = header_of(&decoder).jp2.unwrap();
+    decoder.feed(&reported(b"b").concat());
+    let longer = header_of(&decoder).jp2.unwrap();
+    assert_eq!(longer.xml.len(), 2);
+    let entries = |jp2: &Jp2Metadata| -> Vec<*const rust_j2k::ColorSpecification> {
+        jp2.color_specifications
+            .iter()
+            .map(core::ptr::from_ref)
+            .collect()
+    };
+    assert_eq!(entries(&first).len(), 130);
+    assert_eq!(entries(&again), entries(&first));
+    assert_eq!(entries(&longer), entries(&first));
+    for jp2 in [&first, &again, &longer] {
+        let ColorSpace::RestrictedIcc(icc) = &jp2.color else {
+            panic!("{:?}", jp2.color);
+        };
+        assert_eq!(icc.as_ptr(), jp2.color_specifications[0].payload.as_ptr());
+        assert_eq!(jp2.color_specifications[129].payload, [0, 0, 0, 17]);
+    }
+    assert_eq!(longer.color_specifications, first.color_specifications);
 }
 
 /// Fed in pieces of 1 to 13 bytes, each call gives what a new decoder gives

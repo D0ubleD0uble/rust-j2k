@@ -1369,7 +1369,7 @@ fn assert_converts_like(bytes: &[u8], like: &[u8]) {
     // The two files' profiles differ, so their stored boxes do too.
     let declared = |jp2: &Option<crate::Jp2Metadata>| {
         let mut jp2 = jp2.clone().expect("a JP2 file");
-        jp2.color_specifications.clear();
+        jp2.color_specifications = Default::default();
         jp2
     };
     assert_eq!(declared(&image.jp2), declared(&want.jp2));

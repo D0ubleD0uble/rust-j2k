@@ -506,7 +506,7 @@ impl IncrementalDecoder {
     /// once, by the first call that finds it whole, and kept in the lists that
     /// every later header shares ([`MetadataList`](crate::MetadataList)), so a
     /// call reads only the boxes fed since the last, and one with nothing new
-    /// peaks at 692 bytes allocated, and the header it returns holds 80 bytes
+    /// peaks at 692 bytes allocated, and the header it returns holds 48 bytes
     /// of its own for the lists, measured. A box is kept as an entry of 24
     /// bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36
     /// for both) and, for a payload of over 15 bytes, its bytes, in an

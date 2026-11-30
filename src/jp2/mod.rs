@@ -1036,8 +1036,6 @@ pub(crate) fn metadata(
     open_last: bool,
 ) -> Result<Jp2Metadata> {
     let mut fresh = Lists::default();
-    // Lists of a one-shot read are thrown away, so the specs can be taken.
-    let throwaway = kept.is_none();
     let kept = kept.unwrap_or(&mut fresh);
     let after = file.after_box();
     if kept.other.is_some_and(|other| other != file.other.len()) {
@@ -1080,13 +1078,11 @@ pub(crate) fn metadata(
     kept.ipr = whole.ipr.finish();
     kept.uuid_info = whole.uuid_info.finish();
     kept.rreq = whole.rreq;
-    let colr = if throwaway {
-        kept.colr.take()
-    } else {
-        kept.colr.clone()
-    };
-    let (color_specifications, icc) =
-        colr.ok_or_else(|| Error::inconsistent("no `colr` specifications read"))?;
+    // A clone shares the list: a later call reads no `colr` again.
+    let (color_specifications, icc) = kept
+        .colr
+        .clone()
+        .ok_or_else(|| Error::inconsistent("no `colr` specifications read"))?;
     let color = match &file.color {
         color::Declared::Space(space) => space.clone(),
         color::Declared::Icc(_) => ColorSpace::RestrictedIcc(
@@ -1217,11 +1213,11 @@ fn passthrough<'a>(
 fn color_specifications<'a>(
     file: &Jp2File<'a>,
     copier: &mut Copier<'a>,
-) -> Result<(Vec<ColorSpecification>, Option<usize>)> {
+) -> Result<(MetadataList<ColorSpecification>, Option<usize>)> {
     let mut icc = None;
     let colrs = file.header.colr();
     // The measure pass builds nothing.
-    let mut specifications = Vec::with_capacity(if copier.keeps() { colrs.len() } else { 0 });
+    let mut specifications = Extender::default();
     let bodies = colrs.into_iter().filter_map(|body| {
         let (&[method, precedence, approximation], rest) = body.split_first_chunk()?;
         Some((method, precedence, approximation, rest))
@@ -1243,7 +1239,7 @@ fn color_specifications<'a>(
             });
         }
     }
-    Ok((specifications, icc))
+    Ok((specifications.finish(), icc))
 }
 
 /// The number of colors in a color space: the colors a channel can be

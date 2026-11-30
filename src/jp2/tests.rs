@@ -220,12 +220,16 @@ fn a_jp2_decode_carries_the_metadata_skeleton() {
                 unknown_color_space: 0,
                 ipr_flag: 0,
             },
-            color_specifications: vec![ColorSpecification {
-                method: 1,
-                precedence: 0,
-                approximation: 0,
-                payload: crate::Payload::copy_of(&[0, 0, 0, 16]),
-            }],
+            color_specifications: {
+                let mut list = crate::MetadataList::default();
+                list.extend([ColorSpecification {
+                    method: 1,
+                    precedence: 0,
+                    approximation: 0,
+                    payload: crate::Payload::copy_of(&[0, 0, 0, 16]),
+                }]);
+                list
+            },
             file_type: FileType {
                 brand: *b"jp2 ",
                 minor_version: 0,

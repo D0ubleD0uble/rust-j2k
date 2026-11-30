@@ -408,8 +408,9 @@ includes. The zeros row is the baseline. "Before #769" is the same program
 built on the parent commit, when each payload was a `Vec<u8>` (24 bytes) and
 the color space held its own copy of an ICC profile; the 1-minute load was
 about 2, and 1 to 9 for the "now" columns. The rows of boxes after the
-`jp2c` were measured again on the current tree, at a load of 5 to 6. All
-figures are in MiB.
+`jp2c` were measured again on the current tree, at a load of 5 to 6, and the
+`colr` rows inside `jp2h` once more after #780 made the `colr` list a
+`MetadataList`, at a load of about 1. All figures are in MiB.
 
 | Padding (box size) | Peak before #678 | Peak before #769 | Peak now | Held before #769 | Held now |
 | ------------------ | ---------------- | ---------------- | -------- | ---------------- | -------- |
@@ -427,18 +428,21 @@ figures are in MiB.
 | `uuid` before `jp2c` (25 bytes) | | 79.8 | 60.1 | 46.7 | 27.0 |
 | unknown before `jp2c` (8 bytes) | 66.5 | 18.5 | 18.5 | 0.5 | 0.6 |
 | unknown inside `jp2h` (8 bytes) | 66.6 | 18.5 | 18.5 | 0.5 | 0.7 |
-| `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | 123.3 | 47.2 | 47.4 |
-| `colr` inside `jp2h` (12 bytes) | 157.2 | 157.0 | 114.6 | 85.9 | 43.5 |
+| `colr` inside `jp2h` (11 bytes, empty) | 123.1 | 123.2 | 124.9 | 47.2 | 48.7 |
+| `colr` inside `jp2h` (12 bytes) | 157.2 | 157.0 | 116.0 | 85.9 | 44.7 |
 | unknown after `jp2c` (8 bytes) | 114.4 | 18.6 | 18.7 | 0.6 | 0.7 |
 | unknown after a `jp2c` holding an 8-byte box after `EOC` (8 bytes) | | | 18.7 | | 0.7 |
 
 Over the baseline, the 8-byte `xml ` boxes peak at 6.1 bytes for each byte of
 them and hold 3.2 after the decode, the 9-byte ones 5.4 and 2.8, and the
-11-byte `colr` boxes 6.5 and 3.0, and the 24-byte `xml ` boxes, whose payloads
+11-byte `colr` boxes 6.6 and 3.0, and the 24-byte `xml ` boxes, whose payloads
 share allocations, 2.7 and 1.8, as the arithmetic above gives with the lists'
 blocks. An empty box holds a little more than before #769: its entry is 24
 bytes either way, and the lists add the header of each block of 64 entries and
-the table of blocks, about 0.75 bytes an entry. A box with a payload of a few
+the table of blocks, about 0.75 bytes an entry. For the same reason the `colr`
+boxes inside `jp2h` peak 1.4 to 1.6 MiB higher and hold 1.2 to 1.3 MiB more
+than before #780, about 0.9 bytes an entry, when their entries were in one
+`Vec` of the exact size. A box with a payload of a few
 bytes holds less, as it takes no heap block of its own. A decode whose peak is
 its samples reaches that peak after the walk, so the walk's term does not add
 to it, but the metadata's does. The padded `jp2c` rows peak as their
