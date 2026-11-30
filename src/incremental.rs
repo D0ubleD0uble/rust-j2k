@@ -446,32 +446,32 @@ impl IncrementalDecoder {
     /// ([`MetadataList`](crate::MetadataList)), tables and payloads
     /// ([`Payload`](crate::Payload)). Under
     /// [`ColorOutput::Srgb`](crate::ColorOutput::Srgb), what the plan read of
-    /// an ICC profile and the transform it built are kept too. The walk
-    /// allocates nothing and costs time for each box: about 9 ns for each box
-    /// at the top level (100000 empty `xml ` or `free` boxes take 0.8 to 0.9 ms
-    /// a call) and about 11 to 13 ns for each header box (1.1 ms for 100000
-    /// `bpcc` children of a `jp2h`, 1.3 ms for 100000 `colr` boxes after it),
-    /// plus the contents it checks, 0.5 ms for a 4 MiB `ftyp` or a 65535-entry
-    /// `cdef`. The first call keeps a 24-byte record for each header box
-    /// (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for
-    /// each `res ` in it, which later calls share; a child of another type gets
-    /// none. What a header builds for each call is what depends on the options:
-    /// entries for each output channel in `components`, `channels` and
-    /// `channel_mapping`,
-    /// which the header holds, 20 to 26 bytes a channel. There are at most
-    /// 16384 output channels, one for each component without a palette:
-    /// such a header holds 320 KiB, and with the parse of its main header a
-    /// call allocates 2.0 MB. A palette's 255 columns take 6.5 KB. The walk
-    /// that finds where the codestream ends and the walk of the boxes after
-    /// it go on from where the last call left them, and the header boxes
-    /// after the codestream (`colr`, `jp2h` and the like) are read once, as
-    /// the walk reaches them. A last box
-    /// of length 0 there runs to the end of the bytes fed: a `jp2h` is read on
-    /// from its last whole child, a `colr`, `pclr`, `cmap` or `cdef` that
-    /// passed is not read again, and any other is checked on at most its first
-    /// 258 bytes. Such a box of a type the metadata reports (`xml `, `uuid`,
-    /// `jp2i`, `uinf`, `rreq`) is left out of the header, as more bytes can
-    /// still change it; [`finish`](Self::finish) and [`refine`](Self::refine)
+    /// an ICC profile and the transform it built are kept too. After the first
+    /// call that finds the `jp2c` box, the walk allocates nothing and costs
+    /// time for each box: about 9 ns for each box at the top level (100000
+    /// empty `xml ` or `free` boxes take 0.8 to 0.9 ms a call) and about 11 to
+    /// 13 ns for each header box (1.1 ms for 100000 `bpcc` children of a
+    /// `jp2h`, 1.3 ms for 100000 `colr` boxes after it), plus the contents it
+    /// checks, 0.5 ms for a 4 MiB `ftyp` or a 65535-entry `cdef`. The first
+    /// call that finds the `jp2c` box and passes its checks keeps a 24-byte
+    /// record for each header box (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in
+    /// or after `jp2h`, and for each `res ` in it, which later calls share; a
+    /// child of another type gets none. What a header builds for each call is
+    /// what depends on the options: entries for each output channel in
+    /// `components`, `channels` and `channel_mapping`, which the header holds,
+    /// 20 to 26 bytes a channel. There are at most 16384 output channels, one
+    /// for each component without a palette: such a header holds 320 KiB, and
+    /// with the parse of its main header a call allocates 2.0 MB. A palette's
+    /// 255 columns take 6.5 KB. The walk that finds where the codestream ends
+    /// and the walk of the boxes after it go on from where the last call left
+    /// them, and the header boxes after the codestream (`colr`, `jp2h` and the
+    /// like) are read once, as the walk reaches them. A last box of length 0
+    /// there runs to the end of the bytes fed: a `jp2h` is read on from its
+    /// last whole child, a `colr`, `pclr`, `cmap` or `cdef` that passed is not
+    /// read again, and any other is checked on at most its first 258 bytes.
+    /// Such a box of a type the metadata reports (`xml `, `uuid`, `jp2i`,
+    /// `uinf`, `rreq`) is left out of the header, as more bytes can still
+    /// change it; [`finish`](Self::finish) and [`refine`](Self::refine)
     /// report it. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
     /// takes 6 to 14 ms over 4097 calls, one to a few reads of the file, most
     /// of it the calls' own cost of about 2 µs each, and a million 8-byte
@@ -522,29 +522,29 @@ impl IncrementalDecoder {
     /// plus the counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
     /// for as long as the decoder lives: 2472 bytes and up to four error
-    /// messages, the 24-byte records of the header boxes above (at most 3 bytes
-    /// for each byte of those boxes), and the boxes the metadata reports. Each
-    /// such box is read once, by the first call that finds it whole, and kept
-    /// in the lists that every later header shares
-    /// ([`MetadataList`](crate::MetadataList)), so a
-    /// call reads only the boxes fed since the last, and one with nothing new
-    /// peaks at 592 bytes allocated, and the header it returns holds 44 bytes
-    /// of its own for the lists, measured. A box is kept as an entry of 24
-    /// bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36
-    /// for both) and, for a payload of over 15 bytes, its bytes, in an
-    /// allocation shared with the payloads read in the same call, behind a
-    /// 16-byte header (8 on a 32-bit target). That is about 3 bytes at most
-    /// for each byte of such boxes fed, whatever the pieces: a million 8-byte
-    /// `xml ` boxes after the codestream keep 25.8 MB, 3.1 bytes for each byte
-    /// of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a time.
-    /// Fed 4 KiB at a time, the 2049 calls on the 8-byte boxes take under one
-    /// read of the file in all. The first `rreq` is kept as an entry of 32
-    /// bytes for each standard feature and 40 for each vendor feature (24 and
-    /// 36 on a 32-bit target), with its masks held as payloads are: at most
-    /// about 4.6 MiB more, read once and shared the same way. A palette is
-    /// kept as 4 bytes for each entry of each column, at most about 1 MiB
-    /// more, a `cdef` as 10 bytes an entry and an `ftyp` as 4 bytes a code.
-    /// A call made while another thread is in one reads from the start.
+    /// messages, the 24-byte records of the header boxes above (at most 6 bytes
+    /// for each byte of those boxes, or 96 bytes for a single one), and the
+    /// boxes the metadata reports. Each such box is read once, by the first
+    /// call that finds it whole, and kept in the lists that every later header
+    /// shares ([`MetadataList`](crate::MetadataList)), so a call reads only the
+    /// boxes fed since the last, and one with nothing new peaks at 592 bytes
+    /// allocated, and the header it returns holds 44 bytes of its own for the
+    /// lists, measured. A box is kept as an entry of 24 bytes (40 for a `uuid`,
+    /// 56 for a `uinf`; on a 32-bit target 20, and 36 for both) and, for a
+    /// payload of over 15 bytes, its bytes, in an allocation shared with the
+    /// payloads read in the same call, behind a 16-byte header (8 on a 32-bit
+    /// target). That is about 3 bytes at most for each byte of such boxes fed,
+    /// whatever the pieces: a million 8-byte `xml ` boxes after the codestream
+    /// keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9 bytes
+    /// 2.7, fed 4 KiB or one box at a time. Fed 4 KiB at a time, the 2049 calls
+    /// on the 8-byte boxes take under one read of the file in all. The first
+    /// `rreq` is kept as an entry of 32 bytes for each standard feature and 40
+    /// for each vendor feature (24 and 36 on a 32-bit target), with its masks
+    /// held as payloads are: at most about 4.6 MiB more, read once and shared
+    /// the same way. A palette is kept as 4 bytes for each entry of each
+    /// column, at most about 1 MiB more, a `cdef` as 10 bytes an entry and an
+    /// `ftyp` as 4 bytes a code. A call made while another thread is in one
+    /// reads from the start.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is

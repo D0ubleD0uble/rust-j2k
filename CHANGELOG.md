@@ -282,7 +282,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checks them and shares the records. 100000 `colr` boxes after the `jp2h`,
   or 100000 `jp2h` boxes, took 10.5 MB a call, and 100000 `bpcc` children
   6.3 MB; each now allocates under 1 KiB. The decoder holds a 24-byte record
-  for each such box, at most 3 bytes for each byte of them (#789).
+  for each such box, in a list that grows by doubling: at most 6 bytes for
+  each byte of them, or 96 bytes for a single one (#789).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.

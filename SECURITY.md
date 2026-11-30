@@ -113,7 +113,8 @@ its calls, `header` also holds:
 - in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header
   box (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before
   the codestream, and for each `res ` in it, made once and shared by every
-  later call: at most 3 bytes for each byte of those boxes;
+  later call, in a list that grows by doubling: at most 6 bytes for each
+  byte of those boxes, or 96 bytes for a single one;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
   header: an entry of 24 to 56 bytes (20 to 36 on a 32-bit target) and, for a

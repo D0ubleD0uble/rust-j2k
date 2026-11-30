@@ -552,21 +552,23 @@ starts at the same place (`jp2::Walks::before`). While the codestream's end
 is not yet fed, the walk of the boxes after it starts again on each call,
 as the bytes it last read as boxes are now codestream; it starts from these
 lists, which it shares, and reads only the boxes after the codestream. A
-call still walks the boxes before the codestream to check them, but keeps
-no record of a box the metadata reports there, only a count. The first call
-also keeps a 24-byte record (12 on a 32-bit target) for each header box
-(`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each
-`res ` in it, in a list shrunk to fit (`jp2::Walks::header`): a type and a
-range of the input, which borrows nothing. A child of another type, such
-as `free`, gets none. A later call checks the header boxes and shares these
-records instead of making new ones. So a call costs about 9 ns and nothing
-allocated for each box at the top level before the codestream, about 11 to 13 ns
-for each header box, plus the contents it checks (the `ftyp` codes, the `cdef`,
-`pclr` and `cmap` entries). The decoder holds the records for as long as the
-walks, at most 3 bytes for each byte of those boxes (an empty `res ` is 8
-bytes). Under `ColorOutput::Srgb`, the decoder also keeps what the plan read of
-an ICC profile and the transform it built (`jp2::IccMemo`), at most three
-transforms of 50 to 400 KB, so a later call builds none of them again.
+call still walks the boxes before the codestream to check them, but keeps no
+record of a box the metadata reports there, only a count. The first call also
+keeps a 24-byte record (12 on a 32-bit target) for each header box (`bpcc`,
+`colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it,
+in a list that grows by doubling (`jp2::Walks::header`): a type and a range of
+the input, which borrows nothing. A child of another type, such as `free`, gets
+none. A later call checks the header boxes and shares these records instead of
+making new ones. So a call costs about 9 ns and nothing allocated for each box
+at the top level before the codestream, about 11 to 13 ns for each header box,
+plus the contents it checks (the `ftyp` codes, the `cdef`, `pclr` and `cmap`
+entries). The decoder holds the records for as long as the walks, at most 6
+bytes for each byte of those boxes, or 96 bytes for a single one (an empty
+`res ` is 8 bytes). The list is not shrunk to fit: that would hold both lists at
+once and raise the first call's peak. Under `ColorOutput::Srgb`, the decoder
+also keeps what the plan read of an ICC profile and the transform it built
+(`jp2::IccMemo`), at most three transforms of 50 to 400 KB, so a later call
+builds none of them again.
 
 These were measured with the same program, on more shapes: the base file
 alone; with 100000 empty `xml ` boxes or 100000 empty `free` boxes before

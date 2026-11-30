@@ -463,9 +463,10 @@ over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
 decoder lives: 2472 bytes (`size_of::<jp2::Walks>()`) and up to four error
-messages, the records of the header boxes (at most 3 bytes for each byte of
-those boxes), plus the reported boxes in `jp2::Lists`. The walk lets go of the
-record of a box once the lists hold it. Each box is an entry of 24 bytes (40
+messages, the records of the header boxes (in a list that grows by doubling: at
+most 6 bytes for each byte of those boxes, or 96 bytes for a single one), plus
+the reported boxes in `jp2::Lists`. The walk lets go of the record of a box
+once the lists hold it. Each box is an entry of 24 bytes (40
 for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36 for both), a
 payload of up to 15 bytes inside it, and a longer payload's bytes in an
 allocation shared with the payloads read in the same call, behind a 16-byte

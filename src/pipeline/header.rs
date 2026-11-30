@@ -806,10 +806,10 @@ impl Over {
 ///   reports, in a list that grows by doubling, until the lists below hold
 ///   the box. Of the header boxes before the codestream (`bpcc`, `colr`,
 ///   `pclr`, `cmap`, `cdef` in or after `jp2h`, and `res ` in it), a
-///   24-byte record each, in a list shrunk to fit (`jp2::Walks::header`).
-///   Of any other box it holds nothing but, for a last box of length 0, a
-///   fixed record of where its read stopped (`jp2::after::OpenRead`), 152
-///   of those 2472 bytes. Under
+///   24-byte record each, in a list that grows by doubling
+///   (`jp2::Walks::header`). Of any other box it holds nothing but, for a last
+///   box of length 0, a fixed record of where its read stopped
+///   (`jp2::after::OpenRead`), 152 of those 2472 bytes. Under
 ///   `ColorOutput::Srgb` with an ICC profile, it also holds what the plan
 ///   read of the profile and built from it (`jp2::IccMemo`): the curves
 ///   read and a transform for each output format, at most three, of 50 to
