@@ -1114,7 +1114,7 @@ impl Walks {
 
     /// Let go of the metadata's lists of the boxes before the codestream,
     /// after a read that ended in a final error before it reached the
-    /// metadata ([`metadata`]). The caller lets go of them only after an
+    /// metadata ([`metadata()`]). The caller lets go of them only after an
     /// error that more bytes and other options do not lift, and that comes
     /// before the metadata in every read, so every later read gives it again
     /// and none needs them. The palette, `cmap` and `cdef` are kept, as they

@@ -1456,7 +1456,13 @@ fn the_committed_spent_bound_files_are_the_generated_ones() {
             std::fs::write(&path, &bytes).expect("write the file");
         }
         let committed = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(committed, bytes, "{name}");
+        assert_eq!(
+            committed, bytes,
+            "{name}: regenerate with `J2K_BLESS_SPENT_BOUND_FIXTURES=1 cargo \
+             test --test incremental the_committed_spent_bound`, then \
+             `cargo test --test fuzz_seed_corpus -- --ignored write_seeds`, \
+             as the seed corpus copies these files"
+        );
     }
 }
 
