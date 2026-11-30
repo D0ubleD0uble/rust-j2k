@@ -503,19 +503,28 @@ header. See [`override_order/README.md`](override_order/README.md).
 
 ### Incremental decoder fixtures
 
-`incremental/spent_bound_tier1_then_eph.j2k` (3211 bytes) and
-`spent_bound_tier1_then_eph_2.j2k` (1872 bytes) are inputs the CI fuzz
-smoke of the `incremental_decode` target saved on 2026-11-19
-(`crash-2d21f1a434324b7664573dfd24881ce43a42c563` and
-`crash-d6b0adb60e7e6ad3d4b2a1fcb33a4c1bdadc5fa1`, each the SHA-1 of its
-file), committed as found (#485). Each is a 12 x 12 HTJ2K codestream of
-three components in 3 x 3 tiles, made by the fuzzer, so it has no license
-restriction. `decode_with` fails in the block decoding of one tile (an HT
-suffix length `Scup` out of range); a later tile's packets lack the `EPH`
+`incremental/spent_bound_tier1_then_eph.j2k` (133 bytes) and
+`spent_bound_tier1_then_eph_2.j2k` (343 bytes) are HTJ2K codestreams built
+by `spent_bound_tier1_then_eph` in `tests/incremental.rs`, from the marker
+and packet header writers in `tests/support/synth.rs`; no byte comes from
+another file. `J2K_BLESS_SPENT_BOUND_FIXTURES=1 cargo test --test
+incremental` rewrites them, and a test checks that the committed files are
+what it builds. Each has 8-bit components of one sample per tile, one HT
+code-block per tile and component, and a `COD` that signals `EPH`. The
+first has one component in 3 x 1 tiles, the second three components in
+3 x 3 tiles. `decode_with` fails in the block decoding of one tile (an HT
+suffix length `Scup` out of range); a later tile's packet lacks the `EPH`
 its `COD` signals. `tests/incremental.rs` checks that a refine refused for
 what earlier refines spent waits on `BoundSpent` rather than give the later
-tile's error. Each file starts with `SOC`, so the fuzz target reads it with
-all-zero control bytes: `cargo +nightly fuzz run incremental_decode
+tile's error.
+
+They reproduce what the CI fuzz smoke of the `incremental_decode` target
+found on 2026-11-19 (#485). The inputs it saved then were mutations of a
+conformance codestream, which may not be redistributed, so they were
+replaced by these files (#806). `tests/packaged_fixture_provenance.rs`
+fails where a packaged fixture shares a long run of bytes with a file the
+package leaves out. Each file starts with `SOC`, so the fuzz target reads
+it with all-zero control bytes: `cargo +nightly fuzz run incremental_decode
 tests/fixtures/incremental/spent_bound_tier1_then_eph.j2k` replays it.
 
 `incremental/segsym_tiles_flipped.j2k` (4141 bytes) is a 64 x 64 gray
