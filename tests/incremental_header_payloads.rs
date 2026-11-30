@@ -438,7 +438,11 @@ fn header_shares_the_rreq_across_calls() {
         assert_eq!(entries(&again), entries(&first), "{at}");
         assert_eq!(entries(&longer), entries(&first), "{at}");
         if ml > 15 {
-            // Masks over 15 bytes are not held in their entries.
+            // Masks over 15 bytes are not held in their entries, and those
+            // read together share an allocation.
+            let rreq = first.reader_requirements.as_ref().unwrap();
+            let fuam = rreq.fully_understand.as_ptr();
+            assert_eq!(fuam.wrapping_add(16), rreq.decode_completely.as_ptr());
             assert_eq!(addresses(&again), addresses(&first), "{at}");
             assert_eq!(addresses(&longer), addresses(&first), "{at}");
         }

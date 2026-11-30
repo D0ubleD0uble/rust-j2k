@@ -139,3 +139,21 @@ fn an_rreq_whose_feature_count_overruns_it_is_left_out() {
         assert_eq!(read(&with_rreq(&[&bad])), None, "count at {at}");
     }
 }
+
+/// A last `rreq` of length 0 after the codestream, which is read apart
+/// from the other boxes, is reported when it is the first, and hidden by a
+/// malformed first one.
+#[test]
+fn a_last_rreq_of_length_0_counts_only_as_the_first() {
+    let with_open = |boxes: &[Vec<u8>]| {
+        let mut bytes = file(boxes);
+        bytes.extend([0, 0, 0, 0]);
+        bytes.extend(b"rreq");
+        bytes.extend(payload(2));
+        bytes
+    };
+    let alone = with_open(&[jp2_ftyp(), good_jp2h(), jp2c()]);
+    assert_eq!(read(&alone), Some(expected(2)));
+    let after_bad = with_open(&[jp2_ftyp(), bx(b"rreq", &[]), good_jp2h(), jp2c()]);
+    assert_eq!(read(&after_bad), None);
+}
