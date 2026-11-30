@@ -1644,7 +1644,7 @@ fn the_walks_kept_past_the_boxes_start_again_for_another_codestream() {
         file(&[], &codestream(1), &xml),
         // A box the metadata reports before the codestream, which moves
         // the box 12 bytes on.
-        file(&[xml.clone()], &codestream(1), &xml),
+        file(std::slice::from_ref(&xml), &codestream(1), &xml),
     ];
     let work = crate::WorkLimit::default();
     for (index, then) in pairs.iter().enumerate() {
