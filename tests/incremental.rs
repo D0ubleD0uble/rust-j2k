@@ -1449,7 +1449,7 @@ fn spent_bound_tier1_then_eph() -> [(&'static str, Vec<u8>); 2] {
 #[test]
 fn the_committed_spent_bound_files_are_the_generated_ones() {
     let dir = fixtures().join("incremental");
-    let bless = std::env::var_os("J2K_BLESS_SPENT_BOUND_FIXTURES").is_some();
+    let bless = std::env::var_os("J2K_BLESS_SPENT_BOUND_FIXTURES").is_some_and(|v| v == "1");
     for (name, bytes) in spent_bound_tier1_then_eph() {
         let path = dir.join(name);
         if bless {

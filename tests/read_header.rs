@@ -64,8 +64,9 @@ fn keyed<T>(result: Result<T, Error>) -> Result<T, String> {
 /// The `packed_overrun/` files listed hold a packed packet header that runs
 /// past its bytes, which only the decode reads.
 /// The `incremental/spent_bound_tier1_then_eph*.j2k` files, built by
-/// `tests/incremental.rs` for a fuzz find, hold an HT code-block whose suffix length is out of range, which only
-/// the decode's block decoder reads. `incremental/segsym_tiles_flipped.j2k`
+/// `tests/incremental.rs` for a fuzz find, hold an HT code-block whose
+/// suffix length is out of range, which only the decode's block decoder
+/// reads. `incremental/segsym_tiles_flipped.j2k`
 /// and `incremental/segsym_wide_flipped.j2k` hold a code-block whose
 /// segmentation symbol is wrong, which only the decode's block decoder
 /// reads. `partial/window_rows.j2k` declares 65535 tiles, carries a tile-part for one, and ends

@@ -520,10 +520,10 @@ tile's error.
 
 They reproduce what the CI fuzz smoke of the `incremental_decode` target
 found on 2026-11-19 (#485). The inputs it saved then were mutations of a
-conformance codestream, which may not be redistributed, so they were
-replaced by these files (#806). `tests/packaged_fixture_provenance.rs`
-fails where a packaged fixture shares a long run of bytes with a file the
-package leaves out. Each file starts with `SOC`, so the fuzz target reads
+conformance codestream, which is licensed for conformance testing only, so
+they were replaced by these files (#806). `tests/packaged_fixture_provenance.rs`
+fails where a packaged fixture holds a file the package leaves out, or
+shares a long run of bytes with one. Each file starts with `SOC`, so the fuzz target reads
 it with all-zero control bytes: `cargo +nightly fuzz run incremental_decode
 tests/fixtures/incremental/spent_bound_tier1_then_eph.j2k` replays it.
 
