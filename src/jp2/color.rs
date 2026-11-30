@@ -32,7 +32,7 @@ const RESTRICTED_ICC: u8 = 2;
 /// as it reads it, against the `NC` of the `ihdr` read so far, which is still
 /// 0 for a `bpcc` that comes before `ihdr`: such a box must be empty.
 pub(crate) fn check_bpcc(header: &Jp2Header<'_>) -> Result<()> {
-    for (at, child) in header.children.iter().enumerate() {
+    for (at, child) in header.children().enumerate() {
         if &child.kind != b"bpcc" {
             continue;
         }

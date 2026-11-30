@@ -32,7 +32,7 @@ pub(super) fn read(header: &Jp2Header<'_>, jph: bool) -> Result<BoxLayout> {
     let mut palette: Option<Palette> = None;
     let mut cmap = None;
     let mut cdef = None;
-    for child in &header.children {
+    for child in header.children() {
         match &child.kind {
             b"pclr" => {
                 if palette.is_some() {
@@ -45,7 +45,7 @@ pub(super) fn read(header: &Jp2Header<'_>, jph: bool) -> Result<BoxLayout> {
                 // to read, and checks that before it looks for a second
                 // `cmap`.
                 let Some(columns) = palette.as_ref().map(|p| p.columns.len()) else {
-                    return Err(Error::file_format(if header.pclr().is_empty() {
+                    return Err(Error::file_format(if header.pclr().next().is_none() {
                         "the file has a `cmap` box but no `pclr` box"
                     } else {
                         "the `cmap` box comes before the `pclr` box it maps"

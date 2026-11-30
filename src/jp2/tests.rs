@@ -551,8 +551,8 @@ fn a_second_jp2h_is_merged_into_the_first() {
     assert_decodes_like_raw(&bytes);
     let parsed = super::parse(&bytes, &crate::WorkLimit::Default).expect("parses");
     assert_eq!(parsed.header.ihdr.width, WIDTH, "the first ihdr wins");
-    assert_eq!(parsed.header.colr().len(), 2, "both colr boxes, in order");
-    assert_eq!(parsed.header.colr()[0], &colr()[8..]);
+    assert_eq!(parsed.header.colr().count(), 2, "both colr boxes, in order");
+    assert_eq!(parsed.header.colr().next().unwrap(), &colr()[8..]);
 }
 
 /// A `cdef` is applied wherever OpenJPEG applies it: in a second `jp2h`, or
@@ -632,7 +632,7 @@ fn header_boxes_misplaced_before_jp2h_are_ignored() {
     ]);
     assert_decodes_like_raw(&bytes);
     let parsed = super::parse(&bytes, &crate::WorkLimit::Default).expect("parses");
-    assert_eq!(parsed.header.colr(), vec![&colr()[8..]]);
+    assert_eq!(parsed.header.colr().collect::<Vec<_>>(), vec![&colr()[8..]]);
     // Nothing reads them, so the walk keeps no record of them.
     assert!(parsed.other.is_empty());
 }
@@ -1049,12 +1049,19 @@ fn the_walk_records_header_boxes_and_the_bytes_around_the_codestream() {
         (HEIGHT, WIDTH, COMPONENTS)
     );
     let first_colr = colr();
-    assert_eq!(header.colr(), vec![&first_colr[8..], &[3, 0, 0][..]]);
+    assert_eq!(
+        header.colr().collect::<Vec<_>>(),
+        vec![&first_colr[8..], &[3, 0, 0][..]]
+    );
     assert_eq!(header.bpcc(), vec![&[7, 7, 7][..]]);
-    assert_eq!(header.res(), vec![&[1, 2][..]]);
-    assert!(header.pclr().is_empty() && header.cmap().is_empty() && header.cdef().is_empty());
+    assert_eq!(header.res().collect::<Vec<_>>(), vec![&[1, 2][..]]);
+    assert!(
+        header.pclr().next().is_none()
+            && header.cmap().next().is_none()
+            && header.cdef().next().is_none()
+    );
     // The unknown `zzzz` is skipped without a record.
-    assert_eq!(header.children.len(), 4);
+    assert_eq!(header.count(), 4);
     assert_eq!(parsed.codestream, CODESTREAM);
     assert_eq!(parsed.other.len(), 1);
     assert_eq!(parsed.other[0].payload, b"<before/>");
@@ -1587,6 +1594,140 @@ fn default_labels_stop_at_the_color_spaces_count() {
             "{space:?}"
         );
     }
+}
+
+/// The records of the header boxes, those of every `jp2h` and those
+/// misplaced at the top level after the first, are made once: the walks
+/// keep them, and a later parse of the same input checks the boxes and
+/// shares them. A parse whose walks are let go keeps none.
+#[test]
+fn the_walks_keep_the_header_box_records_once() {
+    use super::{Walks, parse_boxes_in, parse_boxes_kept};
+    let bytes = file(&[
+        jp2_ftyp(),
+        bx(b"bpcc", &[7]),
+        jp2h(&[bx(b"res ", &[1, 2]), good_ihdr(), colr(), bx(b"zzzz", b"?")]),
+        bx(b"colr", &[3, 0, 0]),
+        bx(b"xml ", b"<a/>"),
+        jp2h(&[good_ihdr(), bx(b"bpcc", &[7, 7, 7])]),
+        bx(b"cdef", &[0, 0]),
+        jp2c(),
+    ]);
+    let work = crate::WorkLimit::default();
+    let mut walks = Walks::default();
+    let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    // `res `, `colr`, the misplaced `colr`, the second `jp2h`'s `bpcc` and
+    // the misplaced `cdef`; the `bpcc` before the `jp2h` is not read.
+    let records = walks.header.clone().expect("the records are kept");
+    assert_eq!(records.len(), 5);
+    assert!(records.shared_by(&first.header));
+    assert_eq!(first.header.ihdr_at, 1);
+    let shown = format!("{:?}", first.header);
+    walks.give_back(first);
+    for _ in 0..2 {
+        let again = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+        assert!(records.shared_by(&again.header));
+        assert_eq!(format!("{:?}", again.header), shown);
+        walks.give_back(again);
+    }
+
+    let mut walks = Walks::default();
+    let once = parse_boxes_in(&bytes, &work, &mut walks, false).expect("parses");
+    assert!(walks.header.is_none());
+    assert_eq!(format!("{:?}", once.header), shown);
+}
+
+/// The records are held in blocks of 64: every record of two full blocks
+/// and a partial one is read back in order, from the walk that made them
+/// and from a later one that takes them.
+#[test]
+fn header_box_records_past_a_block_are_read_back_in_order() {
+    use super::{Walks, parse_boxes_kept};
+    let work = crate::WorkLimit::default();
+    // 130 `colr` boxes, each with its own payload: the one in `jp2h` and
+    // 129 misplaced after it.
+    let payload = |n: u16| [&[3, 0, 0][..], &n.to_be_bytes()].concat();
+    let mut boxes = vec![jp2_ftyp(), jp2h(&[good_ihdr(), bx(b"colr", &payload(0))])];
+    boxes.extend((1..130).map(|n| bx(b"colr", &payload(n))));
+    boxes.push(jp2c());
+    let bytes = file(&boxes);
+    let expected: Vec<Vec<u8>> = (0..130).map(payload).collect();
+    let mut walks = Walks::default();
+    let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    assert_eq!(first.header.colr().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        walks.header.as_ref().map(|records| records.len()),
+        Some(130)
+    );
+    let later = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    assert!(
+        walks
+            .header
+            .as_ref()
+            .is_some_and(|records| records.shared_by(&later.header))
+    );
+    assert_eq!(later.header.colr().collect::<Vec<_>>(), expected);
+}
+
+/// Records kept for a longer input than the one a header reads are refused
+/// as an internal inconsistency, never read past that input; within it they
+/// are taken and shared.
+#[test]
+fn header_box_records_past_the_input_are_refused() {
+    use super::{Walks, parse_boxes_kept};
+    let work = crate::WorkLimit::default();
+    let long = file(&[
+        jp2_ftyp(),
+        jp2h(&[good_ihdr(), colr()]),
+        // Longer than the codestream, so the `colr` ends past the short file.
+        bx(b"xml ", &vec![0; CODESTREAM.len() + 100]),
+        bx(b"colr", &[3, 0, 0]),
+        jp2c(),
+    ]);
+    let mut walks = Walks::default();
+    parse_boxes_kept(&long, &work, &mut walks).expect("parses");
+    let records = walks.header.clone().expect("the records are kept");
+    let short = file(&[jp2_ftyp(), jp2h(&[good_ihdr(), colr()]), jp2c()]);
+    let mut header = super::parse(&short, &work).expect("parses").header;
+    assert!(matches!(
+        header.adopt(&records),
+        Err(Error::Inconsistent(_))
+    ));
+    let mut header = super::parse(&long, &work).expect("parses").header;
+    header.adopt(&records).expect("within the input");
+    assert!(records.shared_by(&header));
+}
+
+/// Records kept for another `jp2c` start are not taken, even where the
+/// walks hold no lists of the boxes before the codestream: the boxes are
+/// walked and recorded again.
+#[test]
+fn header_box_records_kept_for_another_codestream_start_are_made_again() {
+    use super::{Walks, parse_boxes, parse_boxes_kept};
+    let work = crate::WorkLimit::default();
+    let mut kept = Walks::default();
+    let short = file(&[jp2_ftyp(), good_jp2h(), jp2c()]);
+    parse_boxes_kept(&short, &work, &mut kept).expect("parses");
+    let mut walks = Walks {
+        header: kept.header.take(),
+        ..Walks::default()
+    };
+    assert!(walks.header.is_some() && walks.before.is_none());
+    let long = file(&[
+        jp2_ftyp(),
+        good_jp2h(),
+        bx(b"colr", &[3, 0, 0]),
+        bx(b"xml ", &[0; 64]),
+        jp2c(),
+    ]);
+    let walked = parse_boxes_kept(&long, &work, &mut walks).expect("parses");
+    let once = parse_boxes(&long, &work).expect("parses");
+    assert_eq!(format!("{:?}", walked.header), format!("{:?}", once.header));
+    assert_eq!(
+        walked.header.colr().count(),
+        2,
+        "the misplaced `colr` is recorded"
+    );
 }
 
 /// The walks [`super::parse_boxes_kept`] keeps are for one `jp2c` box at

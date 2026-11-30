@@ -322,7 +322,7 @@ pub(crate) fn parse_boxes<'a>(
     bytes: &'a [u8],
     packet_work: &WorkLimit,
 ) -> std::result::Result<Jp2File<'a>, BoxFault> {
-    parse_boxes_kept(bytes, packet_work, &mut Walks::default())
+    parse_boxes_in(bytes, packet_work, &mut Walks::default(), false)
 }
 
 /// [`parse_boxes`], going on from where `walks` holds that the walks past
@@ -337,40 +337,75 @@ pub(crate) fn parse_boxes_kept<'a>(
     packet_work: &WorkLimit,
     walks: &mut Walks,
 ) -> std::result::Result<Jp2File<'a>, BoxFault> {
+    parse_boxes_in(bytes, packet_work, walks, true)
+}
+
+/// [`parse_boxes_kept`], keeping the records of the header boxes in `walks`
+/// only if `keep_records` is set: a parse whose walks are let go after it
+/// keeps none.
+fn parse_boxes_in<'a>(
+    bytes: &'a [u8],
+    packet_work: &WorkLimit,
+    walks: &mut Walks,
+    keep_records: bool,
+) -> std::result::Result<Jp2File<'a>, BoxFault> {
     let (mut boxes, file_type) = read_file_type(bytes)?;
     // Where the walks hold the metadata's lists of the boxes before the
     // codestream, only their count is checked, so none is kept: a call
     // allocates nothing for them. A walk whose `jp2c` start the walks were
     // not kept for reads them again, keeping them.
+    // The same holds for the records of the header boxes: where the walks
+    // hold them, the header boxes are walked and checked, and the records
+    // kept are taken in place of new ones.
     let mut kept = Kept {
         count_only: walks.before.is_some(),
+        records_kept: walks.header.is_some(),
         ..Kept::default()
     };
     let mut item = walk_to_codestream(&mut boxes, &mut kept)?;
-    if kept.count_only {
-        let start = bytes
+    let start = |boxes: &Boxes<'_>, item: &Jp2Box<'_>| {
+        bytes
             .len()
-            .checked_sub(boxes.rest().len() + item.payload.len());
-        if !start.is_some_and(|start| walks.keeps_for(start, bytes.len())) {
-            (boxes, _) = read_file_type(bytes)?;
-            kept = Kept::default();
-            item = walk_to_codestream(&mut boxes, &mut kept)?;
-        }
+            .checked_sub(boxes.rest().len() + item.payload.len())
+    };
+    if (kept.count_only || kept.records_kept)
+        && !start(&boxes, &item).is_some_and(|start| walks.keeps_for(start, bytes.len()))
+    {
+        (boxes, _) = read_file_type(bytes)?;
+        kept = Kept::default();
+        item = walk_to_codestream(&mut boxes, &mut kept)?;
     }
     let Kept {
         header,
         other,
         count,
+        records_kept,
         ..
     } = kept;
-    let Some(header) = header else {
+    let Some(mut header) = header else {
         return Err(no_jp2h().into());
     };
+    if records_kept {
+        let records = walks
+            .header
+            .as_ref()
+            .ok_or_else(|| Error::inconsistent("no header box records kept"))?;
+        header.adopt(records)?;
+    }
     color::check_bpcc(&header)?;
     let color = color::read(&header)?;
     let whole = boxes.last_was_whole();
+    let jp2c_start = start(&boxes, &item);
     let (codestream, rest, reads, end_walk) =
         locate_codestream(bytes, item.payload, boxes.rest(), packet_work, walks);
+    // The walks are kept for this `jp2c` start now, so they keep the records
+    // for the next walk to take, if they hold none.
+    if keep_records
+        && walks.header.is_none()
+        && jp2c_start.is_some_and(|start| walks.keeps_for(start, bytes.len()))
+    {
+        walks.header = Some(header.records());
+    }
     // Both walks after the codestream run to the end of the input, so each
     // starts where its bytes do.
     let from = |rest: &[u8]| bytes.len() - rest.len();
@@ -480,10 +515,17 @@ fn read_file_type(bytes: &[u8]) -> std::result::Result<(Boxes<'_>, FileTypeBox<'
 trait BeforeCodestream<'a> {
     /// Whether a `jp2h` box has been read.
     fn has_jp2h(&self) -> bool;
-    /// Read a `jp2h` box: the first, or a later one merged into it.
-    fn jp2h(&mut self, payload: &'a [u8]) -> std::result::Result<(), BoxFault>;
-    /// Take any other box before the codestream.
-    fn other(&mut self, item: Jp2Box<'a>);
+    /// Read a `jp2h` box, the first or a later one merged into it, whose
+    /// contents `payload` start at `at` of `input`.
+    fn jp2h(
+        &mut self,
+        input: &'a [u8],
+        at: usize,
+        payload: &'a [u8],
+    ) -> std::result::Result<(), BoxFault>;
+    /// Take any other box before the codestream, whose contents start at
+    /// `at` of the input.
+    fn other(&mut self, item: Jp2Box<'a>, at: usize);
 }
 
 /// What [`parse_boxes`] keeps of the boxes before the codestream.
@@ -493,6 +535,9 @@ struct Kept<'a> {
     other: Vec<Jp2Box<'a>>,
     /// Whether `other` is left empty, the boxes only counted.
     count_only: bool,
+    /// Whether the header boxes are walked and checked but not recorded,
+    /// as the walks hold the records of them ([`Walks::header`]).
+    records_kept: bool,
     /// How many boxes `other` holds, or would.
     count: usize,
     reported: Reported,
@@ -503,20 +548,25 @@ impl<'a> BeforeCodestream<'a> for Kept<'a> {
         self.header.is_some()
     }
 
-    fn jp2h(&mut self, payload: &'a [u8]) -> std::result::Result<(), BoxFault> {
+    fn jp2h(
+        &mut self,
+        input: &'a [u8],
+        at: usize,
+        payload: &'a [u8],
+    ) -> std::result::Result<(), BoxFault> {
         let merged = match self.header.take() {
-            None => Jp2Header::parse(payload),
-            Some(first) => first.merge(payload),
+            None => Jp2Header::parse(input, at, payload, !self.records_kept),
+            Some(first) => first.merge(at, payload),
         };
         self.header = Some(merged?);
         Ok(())
     }
 
-    fn other(&mut self, item: Jp2Box<'a>) {
+    fn other(&mut self, item: Jp2Box<'a>, at: usize) {
         let taken = self
             .header
             .as_mut()
-            .is_some_and(|header| header.add_misplaced(item));
+            .is_some_and(|header| header.add_misplaced(item, at));
         if !taken && self.reported.keeps(item.kind) {
             self.count += 1;
             if !self.count_only {
@@ -538,16 +588,22 @@ impl<'a> BeforeCodestream<'a> for FirstIhdr {
         self.0.is_some()
     }
 
-    fn jp2h(&mut self, payload: &'a [u8]) -> std::result::Result<(), BoxFault> {
+    fn jp2h(
+        &mut self,
+        input: &'a [u8],
+        at: usize,
+        payload: &'a [u8],
+    ) -> std::result::Result<(), BoxFault> {
+        // Only the `ihdr` is kept, so nothing is recorded.
         let read = match self.0 {
-            None => Jp2Header::parse(payload),
-            Some(ihdr) => Jp2Header::of_ihdr(ihdr).merge(payload),
+            None => Jp2Header::parse(input, at, payload, false),
+            Some(ihdr) => Jp2Header::of_ihdr(ihdr).merge(at, payload),
         };
         self.0 = Some(read?.ihdr);
         Ok(())
     }
 
-    fn other(&mut self, _: Jp2Box<'a>) {}
+    fn other(&mut self, _: Jp2Box<'a>, _: usize) {}
 }
 
 /// Walk the top-level boxes after the `ftyp` to the first `jp2c`, which it
@@ -578,13 +634,16 @@ fn walk_to_codestream<'a>(
         };
         open_ended = boxes.last_was_open_ended();
         open_read = open_ended && &item.kind == b"jp2h";
+        let at = boxes.payload_start(&item);
         match &item.kind {
-            b"jp2h" => kept.jp2h(item.payload).map_err(|fault| BoxFault {
-                open: fault.open && boxes.last_was_open_ended(),
-                ..fault
-            })?,
+            b"jp2h" => kept
+                .jp2h(boxes.data(), at, item.payload)
+                .map_err(|fault| BoxFault {
+                    open: fault.open && boxes.last_was_open_ended(),
+                    ..fault
+                })?,
             b"jp2c" => return Ok(item),
-            _ => kept.other(item),
+            _ => kept.other(item, at),
         }
     }
     // Every box read was whole, so the input ends between boxes: more may
@@ -777,6 +836,12 @@ pub(crate) struct Walks {
     /// while the codestream's end is not found) starts from a clone of
     /// these and reads only the boxes after the codestream.
     before: Option<Lists>,
+    /// The records of the header boxes the walk before the codestream
+    /// made: those in each `jp2h` and those misplaced after the first. The
+    /// boxes are the same for as long as the walks are kept, so a later walk
+    /// checks them and takes these in place of new records
+    /// ([`Jp2Header::adopt`]).
+    header: Option<header::Records>,
     /// The transforms the sRGB plans built from the file's ICC profile,
     /// which each read plans again ([`IccMemo`]).
     icc: IccMemo,

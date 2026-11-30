@@ -128,6 +128,17 @@ impl<'a> Boxes<'a> {
         self.pos
     }
 
+    /// Where the contents of `last`, the last box read, start in the data:
+    /// they end where the next box starts.
+    pub(crate) fn payload_start(&self, last: &Jp2Box<'_>) -> usize {
+        self.pos.saturating_sub(last.payload.len())
+    }
+
+    /// The data the boxes are in.
+    pub(crate) fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
     /// The bytes after the last box read, not yet walked.
     pub(crate) fn rest(&self) -> &'a [u8] {
         self.data.get(self.pos..).unwrap_or_default()

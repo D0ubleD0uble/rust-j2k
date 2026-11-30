@@ -222,12 +222,12 @@ impl State {
     /// The state after the decode, from the header boxes and whether the
     /// palette and channel definitions were skipped (`raw_channels`).
     fn after_decode(header: &Jp2Header<'_>, raw_channels: bool) -> Self {
-        let mapped = !header.cmap().is_empty();
+        let mapped = header.cmap().next().is_some();
         // The header's boxes have passed their checks, so the first `pclr`
         // parses; a palette with no `cmap` is dropped unless it was skipped.
         let palette = header
             .pclr()
-            .first()
+            .next()
             .and_then(|pclr| pclr.get(2))
             .filter(|_| mapped || raw_channels)
             .map(|&npc| usize::from(npc));
@@ -235,11 +235,10 @@ impl State {
             components: usize::from(header.ihdr.components),
             has_color: header
                 .colr()
-                .iter()
                 .any(|colr| matches!(colr.first(), Some(1 | 2))),
             mapped: palette.is_some() && mapped,
             palette,
-            channel_definitions: raw_channels && !header.cdef().is_empty(),
+            channel_definitions: raw_channels && header.cdef().next().is_some(),
         }
     }
 
@@ -1132,7 +1131,7 @@ mod tests {
         let ihdr = [
             0, 0, 0, 22, b'i', b'h', b'd', b'r', 0, 0, 0, 4, 0, 0, 0, 4, 0, 1, 7, 7, 0, 0,
         ];
-        let header = Jp2Header::parse(&ihdr).expect("an ihdr alone reads");
+        let header = Jp2Header::parse(&ihdr, 0, &ihdr, true).expect("an ihdr alone reads");
         let rest = [0u8; 16];
         let mut walk = AfterWalk::default();
         walk.unchecked.push((*b"colr", 8, 16));

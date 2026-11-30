@@ -779,6 +779,7 @@ impl Over {
 /// | `jp2::after::OpenRead` (in `jp2::AfterWalk`) | the box's start from the walk's start and its type `==`; length of its contents `<=`; dropped with the walk | The box has length 0, so it runs to the end of the input, and a longer input holds the same box with more bytes. A `jp2h` read whole up to a child reads the same there, and a `colr`, `pclr`, `cmap` or `cdef` that passed passes with any bytes appended. |
 /// | `jp2::Lists` (in `jp2::AfterWalk`) | dropped with the walk; how many boxes before the codestream and how many of the walk's records it holds `==` | The bytes fed only grow and the walk is kept for one start, so a longer input holds the same boxes before the codestream, the same header and the same boxes after it up to where the walk stood. Each call reads the records the walk made since, and the walk lets go of those the lists hold. A box of length 0 runs to the end of the input, so the header leaves it out and it is never kept. A debug build checks each payload it copies against the input. |
 /// | `jp2::Walks::before` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The lists as the boxes before the codestream left them, with the `ftyp` (`file_type`), the `colr` payloads and the palette, `cmap` and `cdef` (`layout`): those boxes are fixed once the `jp2c` box is found. A walk after the codestream that starts again, as each call does while the codestream's end is not found, starts its lists from a clone of these, which shares them, so it reads only the boxes after the codestream. While they are held, the walk before the codestream counts the boxes the metadata reports there and keeps no record of them; one that finds the `jp2c` box at another start reads them again. |
+/// | `jp2::Walks::header` (in [`jp2::Walks`]) | start of the `jp2c` box's contents `==`; length `<=`; dropped with the walks | The records of the header boxes in each `jp2h` and misplaced after the first, as a type and a range of the input each, which borrow nothing. The boxes before the codestream are fixed once the `jp2c` box is found, so a later walk checks them and shares these records in place of making new ones. Records past the end of the input are refused as `Error::Inconsistent`. |
 /// | `jp2::IccMemo` (in [`jp2::Walks`]) | the ICC profile's bytes `==`; the form read (gray or RGB) and the transform's format `==` | Reading a profile's curves and building a transform depend on the profile and the format alone. The checks that depend on the options run on each plan. A plan of another profile drops what is held. |
 ///
 /// [`MainKey`] checks the main header against a hash, and [`KeptCut`] checks
@@ -800,12 +801,15 @@ impl Over {
 /// - [`KeptFault`]: the walk's heap, up to 14 bytes a tile of the grid, and
 ///   the coding of each tile that later tile-parts restate with headers
 ///   that differ;
-/// - [`jp2::Walks`]: 2448 bytes and up to four error messages, and a
+/// - [`jp2::Walks`]: 2504 bytes and up to four error messages, and a
 ///   24-byte record for each box after the codestream that the metadata
 ///   reports, in a list that grows by doubling, until the lists below hold
-///   the box. Of any other box it holds nothing but, for a last box of
-///   length 0, a fixed record of where its read stopped
-///   (`jp2::after::OpenRead`), 152 of those 2448 bytes. Under
+///   the box. Of the header boxes before the codestream (`bpcc`, `colr`,
+///   `pclr`, `cmap`, `cdef` in or after `jp2h`, and `res ` in it), a
+///   24-byte record each, in blocks of 64 that never move once full
+///   (`jp2::Walks::header`). Of any other box it holds nothing but, for a last
+///   box of length 0, a fixed record of where its read stopped
+///   (`jp2::after::OpenRead`), 152 of those 2504 bytes. Under
 ///   `ColorOutput::Srgb` with an ICC profile, it also holds what the plan
 ///   read of the profile and built from it (`jp2::IccMemo`): the curves
 ///   read and a transform for each output format, at most three, of 50 to

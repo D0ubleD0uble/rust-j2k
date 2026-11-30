@@ -369,16 +369,18 @@ figure of 750 bytes is from #583's probes and is not isolated here.
 
 ### JP2 box records
 
-The JP2 box walk keeps a 24-byte record (a type and a slice of the input) for
-each top-level box before the codestream that the metadata reports (`xml `,
-`uuid`, `jp2i`, `uinf` and the first `rreq`), for each `jp2h` child it reads
-(`colr`, `bpcc`, `pclr`, `cmap`, `cdef`, `res `), and for each box after the
-codestream that the metadata reports (the same types as before it, `uuid`
+The JP2 box walk keeps a 24-byte record (a type and a slice or range of the
+input) for each top-level box before the codestream that the metadata reports
+(`xml `, `uuid`, `jp2i`, `uinf` and the first `rreq`), for each `jp2h` child it
+reads (`colr`, `bpcc`, `pclr`, `cmap`, `cdef`, `res `) and each box of those
+types but `res ` misplaced at the top level after `jp2h`, and for each box after
+the codestream that the metadata reports (the same types as before it, `uuid`
 only from 16 bytes of payload) or that OpenJPEG's walk there reads (`jP  `,
 `ftyp`, `jp2h`, `colr`, `bpcc`, `pclr`, `cmap` and `cdef`). Other boxes, before
 or after the codestream, are stepped over without a record: 16 MiB of 8-byte
 unknown boxes after the `jp2c` peaks at the baseline. The records are let go
-before any tile is read.
+before any tile is read, but for those of the header boxes before the
+codestream, which an `IncrementalDecoder` keeps (see below).
 
 The image's metadata keeps an entry for each `xml `, `uuid`, `jp2i`, `uinf`
 and `colr` box, through the decode and after it, with a copy of its payload (a
@@ -550,17 +552,26 @@ starts at the same place (`jp2::Walks::before`). While the codestream's end
 is not yet fed, the walk of the boxes after it starts again on each call,
 as the bytes it last read as boxes are now codestream; it starts from these
 lists, which it shares, and reads only the boxes after the codestream. A
-call still walks the boxes before the codestream to check them, but keeps
-no record of a box the metadata reports there, only a count. So a call
-costs about 9 ns and nothing allocated for each box at the top level before
-the codestream, plus the contents it checks (the `ftyp` codes, the
-`cdef`, `pclr` and `cmap` entries). Of the children of a `jp2h` it keeps a
-24-byte record each for the length of the call, in a list that grows by
-doubling, so a `jp2h` of many children costs about 10 bytes allocated for
-each byte of it on each call, freed when the call returns. Under
-`ColorOutput::Srgb`, the decoder also keeps what the plan read of an ICC
-profile and the transform it built (`jp2::IccMemo`), at most three
-transforms of 50 to 400 KB, so a later call builds none of them again.
+call still walks the boxes before the codestream to check them, but keeps no
+record of a box the metadata reports there, only a count. The first call also
+keeps a 24-byte record (12 on a 32-bit target) for each header box (`bpcc`,
+`colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it,
+in blocks of 64 (`jp2::Walks::header`): a type and a range of the input, which
+borrows nothing. A child of another type, such as `free`, gets none. A later
+call checks the header boxes and shares these records instead of making new
+ones. So a call costs about 9 ns and nothing allocated for each box at the top
+level before the codestream, about 11 to 13 ns for each header box, plus the
+contents it checks (the `ftyp` codes, the `cdef`, `pclr` and `cmap` entries).
+The decoder holds the records for as long as the walks: 24 bytes a record, at
+most 64 more for each block of 64 (its 16-byte header and up to two 24-byte
+slots of the table of blocks), and 128 bytes more, so at most 3.2 bytes for each
+byte of those boxes plus 128 bytes (an empty `res ` is 8 bytes). A full block
+never moves or grows, so no record is held twice, and the list needs no
+shrinking: 100000 `bpcc` children keep 2.47 MB, 2.75 bytes for each byte of
+them, and their first call peaks at 2.48 MB. Under `ColorOutput::Srgb`, the
+decoder also keeps what the plan read of an ICC profile and the transform it
+built (`jp2::IccMemo`), at most three transforms of 50 to 400 KB, so a later
+call builds none of them again.
 
 These were measured with the same program, on more shapes: the base file
 alone; with 100000 empty `xml ` boxes or 100000 empty `free` boxes before
@@ -577,7 +588,7 @@ time, over 200 calls: the time and the allocation of a call, and what the
 it kept the lists across a walk that starts again. The 1-minute load was
 about 1.
 
-| File | Later call before #786 | Later call, first #786 head | Later call now | Header holds before #786 | Header holds now |
+| File | Later call before #786 | Later call, first #786 head | Later call after #786 | Header holds before #786 | Header holds now |
 | ---- | ---------------------- | --------------------------- | -------------- | ------------------------ | ---------------- |
 | base (390 bytes) | 2.1 µs, 1172 bytes | 1.9 µs, 1092 bytes | 1.7 µs, 1052 bytes | 72 | 68 |
 | 100000 `xml ` (800 KB) | 6.4 ms, 7.1 MB | 6.6 ms, 7.1 MB | 0.89 ms, 1052 bytes | 72 | 68 |
@@ -586,6 +597,22 @@ about 1.
 | 16384 components | 1.9 ms, 2.4 MB | 1.5 ms, 2.0 MB | 1.5 ms, 2.0 MB | 327684 | 327680 |
 | header boxes, 3 columns | 1.8 ms, 4.5 MB | 0.37 ms, 29 KB | 0.34 ms, 1304 bytes | 1716318 | 98 |
 | header boxes, 255 columns | 2.8 ms, 7.7 MB | 0.39 ms, 58 KB | 0.36 ms, 31 KB | 2755566 | 6650 |
+
+Since #789 a later call makes no record of a header box. These were measured
+the same way, on the base file with each shape added, at a 1-minute load of
+about 1; the header holds what it did. "Before" is #786's merge (ad5db35).
+The time is that of the walk that checks the boxes, which both still run.
+
+| File | Later call before #789 | Later call now |
+| ---- | ---------------------- | -------------- |
+| base (390 bytes) | 1.5 µs, 1052 bytes | 1.5 µs, 892 bytes |
+| 50000 `colr` children (550 KB) | 0.63 ms, 5.2 MB (3.1 MB peak) | 0.55 ms, 892 bytes |
+| 100000 `bpcc` children (1.1 MB) | 1.10 ms, 6.3 MB (4.7 MB peak) | 1.07 ms, 892 bytes |
+| 100000 `free` children (800 KB) | 0.69 ms, 1052 bytes | 0.68 ms, 892 bytes |
+| 100000 `colr` after the `jp2h` (1.5 MB) | 1.54 ms, 10.5 MB (6.3 MB peak) | 1.26 ms, 892 bytes |
+| 100000 `jp2h` boxes (4.5 MB) | 3.95 ms, 10.5 MB (6.3 MB peak) | 3.49 ms, 892 bytes |
+| header boxes, 3 columns | 1304 bytes | 888 bytes |
+| header boxes, 255 columns | 30536 bytes | 30120 bytes |
 
 | Streaming, 200 calls | Before #786 | First #786 head | Now |
 | -------------------- | ----------- | --------------- | --- |

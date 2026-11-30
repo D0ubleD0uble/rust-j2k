@@ -129,6 +129,18 @@ impl<T> MetadataList<T> {
     }
 }
 
+impl<T> MetadataList<T> {
+    /// The items as the slices they are held in: each full block, then the
+    /// tail. Reading them this way costs no lookup for each item.
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = &[T]> {
+        let full = self.blocks.as_deref().unwrap_or_default();
+        full.iter()
+            .take(self.full)
+            .filter_map(|slot| slot.get().map(|block| &block[..]))
+            .chain(self.tail.as_deref())
+    }
+}
+
 impl<T: Clone> MetadataList<T> {
     /// This list with `items` after its own. The full blocks are shared with
     /// every list this one was cloned from, and only the tail, under
@@ -194,6 +206,7 @@ impl<T: Clone> MetadataList<T> {
 /// item: its tail is held as a `Vec` until [`finish`](Self::finish). The
 /// list's own tail is copied into it only at the first push, so a list with
 /// nothing pushed keeps its tail and costs nothing.
+#[derive(Clone)]
 pub(crate) struct Extender<T> {
     list: MetadataList<T>,
     tail: Vec<T>,
@@ -230,6 +243,21 @@ impl<T: Clone> Extender<T> {
             let block = core::mem::take(&mut self.tail);
             self.list.push_block(Arc::from(block));
         }
+    }
+
+    /// How many items the list holds with those pushed.
+    pub(crate) fn len(&self) -> usize {
+        self.list.len() + self.tail.len()
+    }
+
+    /// The items, as [`MetadataList::blocks`]: the list's, then those
+    /// pushed after its last full block. Before the first push the list
+    /// still holds its own tail and none is pushed; after it, the tail is
+    /// here.
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = &[T]> {
+        self.list
+            .blocks()
+            .chain(Some(&self.tail[..]).filter(|tail| !tail.is_empty()))
     }
 
     /// The list with the items pushed. With no room in the tail, nothing was
@@ -462,6 +490,18 @@ impl<T> core::iter::FusedIterator for MetadataListIter<'_, T> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list's blocks are its own, not those a clone extended past it
+    /// set in the table they share.
+    #[test]
+    fn the_blocks_of_a_list_stop_where_its_items_do() {
+        let mut list = MetadataList::default();
+        list.extend(0..64);
+        let mut longer = list.clone();
+        longer.extend(64..200);
+        assert!(list.blocks().flatten().copied().eq(0..64));
+        assert!(longer.blocks().flatten().copied().eq(0..200));
+    }
 
     /// A list extended in pieces holds every item in order, across blocks,
     /// and a clone taken before an extension keeps what it had.
