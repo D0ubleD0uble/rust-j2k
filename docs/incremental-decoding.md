@@ -462,21 +462,20 @@ finds where it ends is kept with it (`HeaderCache::end`), a few dozen bytes,
 over a change of options. What it keeps of the tiles is for one selected area
 and reduction, and a change of options drops it. The JP2 walks are kept from
 the first call on a JP2 file, a change of options included, for as long as the
-decoder lives: 2472 bytes (`size_of::<jp2::Walks>()`) and up to four error
-messages, the records of the header boxes (in a list that grows by doubling: at
-most 6 bytes for each byte of those boxes, or 96 bytes for a single one), plus
-the reported boxes in `jp2::Lists`. The walk lets go of the record of a box
-once the lists hold it. Each box is an entry of 24 bytes (40
-for a `uuid`, 56 for a `uinf`; on a 32-bit target 20, and 36 for both), a
-payload of up to 15 bytes inside it, and a longer payload's bytes in an
-allocation shared with the payloads read in the same call, behind a 16-byte
-header (8 on a 32-bit target). The first `rreq` is an entry for each of its
-features, 32 bytes for a standard one and 40 for a vendor one (24 and 36 on a
-32-bit target), with its masks held as payloads are, so it keeps at most about
-4.6 MiB more. The lists also keep the `ftyp` codes (4 bytes each), the
-`cdef` entries (10 bytes each) and the palette (4 bytes for each entry of a
-column, at most about 1 MiB more), read once by the first call that finds
-the `jp2c` box, as the boxes before it are then fixed. So the lists keep at
+decoder lives: 2504 bytes (`size_of::<jp2::Walks>()`) and up to four error
+messages, the records of the header boxes (in blocks of 64: at most 3.2 bytes
+for each byte of those boxes, plus 128 bytes), plus the reported boxes in
+`jp2::Lists`. The walk lets go of the record of a box once the lists hold it.
+Each box is an entry of 24 bytes (40 for a `uuid`, 56 for a `uinf`; on a 32-bit
+target 20, and 36 for both), a payload of up to 15 bytes inside it, and a longer
+payload's bytes in an allocation shared with the payloads read in the same call,
+behind a 16-byte header (8 on a 32-bit target). The first `rreq` is an entry for
+each of its features, 32 bytes for a standard one and 40 for a vendor one (24
+and 36 on a 32-bit target), with its masks held as payloads are, so it keeps at
+most about 4.6 MiB more. The lists also keep the `ftyp` codes (4 bytes each),
+the `cdef` entries (10 bytes each) and the palette (4 bytes for each entry of a
+column, at most about 1 MiB more), read once by the first call that finds the
+`jp2c` box, as the boxes before it are then fixed. So the lists keep at
 most about 3 bytes for each byte of the other boxes fed, whatever the pieces: a
 million 8-byte `xml ` boxes after the codestream keep 25.8 MB, 3.1 bytes for
 each byte of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a time;

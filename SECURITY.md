@@ -105,16 +105,16 @@ its calls, `header` also holds:
 - once a call has walked the tile-parts for the decode's error, that walk's
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
-- in a JP2 file, the walks past the boxes before the codestream, 2472 bytes
+- in a JP2 file, the walks past the boxes before the codestream, 2504 bytes
   and up to four error messages. Of a box after the codestream it holds
   nothing but, for a last box of length 0, a fixed record of where its read
-  stopped, 152 of those 2472 bytes, and, for a box the metadata reports, a
+  stopped, 152 of those 2504 bytes, and, for a box the metadata reports, a
   24-byte record until the box is in the lists below;
-- in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header
-  box (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before
-  the codestream, and for each `res ` in it, made once and shared by every
-  later call, in a list that grows by doubling: at most 6 bytes for each
-  byte of those boxes, or 96 bytes for a single one;
+- in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header box
+  (`bpcc`, `colr`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before the
+  codestream, and for each `res ` in it, made once and shared by every later
+  call, in blocks of 64 that never move once full: at most 3.2 bytes for each
+  byte of those boxes, plus 128 bytes;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
   header: an entry of 24 to 56 bytes (20 to 36 on a 32-bit target) and, for a
