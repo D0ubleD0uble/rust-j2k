@@ -1049,7 +1049,10 @@ fn the_walk_records_header_boxes_and_the_bytes_around_the_codestream() {
         (HEIGHT, WIDTH, COMPONENTS)
     );
     let first_colr = colr();
-    assert_eq!(header.colr().collect::<Vec<_>>(), vec![&first_colr[8..], &[3, 0, 0][..]]);
+    assert_eq!(
+        header.colr().collect::<Vec<_>>(),
+        vec![&first_colr[8..], &[3, 0, 0][..]]
+    );
     assert_eq!(header.bpcc(), vec![&[7, 7, 7][..]]);
     assert_eq!(header.res().collect::<Vec<_>>(), vec![&[1, 2][..]]);
     assert!(
@@ -1591,6 +1594,47 @@ fn default_labels_stop_at_the_color_spaces_count() {
             "{space:?}"
         );
     }
+}
+
+/// The records of the header boxes, those of every `jp2h` and those
+/// misplaced at the top level after the first, are made once: the walks
+/// keep them, shrunk to fit, and a later parse of the same input checks the
+/// boxes and shares them. A parse whose walks are let go keeps none.
+#[test]
+fn the_walks_keep_the_header_box_records_once() {
+    use super::{Walks, parse_boxes_in, parse_boxes_kept};
+    let bytes = file(&[
+        jp2_ftyp(),
+        bx(b"bpcc", &[7]),
+        jp2h(&[bx(b"res ", &[1, 2]), good_ihdr(), colr(), bx(b"zzzz", b"?")]),
+        bx(b"colr", &[3, 0, 0]),
+        bx(b"xml ", b"<a/>"),
+        jp2h(&[good_ihdr(), bx(b"bpcc", &[7, 7, 7])]),
+        bx(b"cdef", &[0, 0]),
+        jp2c(),
+    ]);
+    let work = crate::WorkLimit::default();
+    let mut walks = Walks::default();
+    let first = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+    // `res `, `colr`, the misplaced `colr`, the second `jp2h`'s `bpcc` and
+    // the misplaced `cdef`; the `bpcc` before the `jp2h` is not read.
+    let records = walks.header.clone().expect("the records are kept");
+    assert_eq!(records.len_and_capacity(), (5, 5));
+    assert!(records.shared_by(&first.header));
+    assert_eq!(first.header.ihdr_at, 1);
+    let shown = format!("{:?}", first.header);
+    walks.give_back(first);
+    for _ in 0..2 {
+        let again = parse_boxes_kept(&bytes, &work, &mut walks).expect("parses");
+        assert!(records.shared_by(&again.header));
+        assert_eq!(format!("{:?}", again.header), shown);
+        walks.give_back(again);
+    }
+
+    let mut walks = Walks::default();
+    let once = parse_boxes_in(&bytes, &work, &mut walks, false).expect("parses");
+    assert!(walks.header.is_none());
+    assert_eq!(format!("{:?}", once.header), shown);
 }
 
 /// The walks [`super::parse_boxes_kept`] keeps are for one `jp2c` box at

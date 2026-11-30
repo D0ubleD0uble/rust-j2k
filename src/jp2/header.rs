@@ -191,6 +191,24 @@ pub(crate) struct Records {
     end: usize,
 }
 
+#[cfg(test)]
+impl Records {
+    /// How many records there are, and the room their list holds.
+    pub(crate) fn len_and_capacity(&self) -> (usize, usize) {
+        self.children
+            .as_ref()
+            .map_or((0, 0), |children| (children.len(), children.capacity()))
+    }
+
+    /// Whether `header` shares these records' list.
+    pub(crate) fn shared_by(&self, header: &Jp2Header<'_>) -> bool {
+        match (&self.children, &header.children) {
+            (Some(kept), Some(held)) => Arc::ptr_eq(kept, held),
+            _ => false,
+        }
+    }
+}
+
 /// The JP2 Header box's contents: `ihdr` parsed, every other child it reads
 /// recorded in one list in the order OpenJPEG reads them. Repeats are kept
 /// too, so the code that reads a box can apply its own rule (the first
@@ -287,7 +305,11 @@ impl<'a> Jp2Header<'a> {
     /// the input, into this header. OpenJPEG merges a second `jp2h` this
     /// way: its `ihdr` is ignored and its other children are applied, so
     /// they are appended here and meet the same checks.
-    pub(crate) fn merge(self, at: usize, payload: &'a [u8]) -> core::result::Result<Self, BoxFault> {
+    pub(crate) fn merge(
+        self,
+        at: usize,
+        payload: &'a [u8],
+    ) -> core::result::Result<Self, BoxFault> {
         self.read(at, payload, true)
     }
 
@@ -322,8 +344,12 @@ impl<'a> Jp2Header<'a> {
     }
 
     /// The records, apart from the input, for a later walk to take
-    /// ([`adopt`](Self::adopt)), sharing the list.
-    pub(crate) fn records(&self) -> Records {
+    /// ([`adopt`](Self::adopt)). They are kept for as long as the walks
+    /// are, so the list is shrunk to fit first, and then shared.
+    pub(crate) fn records(&mut self) -> Records {
+        if let Some(children) = self.children.as_mut().and_then(Arc::get_mut) {
+            children.shrink_to_fit();
+        }
         Records {
             ihdr_at: self.ihdr_at,
             end: self

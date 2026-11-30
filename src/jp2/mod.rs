@@ -322,7 +322,7 @@ pub(crate) fn parse_boxes<'a>(
     bytes: &'a [u8],
     packet_work: &WorkLimit,
 ) -> std::result::Result<Jp2File<'a>, BoxFault> {
-    parse_boxes_kept(bytes, packet_work, &mut Walks::default())
+    parse_boxes_in(bytes, packet_work, &mut Walks::default(), false)
 }
 
 /// [`parse_boxes`], going on from where `walks` holds that the walks past
@@ -336,6 +336,18 @@ pub(crate) fn parse_boxes_kept<'a>(
     bytes: &'a [u8],
     packet_work: &WorkLimit,
     walks: &mut Walks,
+) -> std::result::Result<Jp2File<'a>, BoxFault> {
+    parse_boxes_in(bytes, packet_work, walks, true)
+}
+
+/// [`parse_boxes_kept`], keeping the records of the header boxes in `walks`
+/// only if `keep_records` is set: a parse whose walks are let go after it
+/// keeps none.
+fn parse_boxes_in<'a>(
+    bytes: &'a [u8],
+    packet_work: &WorkLimit,
+    walks: &mut Walks,
+    keep_records: bool,
 ) -> std::result::Result<Jp2File<'a>, BoxFault> {
     let (mut boxes, file_type) = read_file_type(bytes)?;
     // Where the walks hold the metadata's lists of the boxes before the
@@ -388,7 +400,10 @@ pub(crate) fn parse_boxes_kept<'a>(
         locate_codestream(bytes, item.payload, boxes.rest(), packet_work, walks);
     // The walks are kept for this `jp2c` start now, so they keep the records
     // for the next walk to take, if they hold none.
-    if walks.header.is_none() && jp2c_start.is_some_and(|start| walks.keeps_for(start, bytes.len())) {
+    if keep_records
+        && walks.header.is_none()
+        && jp2c_start.is_some_and(|start| walks.keeps_for(start, bytes.len()))
+    {
         walks.header = Some(header.records());
     }
     // Both walks after the codestream run to the end of the input, so each

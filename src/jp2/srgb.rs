@@ -1387,7 +1387,8 @@ mod memo_tests {
         let shared = first.clone();
         let built = memo.transform(&shared, &input, Format::Rgb8);
         memo.transform(&shared, &input, Format::Rgb8);
-        memo.input(&shared, Form::Rgb, || unreachable!("held")).unwrap();
+        memo.input(&shared, Form::Rgb, || unreachable!("held"))
+            .unwrap();
         assert_eq!(compared(), before, "a shared profile is not compared");
 
         let copy = Payload::copy_of(&first);

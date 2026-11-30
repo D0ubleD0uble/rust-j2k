@@ -214,6 +214,17 @@ fn every_header_box_is_read_once_and_shared() {
     // The header boxes are recorded once: a later call allocates what one
     // of a file with one `jp2h` does, 648 bytes measured.
     for (name, bytes) in many_header_boxes(10_000) {
+        let (_, once, _) = measure(|| drop(read_header(&bytes).unwrap()));
+        eprintln!("{name}: read_header allocated {once} bytes");
+        if name == "a jp2h of bpcc children" {
+            // A 24-byte record a box, in a list that grows by doubling to
+            // 16384 entries: 786432 bytes in all, and 2969 more for the
+            // rest. A read whose walks are let go keeps no shrunk copy.
+            assert!(
+                once < 786432 + (8 << 10),
+                "{name}: read_header allocated {once}"
+            );
+        }
         let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
         decoder.feed(&bytes);
         let first = decoder.header().unwrap().unwrap();
