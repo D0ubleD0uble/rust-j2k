@@ -565,7 +565,7 @@ the walk reads each `colr` as it meets it, and the `colr` list in
 `jp2::Walks::before` is the one copy kept. A later call shares these records
 instead of making new ones, and goes over them, about 0.5 ns each, but walks no
 box before the codestream and checks none of the contents again. The first call
-walks them at about 7.7 ns and nothing allocated for each box at the top level,
+walks them at about 8 ns and nothing allocated for each box at the top level,
 as `read_header` does. The decoder holds the records for as long as the walks:
 24 bytes a record, at most 64 more for each block of 64 (its 16-byte header and
 up to two 24-byte slots of the table of blocks), and 128 bytes more, so at most
@@ -692,7 +692,11 @@ box allocated 6.3 MB before #794, as it walked the boxes, and 328 bytes after
 (`tests/header_box_fault_repeat_alloc.rs`). To keep this, `jp2::Walks`
 grows by 8 bytes, to 2512, and holds a 184-byte record once a call has found
 the `jp2c` box, with one more error message when the first read of the
-palette, `cmap` or `cdef` found a fault.
+palette, `cmap` or `cdef` found a fault. The lists of the boxes the metadata
+reports before the codestream are built only once those three pass, so such
+a fault keeps none of them: fed the whole file with 100000 19-byte `xml `
+boxes, the decoder keeps 2984 bytes after the call, against 2728 before #794
+(`tests/header_box_fault_kept_alloc.rs`).
 
 ### Segment records
 

@@ -1612,7 +1612,7 @@ fn the_walks_keep_the_header_box_records_once() {
         bx(b"colr", &[3, 0, 0]),
         bx(b"xml ", b"<a/>"),
         jp2h(&[good_ihdr(), bx(b"bpcc", &[7, 7, 7])]),
-        bx(b"cdef", &[0, 0]),
+        bx(b"cdef", &[0, 1, 0, 0, 0, 0, 0, 1]),
         jp2c(),
     ]);
     let work = crate::WorkLimit::default();
@@ -1630,10 +1630,15 @@ fn the_walks_keep_the_header_box_records_once() {
     let colrs: Vec<&[u8]> = vec![&inside[8..], &[3, 0, 0]];
     assert_eq!(first.header.colr().collect::<Vec<_>>(), colrs);
     let shown = format!("{:?}", first.header);
+    // The first read whose palette, `cmap` and `cdef` pass builds the
+    // metadata's lists of the boxes before the codestream, `colr` included,
+    // so a later parse takes what the walk read and records no `colr`; what
+    // it reads of them is the same.
+    assert!(walks.before.is_none());
+    let kept = walks.reported(&first);
+    let fault = kept.layout_fault.expect("the walks keep what the walk read");
+    super::box_layout(&first, kept.lists, kept.before, fault).expect("the layout passes");
     walks.give_back(first);
-    // The first walk built the metadata's lists of the boxes before the
-    // codestream, `colr` included, so a later parse takes what it read and
-    // records no `colr`; what it reads of them is the same.
     assert!(
         walks
             .before

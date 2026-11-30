@@ -418,13 +418,12 @@ with the `ftyp`, the `colr` list, the palette and the `cdef`, are kept apart
 (`jp2::Walks::before`) for as long as the `jp2c` box starts at the same
 place, so the walk after the codestream, which starts
 again on each call while the codestream's end is not yet fed, starts from
-them and reads only the boxes after it. The walk of the boxes before the
-codestream runs on each call until one finds the `jp2c` box, with nothing
-allocated for them, about 8 ns a box at the top level; a call after it takes
-what that walk read (`jp2::Walks::walked`) and walks none of them. The
-first call keeps a 24-byte record for each header box (`bpcc`, `pclr`,
-`cmap`, `cdef`) in or after `jp2h`, and for each `res ` in it
-(`jp2::Walks::header`), which later calls share. A `colr` gets no record
+them and reads only the boxes after it. They are built once the palette,
+`cmap` and `cdef` pass, so a file at fault there keeps none of them. The walk
+of the boxes before the codestream allocates nothing for them and takes about
+8 ns a box at the top level. The first call keeps a 24-byte record for each
+header box (`bpcc`, `pclr`, `cmap`, `cdef`) in or after `jp2h`, and for each
+`res ` in it (`jp2::Walks::header`), which later calls share. A `colr` gets no record
 there: the walk reads each one as it meets it, and the `colr` list kept in
 `jp2::Walks::before` is all that holds them. Under `ColorOutput::Srgb`
 the decoder also keeps what the plan read of an ICC profile and the

@@ -367,6 +367,7 @@ fn parse_boxes_in<'a>(
     let whole = boxes.last_was_whole();
     let (codestream, rest, reads, end_walk) =
         locate_codestream(bytes, item.payload, boxes.rest(), packet_work, walks);
+    // Both walks after the codestream run to the end of the input, so each
     // starts where its bytes do.
     let from = |rest: &[u8]| bytes.len() - rest.len();
     // Both are ends of the file; the shorter starts later.
@@ -514,20 +515,13 @@ fn walk_before<'a>(
         };
         keep(walks, Ok(read));
     }
-    // The walks keep the records for a later walk to take, if they hold none,
-    // and what the metadata reports of these boxes, read once: none is read
-    // again from here, and a later read takes all it needs of them from the
-    // walks ([`Walks::walked_for`]). That read needs nothing from the
-    // codestream, and fails only on an internal inconsistency, which the
-    // metadata then meets itself.
+    // The walks keep the records for a later walk to take, if they hold none.
+    // What the metadata reports of these boxes is read once the palette,
+    // `cmap` and `cdef` pass ([`box_layout`]), so a file at fault there
+    // keeps none of it; a later read then takes all it needs of them from
+    // the walks ([`Walks::walked_for`]).
     if jp2c_start.is_some() && walks.header.is_none() {
         walks.header = Some(header.records());
-    }
-    if jp2c_start.is_some() && walks.before.is_none() {
-        let mut lists = Lists::default();
-        if read_boxes_before(&file_type, &header, &color, &other, count, &mut lists).is_ok() {
-            walks.before = Some(lists);
-        }
     }
     Ok(Before {
         file_type,
@@ -930,7 +924,9 @@ pub(crate) struct Walks {
     /// long as the walks are kept, for one `jp2c` start, so a walk after
     /// the codestream that starts again (its start moves with each feed
     /// while the codestream's end is not found) starts from a clone of
-    /// these and reads only the boxes after the codestream.
+    /// these and reads only the boxes after the codestream. They are built
+    /// once the palette, `cmap` and `cdef` pass ([`box_layout`]), so a file
+    /// at fault there keeps none of them.
     before: Option<Lists>,
     /// The records of the header boxes the walk before the codestream
     /// made: those in each `jp2h` and those misplaced after the first. The
@@ -1060,6 +1056,13 @@ impl Walks {
     ///   ([`Walks::before`]), and those records ([`Walks::header`]).
     fn walked_for<'a>(&self, bytes: &'a [u8]) -> Option<std::result::Result<Before<'a>, BoxFault>> {
         let walked = self.walked.as_ref()?;
+        // What the walk read depends only on `bytes[..walked.at]` and on the
+        // `jp2c` box there, which the type check and the sample cover. The
+        // checks of the length and of where the box's contents start are
+        // defense in depth, as for the main header ([`KeptMain`]): the bytes
+        // fed only grow, so neither can differ here.
+        //
+        // [`KeptMain`]: crate::pipeline::header::KeptMain
         if self.len > bytes.len() {
             return None;
         }
@@ -1078,7 +1081,12 @@ impl Walks {
             Ok(read) => read,
             Err(error) => return Some(Err(error.clone().into())),
         };
-        self.before.as_ref()?;
+        // The lists are built only once the palette, `cmap` and `cdef`
+        // pass. Where they faulted, [`box_layout`] gives that fault again
+        // before anything reads the lists, so the read goes on without them.
+        if walked.layout_fault.is_none() {
+            self.before.as_ref()?;
+        }
         let records = self.header.as_ref()?;
         let file_type = FileTypeBox::of_kept(&read.file_type, bytes)?;
         let scan = color::ColrScan::of_kept(&read.color, bytes)?;
@@ -1320,6 +1328,14 @@ pub(crate) fn box_layout(
     kept.layout = Some(layout.clone());
     if let Some(before) = before.as_mut().filter(|before| before.layout.is_none()) {
         before.layout = Some(layout.clone());
+    }
+    // The boxes before the codestream pass, so what the metadata reports of
+    // them is read now, once, and `before` keeps it for a later read, which
+    // walks none of them ([`Walks::walked_for`]). That read needs nothing
+    // from the codestream, and fails only on an internal inconsistency,
+    // which the metadata then meets itself.
+    if before.is_none() && kept.other.is_none() && read_before(file, kept).is_ok() {
+        *before = Some(kept.clone());
     }
     Ok(layout)
 }

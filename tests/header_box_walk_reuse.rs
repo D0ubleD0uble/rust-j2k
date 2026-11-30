@@ -143,6 +143,27 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
             "a jp2c box of length 0",
             file(&[header], &padding, &open, &[]),
         ),
+        // A `colr` after the codestream is checked against whether one with
+        // `METH` 1 or 2 came before it, which a later call takes from what
+        // the walk before the codestream read.
+        (
+            "a colr of METH 1 cut short after the codestream",
+            file(
+                &[header],
+                &padding,
+                &jp2c,
+                &[synth::bx(b"colr", &[1, 0, 0, 0])],
+            ),
+        ),
+        (
+            "a colr of METH 2 with no profile after the codestream",
+            file(
+                &[header],
+                &padding,
+                &jp2c,
+                &[synth::bx(b"colr", &[2, 0, 0])],
+            ),
+        ),
     ]
 }
 

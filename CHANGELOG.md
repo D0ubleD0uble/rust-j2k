@@ -301,7 +301,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there, a later call took 15.4 ms and now takes about 2.4 µs; with a `cmap`
   too short for its palette and 100000 `xml ` boxes, a repeat call allocated
   6.3 MB to give the error again, and now 328 bytes. The decoder holds 184
-  bytes more for it, and the walks 8 (#794).
+  bytes more for it, the walks 8, and one more error message where the
+  palette, `cmap` or `cdef` is at fault (#794).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.
