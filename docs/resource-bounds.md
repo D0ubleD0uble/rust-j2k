@@ -288,7 +288,8 @@ the samples, set the peak. The figure to plan on is 3.2 x 4n for the samples,
 plus about 0.8 GiB for one tile's records, plus up to about 65 bytes for each
 byte of input for [segment records](#segment-records), plus up to about 3.2
 bytes for each byte of JP2 metadata boxes and about 4.6 MiB more for the
-first `rreq` ([JP2 box records](#jp2-box-records)), plus the input. The measured peaks against `n` are in that section. An
+first `rreq` ([JP2 box records](#jp2-box-records)), plus the input. The
+measured peaks against `n` are in that section. An
 `IncrementalDecoder` can hold one decode's peak plus the packet walks it
 keeps, at most twice the image's samples plus twice the walk of the largest
 tile walked so far, plus up to twice the bytes fed. What to
@@ -758,11 +759,12 @@ whole, and each later header shares them and the lists of the boxes
 hold: an entry of 24 to 56 bytes a box, 20 to 36 on a 32-bit target, and a
 payload of over 15 bytes in an allocation shared with those read in the same
 call, behind a 16-byte header (8 on a 32-bit target); about 3 bytes at most
-for each byte of the boxes fed). A last box of length 0 runs to the end of the bytes fed, so each
-call reads it, but only as far as it has not been read: a `jp2h` there is read
-on from its last whole child, so each child is read once in all, and a `colr`,
-`pclr`, `cmap` or `cdef` that passed is not read again, as more bytes do not
-change its pass. Any other type there, and one of those four that has not
+for each byte of the boxes fed, and about 4.6 MiB more for the first `rreq`). A
+last box of length 0 runs to the end of the bytes fed, so each call reads it,
+but only as far as it has not been read: a `jp2h` there is read on from its
+last whole child, so each child is read once in all, and a `colr`, `pclr`,
+`cmap` or `cdef` that passed is not read again, as more bytes do not change its
+pass. Any other type there, and one of those four that has not
 passed, is checked on its first 258 bytes at most. Such a box of a type the
 metadata reports is left out of the header, as more bytes can still change it;
 `finish` and `refine` report it. Fed 4 KiB at a time, 16 MiB of a last `xml `,

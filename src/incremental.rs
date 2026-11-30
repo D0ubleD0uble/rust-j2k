@@ -515,13 +515,12 @@ impl IncrementalDecoder {
     /// for each byte of such boxes fed, whatever the pieces: a million 8-byte
     /// `xml ` boxes after the codestream keep 25.8 MB, 3.1 bytes for each byte
     /// of them, and a million of 9 bytes 2.7, fed 4 KiB or one box at a time.
-    /// The first `rreq` is kept as an entry of 32 bytes for each standard
-    /// feature and 40 for each vendor feature (24 and 36 on a 32-bit
-    /// target), with its masks held as payloads are: at most about 4.6 MiB
-    /// more, read once and shared the same way.
     /// Fed 4 KiB at a time, the 2049 calls on the 8-byte boxes take under one
-    /// read of the file in all. A call made while another thread is in one
-    /// reads from the start.
+    /// read of the file in all. The first `rreq` is kept as an entry of 32
+    /// bytes for each standard feature and 40 for each vendor feature (24 and
+    /// 36 on a 32-bit target), with its masks held as payloads are: at most
+    /// about 4.6 MiB more, read once and shared the same way. A call made
+    /// while another thread is in one reads from the start.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is

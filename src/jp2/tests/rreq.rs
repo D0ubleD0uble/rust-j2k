@@ -70,9 +70,11 @@ fn read(bytes: &[u8]) -> Option<ReaderRequirements> {
     decoded.reader_requirements
 }
 
+/// Every mask holds its own byte, so a mask taken from the wrong place
+/// fails: at 16 and 255 the masks share an allocation.
 #[test]
 fn a_well_formed_rreq_is_read_at_every_mask_length() {
-    for ml in [1, 2, 4, 8, 3, 0] {
+    for ml in [1, 2, 4, 8, 3, 0, 16, 255] {
         assert_eq!(
             read(&with_rreq(&[&payload(ml)])),
             Some(expected(ml)),

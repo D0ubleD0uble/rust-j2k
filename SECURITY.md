@@ -74,10 +74,10 @@ a conformant file (`COM` segments, a JP2 `xml ` box, bytes after `EOC`), and it
 compresses well: 67 MB of zeros gzips to 65 KB. Bound the input's size (step 1
 of [Running a decode service](#running-a-decode-service)).
 Past 64 MiB the worst-case peak is about 102 times that size, plus up to about
-3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB more for the
-first `rreq`, and, for an `IncrementalDecoder`, one decode's peak plus the packet walks it keeps and the
-bytes fed (see below). A one-tile 1 x 2^30 image followed by 128 MiB of zeros
-after `EOC` (134,283,241 bytes) decodes at the
+3.2 bytes for each byte of JP2 metadata boxes, about 4.6 MiB more for the first
+`rreq`, and, for an `IncrementalDecoder`, one decode's peak plus the packet
+walks it keeps and the bytes fed (see below). A one-tile 1 x 2^30 image
+followed by 128 MiB of zeros after `EOC` (134,283,241 bytes) decodes at the
 defaults (`strict` on) in 23.5 s with a peak RSS of 8.30 GiB, measured. The
 sample limit also sets how many code-blocks and precincts one tile may hold:
 one for each 512 and each 2048 samples it allows, and at least 2^20 and 2^18.

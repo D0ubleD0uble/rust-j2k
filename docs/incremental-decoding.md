@@ -459,11 +459,12 @@ header (8 on a 32-bit target). The first `rreq` is an entry for each of its
 features, 32 bytes for a standard one and 40 for a vendor one (24 and 36 on a
 32-bit target), with its masks held as payloads are, so it keeps at most about
 4.6 MiB more. So the lists keep at most about 3 bytes for each byte of the
-other boxes fed, whatever the pieces: a million 8-byte `xml ` boxes after the codestream
-keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9 bytes 2.7,
-fed 4 KiB or one box at a time; a million 24-byte `xml ` boxes keep 1.7 fed 4
-KiB at a time and 2.4 fed one box at a time (counted by a test allocator over
-the bytes fed, release build, at a 1-minute load of about 9). Each header
+other boxes fed, whatever the pieces: a million 8-byte `xml ` boxes after the
+codestream keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9
+bytes 2.7, fed 4 KiB or one box at a time; a million 24-byte `xml ` boxes keep
+1.7 fed 4 KiB at a time and 2.4 fed one box at a time (counted by a test
+allocator over the bytes fed, release build, at a 1-minute load of about 9).
+Each header
 returned shares the lists, and holds 48 bytes of its own for them. A call with
 nothing new fed peaks at 692 bytes allocated, with 2^17 + 319 boxes of each
 type kept, so that every list has blocks and a tail

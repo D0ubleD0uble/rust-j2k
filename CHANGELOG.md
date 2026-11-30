@@ -74,8 +74,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `UuidInfo::location`, `ColorSpecification::payload`, the profile in
   `ColorSpace::RestrictedIcc`, and the `rreq` masks:
   `ReaderRequirements::fully_understand` and `decode_completely`, and
-  `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload` derefs to `[u8]`, so slice methods
-  work as before, and it compares equal to a `[u8]`, `&[u8]`, `Vec<u8>` or
+  `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload`
+  derefs to `[u8]`, so slice methods work as before, and it compares equal
+  to a `[u8]`, `&[u8]`, `Vec<u8>` or
   byte array of the same bytes, either way round. Write `&payload[..]` where
   you passed a `&Vec<u8>`, and `payload.to_vec()` or `Vec::from(payload)`
   where you need one you own. Cloning a `Payload` shares its bytes. It has no
