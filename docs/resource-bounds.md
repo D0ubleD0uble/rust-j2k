@@ -440,7 +440,7 @@ share allocations, 2.7 and 1.8, as the arithmetic above gives with the lists'
 blocks. An empty box holds a little more than before #769: its entry is 24
 bytes either way, and the lists add the header of each block of 64 entries and
 the table of blocks, about 0.75 bytes an entry. For the same reason the `colr`
-boxes inside `jp2h` peak 1.1 to 1.6 MiB higher and hold 1.2 to 1.3 MiB more
+boxes inside `jp2h` peak 1.4 to 1.6 MiB higher and hold 1.2 to 1.3 MiB more
 than before #780, about 0.9 bytes an entry, when their entries were in one
 `Vec` of the exact size. A box with a payload of a few
 bytes holds less, as it takes no heap block of its own. A decode whose peak is
