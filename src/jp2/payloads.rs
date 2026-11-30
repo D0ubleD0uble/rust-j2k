@@ -5,9 +5,11 @@
 
 use std::sync::Arc;
 
+use super::layout::BoxLayout;
 use super::list::MetadataList;
 use super::metadata::{
-    ColorSpecification, IprBox, Payload, ReaderRequirements, UuidBox, UuidInfo, WHOLE, XmlBox,
+    ColorSpecification, FileType, IprBox, Payload, ReaderRequirements, UuidBox, UuidInfo, WHOLE,
+    XmlBox,
 };
 
 /// What a read builds the metadata's [`Payload`]s with. The read runs twice
@@ -158,6 +160,11 @@ pub(crate) struct Lists {
     /// The header's `colr` specifications, and which one holds the ICC
     /// profile the color space is, once read.
     pub(crate) colr: Option<(MetadataList<ColorSpecification>, Option<usize>)>,
+    /// The `ftyp` box's fields, once read.
+    pub(crate) file_type: Option<FileType>,
+    /// The header's palette and channel definition boxes, once read
+    /// ([`box_layout`](super::box_layout)).
+    pub(crate) layout: Option<BoxLayout>,
 }
 
 #[cfg(test)]

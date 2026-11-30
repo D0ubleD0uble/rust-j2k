@@ -96,7 +96,8 @@ pub(crate) use after::EndWalk;
 use boxes::{AfterWalk, BoxList, Boxes, Jp2Box, type_name, walk_after_codestream_kept};
 use channels::ChannelPlan;
 pub(crate) use header::is_jph;
-use header::{Jp2Header, check_file_type};
+use header::{FileTypeBox, Jp2Header, check_file_type};
+pub(crate) use layout::BoxLayout;
 use palette::PalettePlan;
 pub(crate) use srgb::SrgbPlan;
 
@@ -121,8 +122,8 @@ pub(crate) fn looks_like_jp2(bytes: &[u8]) -> bool {
 /// A JP2 file's boxes up to and including its first `jp2c`.
 #[derive(Debug, Clone)]
 pub(crate) struct Jp2File<'a> {
-    /// The `ftyp` box's fields.
-    pub(crate) file_type: FileType,
+    /// The `ftyp` box's fields, its compatibility list left in the input.
+    pub(crate) file_type: FileTypeBox<'a>,
     /// The `jp2h` contents, merged over every `jp2h` box and every header box
     /// misplaced at the top level after the first `jp2h`.
     pub(crate) header: Jp2Header<'a>,
@@ -396,7 +397,7 @@ pub(crate) fn parse_boxes_kept<'a>(
 /// Read the signature box and the `ftyp` box after it, for
 /// [`parse_boxes`] and [`BoxesCut::start`]. Returns the walk of the
 /// top-level boxes, just past the `ftyp`.
-fn read_file_type(bytes: &[u8]) -> std::result::Result<(Boxes<'_>, FileType), BoxFault> {
+fn read_file_type(bytes: &[u8]) -> std::result::Result<(Boxes<'_>, FileTypeBox<'_>), BoxFault> {
     if SIGNATURE.starts_with(bytes) && bytes.len() < SIGNATURE.len() {
         return Err(Error::incomplete("the input ends inside the JP2 signature box").into());
     }
@@ -940,13 +941,22 @@ fn probe_packets(codestream: &[u8], tile: u16, packet_work: &WorkLimit) -> (bool
     (ends, meter.spent())
 }
 
-/// Check the layout of the file's palette and channel definition boxes
-/// (`pclr`, `cmap` and `cdef`), which needs nothing from the codestream: how
-/// many there are, their order and their payloads. OpenJPEG refuses these as
-/// it reads `jp2h`, before the codestream. What the boxes say about the
-/// components is checked with the plans.
-pub(crate) fn check_box_layout(file: &Jp2File<'_>) -> Result<()> {
-    layout::read(&file.header, is_jph(&file.file_type)).map(drop)
+/// Read the file's palette and channel definition boxes (`pclr`, `cmap` and
+/// `cdef`) and check their layout, which needs nothing from the codestream:
+/// how many there are, their order and their payloads. OpenJPEG refuses
+/// these as it reads `jp2h`, before the codestream. What the boxes say about
+/// the components is checked with the plans ([`ChannelPlans::plan`]).
+///
+/// `kept` holds what an earlier read of the same input read of them
+/// ([`Lists`]): the boxes are before the codestream, so a longer input holds
+/// the same ones, and they are read once and shared from there.
+pub(crate) fn box_layout(file: &Jp2File<'_>, kept: &mut Lists) -> Result<BoxLayout> {
+    if let Some(layout) = &kept.layout {
+        return Ok(layout.clone());
+    }
+    let layout = layout::read(&file.header, is_jph(&file.file_type))?;
+    kept.layout = Some(layout.clone());
+    Ok(layout)
 }
 
 /// Hold `ihdr` to the codestream: `HEIGHT` and `WIDTH` must equal the SIZ image
@@ -972,8 +982,9 @@ pub(crate) fn check_against_siz(header: &Jp2Header<'_>, siz: &Siz) -> Result<()>
 pub(crate) struct ChannelPlans {
     palette: PalettePlan,
     channels: ChannelPlan,
-    /// The `cdef` entries as written, when the file has a `cdef`.
-    definitions: Option<Vec<ChannelDefinitionEntry>>,
+    /// The `cdef` entries as written, when the file has a `cdef`, shared
+    /// with the [`BoxLayout`] they were read into.
+    definitions: Option<MetadataList<ChannelDefinitionEntry>>,
 }
 
 impl ChannelPlans {
@@ -981,26 +992,24 @@ impl ChannelPlans {
     /// holding a palette's expanded channels to `cap` samples. `siz` is the
     /// codestream's SIZ with its image area cut to what the decode returns
     /// (the selection's area), as the expansion covers only that.
-    /// The box layout is read first ([`layout::read`]), so its first fault in
-    /// file order is the one reported, as OpenJPEG reads the boxes. `jph`
-    /// says whether the file is a JPH file ([`is_jph`]).
+    /// `layout` is the boxes as [`box_layout`] read them, which checked
+    /// their layout first, so its first fault in file order is the one
+    /// reported, as OpenJPEG reads the boxes. The plans share the boxes
+    /// with it.
     pub(crate) fn plan(
-        header: &Jp2Header<'_>,
+        layout: &BoxLayout,
         siz: &Siz,
         reduction: u8,
         cap: crate::samples::Cap,
         raw_channels: bool,
-        jph: bool,
     ) -> Result<Self> {
-        let layout = layout::read(header, jph)?;
-        let palette = palette::plan(layout.palette, siz, reduction, cap, raw_channels)?;
-        let count = palette.output_channels(siz, reduction).len();
-        let definitions = layout.cdef.as_deref().map(channels::definitions);
-        let channels = channels::plan(layout.cdef, count, raw_channels)?;
+        let palette = palette::plan(layout.palette.as_ref(), siz, reduction, cap, raw_channels)?;
+        let count = palette.output_count(siz);
+        let channels = channels::plan(layout.cdef.as_ref(), count, raw_channels)?;
         Ok(ChannelPlans {
             palette,
             channels,
-            definitions,
+            definitions: layout.cdef.clone(),
         })
     }
 
@@ -1023,20 +1032,19 @@ impl ChannelPlans {
 /// relabel them. `siz` is the codestream's.
 ///
 /// `kept` is what an earlier read of the same input, no longer than this
-/// one, reported from the same walk after the codestream ([`Lists`]):
-/// its lists are shared, and only the boxes the walk recorded since are
-/// read, then kept there too. With `open_last` off, a last box of length 0
-/// after the codestream, whose contents grow with the input, is left out;
-/// with it on, it is reported after the kept lists, and not kept.
+/// one, reported from the same walk after the codestream ([`Lists`]), or
+/// empty: its lists are shared, and only the boxes the walk recorded since
+/// are read, then kept there too, as are the `ftyp` and the `colr` boxes,
+/// read once. With `open_last` off, a last box of length 0 after the
+/// codestream, whose contents grow with the input, is left out; with it on,
+/// it is reported after the kept lists, and not kept.
 pub(crate) fn metadata(
     file: &Jp2File<'_>,
     plans: &ChannelPlans,
     siz: &Siz,
-    kept: Option<&mut Lists>,
+    kept: &mut Lists,
     open_last: bool,
 ) -> Result<Jp2Metadata> {
-    let mut fresh = Lists::default();
-    let kept = kept.unwrap_or(&mut fresh);
     let after = file.after_box();
     if kept.other.is_some_and(|other| other != file.other.len()) {
         return Err(Error::inconsistent(
@@ -1097,7 +1105,7 @@ pub(crate) fn metadata(
     };
     let ihdr = &file.header.ihdr;
     let mut metadata = Jp2Metadata {
-        channels: color_channels(plans.outputs(siz, 0)?.len(), &color)?,
+        channels: color_channels(plans.palette.output_count(siz), &color)?,
         color,
         palette_applied: false,
         palette: None,
@@ -1114,7 +1122,11 @@ pub(crate) fn metadata(
             ipr_flag: ihdr.ipr,
         },
         color_specifications,
-        file_type: file.file_type.clone(),
+        // A clone shares the compatibility list.
+        file_type: kept
+            .file_type
+            .get_or_insert_with(|| file.file_type.to_metadata())
+            .clone(),
         // A clone shares the masks and the lists.
         reader_requirements: kept.rreq.clone().flatten().or(open.rreq),
     };
@@ -1197,7 +1209,7 @@ fn passthrough<'a>(
                 }
             }
             b"uinf" => {
-                let info = uuid_info::parse(item.payload, |location| copier.copy(location));
+                let info = uuid_info::parse(item.payload, keeps, |location| copier.copy(location));
                 if let Some(info) = info.filter(|_| keeps) {
                     out.uuid_info.push(info);
                 }

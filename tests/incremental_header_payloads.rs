@@ -461,3 +461,100 @@ fn header_shares_the_rreq_across_calls() {
         );
     }
 }
+
+/// A JP2 file whose `ftyp` lists 70 codes, whose `jp2h` holds a palette of
+/// 70 entries by 3 columns with its `cmap` and a `cdef` of 70 entries, and
+/// with a `uinf` of 70 UUIDs before the codestream and another after it.
+fn header_boxes_file() -> Vec<u8> {
+    let codestream = codestream();
+    let mut ftyp = b"jp2 \0\0\0\0".to_vec();
+    for code in 0..70u32 {
+        ftyp.extend(if code == 0 {
+            *b"jp2 "
+        } else {
+            code.to_be_bytes()
+        });
+    }
+    let mut pclr = 70u16.to_be_bytes().to_vec();
+    pclr.extend([3, 7, 7, 7]);
+    pclr.extend((0..210).map(|v| v as u8));
+    let cmap = [0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 2];
+    let cdef: Vec<_> = (0..70).map(|i| (i % 3, 0, i % 3 + 1)).collect();
+    let uinf = |fill: u8| {
+        let mut ulst = 70u16.to_be_bytes().to_vec();
+        for id in 0..70 {
+            ulst.extend([id ^ fill; 16]);
+        }
+        let url = synth::bx(b"url ", b"\0\0\0\0x\0");
+        synth::bx(b"uinf", &[synth::bx(b"ulst", &ulst), url].concat())
+    };
+    let bytes = synth::jp2_file(
+        &[
+            synth::ihdr_for(&codestream),
+            synth::bx(b"colr", &synth::colr_enum(16)),
+            synth::bx(b"pclr", &pclr),
+            synth::bx(b"cmap", &cmap),
+            synth::cdef(&cdef),
+        ],
+        &[uinf(0)],
+        &codestream,
+        &[uinf(0xFF)],
+    );
+    let standard = synth::JP2_SIGNATURE.len() + synth::ftyp_jp2().len();
+    [
+        &synth::JP2_SIGNATURE[..],
+        &synth::bx(b"ftyp", &ftyp),
+        &bytes[standard..],
+    ]
+    .concat()
+}
+
+/// The `ftyp`, the palette, the `cdef` and the UUIDs of each `uinf` are
+/// read once: a later call, and a call on more bytes, share their entries,
+/// over more than one block of them, with the palette applied and not.
+#[test]
+fn header_shares_the_header_boxes_across_calls() {
+    let bytes = header_boxes_file();
+    for raw in [false, true] {
+        let options = DecodeOptions::default().with_raw_channels(raw);
+        let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+        decoder.feed(&bytes);
+        let first = header_of(&decoder).jp2.unwrap();
+        let again = header_of(&decoder).jp2.unwrap();
+        decoder.feed(&reported(b"more").concat());
+        let longer = header_of(&decoder).jp2.unwrap();
+        assert_eq!(longer.xml.len(), 1, "raw {raw}");
+        assert_eq!(first.palette_applied, !raw);
+        let addresses = |jp2: &Jp2Metadata| -> Vec<*const u8> {
+            let palette = jp2.palette.as_ref().expect("a palette");
+            let cdef = jp2.channel_definitions.as_ref().expect("a cdef");
+            let mut out: Vec<*const u8> = vec![
+                palette.columns().as_ptr().cast(),
+                palette.entry(0).unwrap().as_ptr().cast(),
+                palette.entry(69).unwrap().as_ptr().cast(),
+            ];
+            for at in [0, 69] {
+                out.push(core::ptr::from_ref(&jp2.file_type.compatibility[at]).cast());
+                out.push(core::ptr::from_ref(&cdef[at]).cast());
+                for info in jp2.uuid_info.iter().take(2) {
+                    out.push(core::ptr::from_ref(&info.ids[at]).cast());
+                }
+            }
+            out
+        };
+        assert_eq!(addresses(&first).len(), 11, "raw {raw}");
+        assert_eq!(addresses(&again), addresses(&first), "raw {raw}");
+        assert_eq!(addresses(&longer), addresses(&first), "raw {raw}");
+        assert_eq!(first.file_type.compatibility[69], 69u32.to_be_bytes());
+        assert_eq!(first.channel_definitions.as_ref().unwrap().len(), 70);
+        let palette = first.palette.as_ref().unwrap();
+        assert_eq!(palette.entry(69), Some(&[207, 208, 209][..]));
+        assert_eq!(first.uuid_info[1].ids[69], [69 ^ 0xFF; 16]);
+        assert_eq!(again, first, "raw {raw}");
+        assert_eq!(
+            read_header_with(&bytes, &options).unwrap().jp2.unwrap(),
+            first,
+            "raw {raw}"
+        );
+    }
+}

@@ -1682,7 +1682,10 @@ fn read_jp2_file<'a>(
     reported: Option<&mut jp2::Lists>,
     open_last: bool,
 ) -> std::result::Result<Jp2Prefix<'a>, jp2::BoxFault> {
-    jp2::check_box_layout(file)?;
+    // A one-shot read keeps what it reads for itself alone.
+    let mut fresh = jp2::Lists::default();
+    let kept = reported.unwrap_or(&mut fresh);
+    let layout = jp2::box_layout(file, kept)?;
     let parsed = match cut {
         Some(cut) => {
             // The boxes before the codestream are read and pass, and more
@@ -1745,12 +1748,11 @@ fn read_jp2_file<'a>(
     let raw_channels = options.raw_channels || options.components.is_some();
     // A palette expands the area the decode returns.
     let plans = jp2::ChannelPlans::plan(
-        &file.header,
+        &layout,
         &selection.area,
         options.resolution_reduction,
         cap,
         raw_channels,
-        jp2::is_jph(&file.file_type),
     )?;
     let mut held = match jp2::check_after_codestream(file, raw_channels) {
         Err(fault) if streamed && fault.open => Some(fault.error),
@@ -1759,7 +1761,7 @@ fn read_jp2_file<'a>(
             None
         }
     };
-    let mut metadata = jp2::metadata(file, &plans, siz, reported, open_last)?;
+    let mut metadata = jp2::metadata(file, &plans, siz, kept, open_last)?;
     if selection.subset {
         metadata.channels = pick(metadata.channels, &selection.order);
     }

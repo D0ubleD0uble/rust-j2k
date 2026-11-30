@@ -36,6 +36,7 @@
 //! [`ChannelPlan::apply`] then reorders the channels the palette step built,
 //! and [`ChannelPlan::describe`] labels them.
 
+use super::list::{Extender, MetadataList};
 use super::metadata::{
     Association, ChannelDefinition, ChannelDefinitionEntry, ChannelType, Jp2Metadata,
 };
@@ -49,7 +50,7 @@ const APPLICATION_DEFINED: u16 = 3;
 
 /// One `cdef` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Entry {
+struct Entry {
     /// `Cn`: the channel the entry describes.
     channel: u16,
     /// `Typ`.
@@ -61,16 +62,6 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    /// The color position this entry moves its channel to: `Asoc - 1` for a
-    /// color channel associated with a color. `None` when the entry moves
-    /// nothing (another type, `Asoc` 0 or 65535).
-    fn target(self) -> Option<usize> {
-        match (self.kind, self.association) {
-            (0, 1..=65534) => Some(usize::from(self.association) - 1),
-            _ => None,
-        }
-    }
-
     /// Whether the entry is an application-defined channel: `Typ` 3 in a
     /// JPH file, whose `Asoc` the application gives meaning to. Elsewhere
     /// `Typ` 3 is a reserved value.
@@ -98,9 +89,9 @@ impl Entry {
     }
 }
 
-/// Parse a `cdef` payload into its entries, for a JPH file when `jph`. The
-/// length is checked before anything is allocated.
-pub(super) fn parse(payload: &[u8], jph: bool) -> Result<Vec<Entry>> {
+/// The entries of a `cdef` payload, for a JPH file when `jph`. The length
+/// is checked before anything is read, and nothing is allocated.
+fn entries_of(payload: &[u8], jph: bool) -> Result<impl Iterator<Item = Entry> + '_> {
     let &[n0, n1, ref body @ ..] = payload else {
         return Err(Error::file_format(format!(
             "the `cdef` box holds {} bytes, fewer than its 2-byte count",
@@ -122,31 +113,45 @@ pub(super) fn parse(payload: &[u8], jph: bool) -> Result<Vec<Entry>> {
             body.len()
         )));
     };
-    Ok(entries
-        .chunks_exact(ENTRY_BYTES)
-        .map(|e| Entry {
-            channel: u16::from_be_bytes([e[0], e[1]]),
-            kind: u16::from_be_bytes([e[2], e[3]]),
-            association: u16::from_be_bytes([e[4], e[5]]),
-            jph,
-        })
-        .collect())
+    Ok(entries.chunks_exact(ENTRY_BYTES).map(move |e| Entry {
+        channel: u16::from_be_bytes([e[0], e[1]]),
+        kind: u16::from_be_bytes([e[2], e[3]]),
+        association: u16::from_be_bytes([e[4], e[5]]),
+        jph,
+    }))
 }
 
-/// The file's `cdef` entries as written, for the metadata.
-pub(super) fn definitions(entries: &[Entry]) -> Vec<ChannelDefinitionEntry> {
-    entries
-        .iter()
-        .map(|e| ChannelDefinitionEntry {
-            channel: e.channel,
-            definition: e.definition(),
-        })
-        .collect()
+/// Read a `cdef` payload into its entries as the metadata reports them, for
+/// a JPH file when `jph`. The length is checked before anything is
+/// allocated. The plans read the same list, so the box is read once.
+pub(super) fn parse(payload: &[u8], jph: bool) -> Result<MetadataList<ChannelDefinitionEntry>> {
+    let mut list = Extender::default();
+    for entry in entries_of(payload, jph)? {
+        list.push(ChannelDefinitionEntry {
+            channel: entry.channel,
+            definition: entry.definition(),
+        });
+    }
+    Ok(list.finish())
 }
 
-/// Check a `cdef` payload's layout only, as OpenJPEG reads the box.
+/// Check a `cdef` payload's layout only, as OpenJPEG reads the box. Nothing
+/// is allocated.
 pub(super) fn check_layout(payload: &[u8]) -> Result<()> {
-    parse(payload, false).map(|_| ())
+    entries_of(payload, false).map(drop)
+}
+
+/// The color position an entry moves its channel to: `Asoc - 1` for a color
+/// channel associated with a color (`Typ` 0, `Asoc` 1 to 65534). `None` when
+/// the entry moves nothing (another type, `Asoc` 0 or 65535).
+fn target(entry: &ChannelDefinitionEntry) -> Option<usize> {
+    match entry.definition {
+        ChannelDefinition {
+            kind: ChannelType::Color,
+            association: Association::Color(n),
+        } => Some(usize::from(n) - 1),
+        _ => None,
+    }
 }
 
 /// What the `cdef` box does to the file's channels. Computed before any tile
@@ -173,7 +178,7 @@ pub(crate) enum ChannelPlan {
 /// the entries say, as OpenJPEG does with its "ignore palette and channel
 /// definitions" flag.
 pub(crate) fn plan(
-    entries: Option<Vec<Entry>>,
+    entries: Option<&MetadataList<ChannelDefinitionEntry>>,
     channels: usize,
     raw_channels: bool,
 ) -> Result<ChannelPlan> {
@@ -183,15 +188,15 @@ pub(crate) fn plan(
     if raw_channels {
         return Ok(ChannelPlan::None);
     }
-    check(&entries, channels)?;
-    Ok(place(&entries, channels))
+    check(entries, channels)?;
+    Ok(place(entries, channels))
 }
 
 /// Check the entries against the channel count as `opj_jp2_check_color` does:
 /// each entry's `Cn` and `Asoc - 1` in range, then every channel named. The
 /// `Asoc` of an application-defined channel is not a color and is not
 /// checked.
-fn check(entries: &[Entry], channels: usize) -> Result<()> {
+fn check(entries: &MetadataList<ChannelDefinitionEntry>, channels: usize) -> Result<()> {
     for (i, entry) in entries.iter().enumerate() {
         if usize::from(entry.channel) >= channels {
             return Err(Error::file_format(format!(
@@ -199,19 +204,20 @@ fn check(entries: &[Entry], channels: usize) -> Result<()> {
                 entry.channel
             )));
         }
-        if !entry.application_defined()
-            && !matches!(entry.association, 0 | 65535)
-            && usize::from(entry.association) > channels
-        {
-            return Err(Error::file_format(format!(
-                "`cdef` entry {i} associates channel {} with color {}, but the file has \
-                 {channels} channels",
-                entry.channel, entry.association
-            )));
+        // `Asoc` 0 and 65535 are not colors, nor is an application-defined
+        // channel's.
+        if let Association::Color(color) = entry.definition.association {
+            if usize::from(color) > channels {
+                return Err(Error::file_format(format!(
+                    "`cdef` entry {i} associates channel {} with color {color}, but the file \
+                     has {channels} channels",
+                    entry.channel
+                )));
+            }
         }
     }
     let mut named = vec![false; channels];
-    for entry in entries {
+    for entry in entries.iter() {
         // In range: checked above.
         if let Some(slot) = named.get_mut(usize::from(entry.channel)) {
             *slot = true;
@@ -227,7 +233,7 @@ fn check(entries: &[Entry], channels: usize) -> Result<()> {
 
 /// Run OpenJPEG's placement over checked entries: each color entry swaps its
 /// channel to `Asoc - 1`, and later entries follow their channels.
-fn place(entries: &[Entry], channels: usize) -> ChannelPlan {
+fn place(entries: &MetadataList<ChannelDefinitionEntry>, channels: usize) -> ChannelPlan {
     // `order[p]` is the input channel at position `p`; `position[c]` is where
     // input channel `c` is now.
     let mut order: Vec<usize> = (0..channels).collect();
@@ -241,10 +247,10 @@ fn place(entries: &[Entry], channels: usize) -> ChannelPlan {
         };
         channels
     ];
-    for entry in entries {
+    for entry in entries.iter() {
         let channel = usize::from(entry.channel);
-        labels[channel] = entry.definition();
-        let Some(target) = entry.target() else {
+        labels[channel] = entry.definition;
+        let Some(target) = target(entry) else {
             continue;
         };
         let from = position[channel];
@@ -297,17 +303,20 @@ mod tests {
     use super::*;
     use crate::Component;
 
+    /// Entries of a JPH file when `jph`, and of a JP2 file otherwise.
+    fn entries_in(triples: &[(u16, u16, u16)], jph: bool) -> MetadataList<ChannelDefinitionEntry> {
+        let mut payload = u16::try_from(triples.len()).unwrap().to_be_bytes().to_vec();
+        for &(channel, kind, association) in triples {
+            for field in [channel, kind, association] {
+                payload.extend(field.to_be_bytes());
+            }
+        }
+        parse(&payload, jph).unwrap()
+    }
+
     /// Entries of a JPH file.
-    fn entries(triples: &[(u16, u16, u16)]) -> Vec<Entry> {
-        triples
-            .iter()
-            .map(|&(channel, kind, association)| Entry {
-                channel,
-                kind,
-                association,
-                jph: true,
-            })
-            .collect()
+    fn entries(triples: &[(u16, u16, u16)]) -> MetadataList<ChannelDefinitionEntry> {
+        entries_in(triples, true)
     }
 
     /// The order `place` gives, which is the same in a JPH file and in a JP2
@@ -316,10 +325,7 @@ mod tests {
         let orders: Vec<Vec<usize>> = [true, false]
             .into_iter()
             .map(|jph| {
-                let entries: Vec<Entry> = entries(triples)
-                    .into_iter()
-                    .map(|entry| Entry { jph, ..entry })
-                    .collect();
+                let entries = entries_in(triples, jph);
                 check(&entries, channels).expect("valid entries");
                 match place(&entries, channels) {
                     ChannelPlan::Apply { order, .. } => order,
@@ -335,15 +341,9 @@ mod tests {
     /// accepted; elsewhere it is refused, as OpenJPEG refuses it.
     #[test]
     fn a_typ_3_asoc_past_the_last_channel_is_checked_outside_jph() {
-        let jph = entries(&[(0, 0, 1), (1, 0, 2), (2, 3, 18284)]);
-        check(&jph, 3).expect("a JPH file");
-        let jp2: Vec<Entry> = jph
-            .into_iter()
-            .map(|entry| Entry {
-                jph: false,
-                ..entry
-            })
-            .collect();
+        let triples = [(0, 0, 1), (1, 0, 2), (2, 3, 18284)];
+        check(&entries(&triples), 3).expect("a JPH file");
+        let jp2 = entries_in(&triples, false);
         let err = check(&jp2, 3).unwrap_err();
         assert!(matches!(err, Error::FileFormat(_)), "{err:?}");
     }
@@ -481,6 +481,12 @@ mod tests {
     #[test]
     fn parse_reads_entries_and_ignores_trailing_bytes() {
         let payload = [0, 1, 0, 2, 0, 1, 0, 0, 0xFF, 0xFF];
-        assert_eq!(parse(&payload, true).unwrap(), entries(&[(2, 1, 0)]));
+        let parsed = parse(&payload, true).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].channel, 2);
+        assert_eq!(parsed[0].definition.kind, ChannelType::Opacity);
+        assert_eq!(parsed[0].definition.association, Association::WholeImage);
+        check_layout(&payload).unwrap();
+        assert!(check_layout(&payload[..7]).is_err());
     }
 }

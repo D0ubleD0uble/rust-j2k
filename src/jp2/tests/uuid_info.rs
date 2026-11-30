@@ -127,7 +127,11 @@ fn uuid_info_boxes_are_returned_in_file_order() {
     ]);
     let metadata = metadata_of(&bytes);
     let info = |ids: Vec<[u8; 16]>, version, flags, location: &[u8]| UuidInfo {
-        ids,
+        ids: {
+            let mut list = crate::MetadataList::default();
+            list.extend(ids);
+            list
+        },
         version,
         flags,
         location: crate::Payload::copy_of(location),

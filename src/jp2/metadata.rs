@@ -301,6 +301,9 @@ pub struct Jp2Metadata {
     /// unknown (the file gives no color space, the enumerated value is not
     /// one this decoder knows, or an ICC profile is too short to name its
     /// color space) every channel is a color.
+    ///
+    /// A `Vec`, not shared: one entry of 8 bytes per output channel, which
+    /// depends on the options, so each read builds it.
     pub channels: Vec<ChannelDefinition>,
     /// Whether the samples went through the file's palette. `false` when the
     /// file has no palette (or a `pclr` without a `cmap`), or the caller set
@@ -370,7 +373,9 @@ pub struct Jp2Metadata {
     ///
     /// [`channels`](Self::channels) itself is only relabeled when the `cdef`
     /// applies: under `raw_channels` every channel keeps its default label.
-    pub channel_definitions: Option<Vec<ChannelDefinitionEntry>>,
+    ///
+    /// The box is read once, and a clone shares the entries.
+    pub channel_definitions: Option<MetadataList<ChannelDefinitionEntry>>,
     /// The file's palette, from its `pclr` box. Present when the palette
     /// applies, and also when
     /// [`raw_channels`](crate::DecodeOptions::raw_channels) left it unapplied
@@ -390,6 +395,9 @@ pub struct Jp2Metadata {
     /// Only a `cmap` the default decode refuses is reported as written, and
     /// only under `raw_channels`, which does not check it; an `MTYP` other
     /// than 0 or 1 is then [`Reserved`](crate::MappingKind::Reserved).
+    ///
+    /// A `Vec`, not shared: at most 255 entries, one per palette column,
+    /// which depend on the options, so each read builds it.
     pub channel_mapping: Option<Vec<ChannelMapping>>,
     /// The capture and default display resolutions from the header's `res `
     /// box, each `None` when the file does not give it.
@@ -486,8 +494,9 @@ pub struct FileType {
     /// `MinV`: the minor version. The standard requires 0, and a reader
     /// ignores it.
     pub minor_version: u32,
-    /// `CLi`: the compatibility list, in box order.
-    pub compatibility: Vec<[u8; 4]>,
+    /// `CLi`: the compatibility list, in box order. The box is read once,
+    /// and a clone shares the list.
+    pub compatibility: MetadataList<[u8; 4]>,
 }
 
 /// A Reader Requirements box (`rreq`, ISO/IEC 15444-2 M.11.1): the features
@@ -686,8 +695,9 @@ pub struct UuidBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UuidInfo {
-    /// The UUIDs from the `ulst` box (`ID0` to `ID(NU-1)`), in box order.
-    pub ids: Vec<[u8; 16]>,
+    /// The UUIDs from the `ulst` box (`ID0` to `ID(NU-1)`), in box order. A
+    /// clone shares them.
+    pub ids: MetadataList<[u8; 16]>,
     /// `VERS` from the `url ` box; the standard requires 0.
     pub version: u8,
     /// `FLAG` from the `url ` box, as stored (big-endian); the standard

@@ -123,4 +123,19 @@ fn the_first_rreq_is_read_once_and_shared() {
     };
     assert_eq!(entries(&again), entries(&first));
     assert_eq!(again, first);
+
+    // A second `rreq`, fed after the codestream once the first is kept, is
+    // not read at all: the call allocates as one with nothing new does.
+    let second = [
+        ((rreq.len() + 8) as u32).to_be_bytes().to_vec(),
+        b"rreq".to_vec(),
+        rreq.clone(),
+    ]
+    .concat();
+    decoder.feed(&second);
+    let mut later = None;
+    let (_, allocated, _) = measure(|| later = Some(decoder.header().unwrap().unwrap()));
+    eprintln!("header: after a second rreq, {allocated} bytes in all");
+    assert!(allocated < 4 << 10, "a second rreq allocated {allocated}");
+    assert_eq!(entries(&later), entries(&first));
 }

@@ -273,10 +273,8 @@ impl State {
                 if self.palette.is_some() {
                     return Err(fault("the file has a second `pclr` box"));
                 }
-                let columns = palette::Palette::parse(payload)
-                    .map_err(context)?
-                    .columns()
-                    .len();
+                // The table is checked, not read: nothing uses it.
+                let columns = palette::Palette::check(payload).map_err(context)?;
                 self.palette = Some(columns);
                 self.mapped = false;
             }

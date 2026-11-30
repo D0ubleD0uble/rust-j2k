@@ -233,7 +233,11 @@ fn a_jp2_decode_carries_the_metadata_skeleton() {
             file_type: FileType {
                 brand: *b"jp2 ",
                 minor_version: 0,
-                compatibility: vec![*b"jp2 "],
+                compatibility: {
+                    let mut list = crate::MetadataList::default();
+                    list.extend([*b"jp2 "]);
+                    list
+                },
             },
             reader_requirements: None,
         })

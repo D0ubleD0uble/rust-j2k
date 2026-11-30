@@ -46,6 +46,8 @@
 //! palette" flag. The budget bounds the expanded channels; with the decoded
 //! components still held, the peak is about twice it (`check_budget`).
 
+use std::sync::Arc;
+
 use super::metadata::{Association, ChannelDefinition, ChannelType, Jp2Metadata};
 use crate::codestream::markers::Siz;
 use crate::samples;
@@ -53,6 +55,14 @@ use crate::{Component, ComponentInfo, Error, Result};
 
 /// The most entries a palette may hold (I.5.3.4: `NE` is 1..=1024).
 const MAX_ENTRIES: u16 = 1024;
+
+/// A column's format from its `Bi` byte.
+fn column(bi: u8) -> PaletteColumn {
+    PaletteColumn {
+        bit_depth: (bi & 0x7F) + 1,
+        signed: bi & 0x80 != 0,
+    }
+}
 
 /// One palette column's sample format, from its `Bi` byte.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,24 +105,28 @@ impl PaletteColumn {
 /// past the last entry.
 ///
 /// The table is at most 1024 entries by 255 columns of `i32`, about 1 MiB, and
-/// is bounded by the bytes the `pclr` box holds. It is `#[non_exhaustive]` and
-/// built only by the decoder.
+/// is bounded by the bytes the `pclr` box holds. It is read once, and a clone
+/// shares it, so a [`Header`](crate::Header) or an [`Image`](crate::Image)
+/// that holds the palette costs a pointer for it. It is `#[non_exhaustive]`
+/// and built only by the decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Palette {
     /// `NE`, 1..=1024.
     entries: u16,
     /// One per column (`NPC`, 1..=255).
-    pub(super) columns: Vec<PaletteColumn>,
+    pub(super) columns: Arc<Vec<PaletteColumn>>,
     /// `NE * NPC` values, entry-major: entry `j` column `i` at
     /// `j * NPC + i`.
-    values: Vec<i32>,
+    values: Arc<Vec<i32>>,
 }
 
 impl Palette {
-    /// Parse a `pclr` box: `NE` (2 bytes), `NPC` (1 byte), `NPC` `Bi` bytes,
-    /// then `NE` rows of `NPC` entries (see [`PaletteColumn::entry_bytes`]).
-    pub(super) fn parse(payload: &[u8]) -> Result<Self> {
+    /// Check a `pclr` box's layout: `NE` (2 bytes), `NPC` (1 byte), `NPC`
+    /// `Bi` bytes, then `NE` rows of `NPC` entries (see
+    /// [`PaletteColumn::entry_bytes`]). Returns `NE`, the `Bi` bytes and the
+    /// table, allocating nothing.
+    fn layout(payload: &[u8]) -> Result<(u16, &[u8], &[u8])> {
         let &[ne0, ne1, npc, ref rest @ ..] = payload else {
             return Err(Error::file_format(format!(
                 "the `pclr` box holds {} bytes, fewer than its 3-byte header",
@@ -135,16 +149,8 @@ impl Palette {
                 "the `pclr` box declares {npc} columns but ends inside their `Bi` bytes"
             )));
         };
-        let columns: Vec<PaletteColumn> = bi
-            .iter()
-            .map(|&b| PaletteColumn {
-                bit_depth: (b & 0x7F) + 1,
-                signed: b & 0x80 != 0,
-            })
-            .collect();
-
         // Bound the table by the bytes the box holds before allocating it.
-        let row_bytes: usize = columns.iter().map(|c| c.entry_bytes()).sum();
+        let row_bytes: usize = bi.iter().map(|&b| column(b).entry_bytes()).sum();
         let needed = row_bytes
             .checked_mul(usize::from(entries))
             .ok_or_else(|| Error::file_format("the `pclr` box's entry table size overflows"))?;
@@ -154,7 +160,20 @@ impl Palette {
                 table.len()
             )));
         }
+        Ok((entries, bi, table))
+    }
 
+    /// Check a `pclr` box as [`parse`](Self::parse) does, without reading
+    /// its table: the number of columns, `NPC`.
+    pub(super) fn check(payload: &[u8]) -> Result<usize> {
+        Self::layout(payload).map(|(_, bi, _)| bi.len())
+    }
+
+    /// Parse a `pclr` box (see [`layout`](Self::layout)). The table is read
+    /// once: a clone of the palette shares it.
+    pub(super) fn parse(payload: &[u8]) -> Result<Self> {
+        let (entries, bi, table) = Self::layout(payload)?;
+        let columns: Vec<PaletteColumn> = bi.iter().map(|&b| column(b)).collect();
         let mut values = Vec::with_capacity(usize::from(entries) * columns.len());
         let mut at = 0;
         for _ in 0..entries {
@@ -169,8 +188,8 @@ impl Palette {
         }
         Ok(Palette {
             entries,
-            columns,
-            values,
+            columns: Arc::new(columns),
+            values: Arc::new(values),
         })
     }
 
@@ -339,15 +358,16 @@ pub(crate) enum PalettePlan {
     },
 }
 
-/// A palette and its `cmap` entries, when the file has a `cmap`.
-pub(super) type PaletteBoxes = (Palette, Option<Vec<(u16, u8, u8)>>);
+/// A palette and its `cmap` entries, when the file has a `cmap`. Both are
+/// read once and shared by every plan made from them.
+pub(super) type PaletteBoxes = (Palette, Option<Arc<[(u16, u8, u8)]>>);
 
 /// Plan the palette the file's boxes hold (`layout`, from
 /// [`super::layout::read`], which checked the box layout) for a decode at
 /// `reduction` resolution levels down. The mapping, the column depths and the
 /// expanded sample count are checked only when the palette is applied.
 pub(crate) fn plan(
-    layout: Option<PaletteBoxes>,
+    layout: Option<&PaletteBoxes>,
     siz: &Siz,
     reduction: u8,
     cap: samples::Cap,
@@ -356,9 +376,11 @@ pub(crate) fn plan(
     let Some((palette, Some(entries))) = layout else {
         return Ok(PalettePlan::None);
     };
+    // A clone shares the table.
+    let palette = palette.clone();
     if raw_channels {
         let mut index_components = vec![false; siz.components.len()];
-        for &(component, mtyp, _) in &entries {
+        for &(component, mtyp, _) in entries.iter() {
             if let (1, Some(slot)) = (mtyp, index_components.get_mut(usize::from(component))) {
                 *slot = true;
             }
@@ -366,9 +388,9 @@ pub(crate) fn plan(
         // The mapping the default decode would use, with OpenJPEG's
         // correction. A `cmap` the default decode would refuse has no such
         // mapping, so it is reported as written.
-        let mapping = match map_channels(&entries, palette.columns.len(), siz.components.len()) {
+        let mapping = match map_channels(entries, palette.columns.len(), siz.components.len()) {
             Ok(sources) => sources.into_iter().map(public_source).collect(),
-            Err(_) => public_mapping(&entries),
+            Err(_) => public_mapping(entries),
         };
         return Ok(PalettePlan::Skipped {
             index_components,
@@ -376,7 +398,7 @@ pub(crate) fn plan(
             mapping,
         });
     }
-    let sources = map_channels(&entries, palette.columns.len(), siz.components.len())?;
+    let sources = map_channels(entries, palette.columns.len(), siz.components.len())?;
     let channels: Vec<PlannedChannel> = sources
         .into_iter()
         .enumerate()
@@ -388,7 +410,7 @@ pub(crate) fn plan(
 
 /// Parse a `cmap` box into `(CMP, MTYP, PCOL)` triples, one per palette
 /// column. Bytes after the last of them are ignored, as OpenJPEG does.
-pub(super) fn parse_cmap(payload: &[u8], count: usize) -> Result<Vec<(u16, u8, u8)>> {
+pub(super) fn parse_cmap(payload: &[u8], count: usize) -> Result<Arc<[(u16, u8, u8)]>> {
     let needed = count * 4;
     let Some(body) = payload.get(..needed) else {
         return Err(Error::file_format(format!(
@@ -554,6 +576,15 @@ fn check_budget(
 }
 
 impl PalettePlan {
+    /// How many output channels there are: the palette's columns when it
+    /// applies, otherwise the codestream's components.
+    pub(crate) fn output_count(&self, siz: &Siz) -> usize {
+        match self {
+            PalettePlan::Apply { channels, .. } => channels.len(),
+            PalettePlan::None | PalettePlan::Skipped { .. } => siz.components.len(),
+        }
+    }
+
     /// The format of each output channel, from the plan and SIZ alone: the
     /// palette's channels when it applies, otherwise the codestream's
     /// components as coded.
@@ -679,9 +710,9 @@ mod tests {
         // 2 entries, columns of 8, 12 and 1 bits: 1 + 2 + 1 bytes per row.
         let palette =
             Palette::parse(&pclr(2, &[7, 11, 0], &[1, 0x0A, 0xBC, 1, 2, 0x0F, 0xFF, 0])).unwrap();
-        assert_eq!(palette.values, [1, 0xABC, 1, 2, 0xFFF, 0]);
+        assert_eq!(*palette.values, [1, 0xABC, 1, 2, 0xFFF, 0]);
         assert_eq!(
-            palette.columns,
+            *palette.columns,
             [
                 PaletteColumn {
                     bit_depth: 8,
@@ -705,7 +736,7 @@ mod tests {
     fn a_deep_column_is_read_at_a_four_byte_stride() {
         let palette = Palette::parse(&pclr(2, &[37], &[0, 0, 0, 7, 0xFF, 0xFF, 0xFF, 0xFF]))
             .expect("4 bytes per entry is enough");
-        assert_eq!(palette.values, [7, -1]);
+        assert_eq!(*palette.values, [7, -1]);
         assert!(matches!(
             Palette::parse(&pclr(2, &[37], &[0; 7])),
             Err(Error::FileFormat(_))
@@ -719,7 +750,7 @@ mod tests {
     fn entries_are_unsigned_and_unmasked_as_in_openjpeg() {
         let palette = Palette::parse(&pclr(1, &[0x8B, 11], &[0x0F, 0xFF, 0xF0, 0x00])).unwrap();
         assert!(palette.columns[0].signed);
-        assert_eq!(palette.values, [4095, 0xF000]);
+        assert_eq!(*palette.values, [4095, 0xF000]);
     }
 
     #[test]
