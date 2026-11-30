@@ -457,8 +457,9 @@ follows (`jp2::AfterBoxes::Final`), the error of that read is kept
 Where the bytes fed end inside the `jp2c` box before the codestream's `SOC` is
 whole, a later call takes what the walk read of the boxes before the
 codestream (`jp2::Walks::walked`) and parses the codestream again, which
-gives the same error without walking those boxes. The header of a tile-part not yet fed in full is read again on each call, as is
-that of a last tile-part whose `Psot` is 0, which is never whole. The tiles it
+gives the same error without walking those boxes. The header of a tile-part
+not yet fed in full is read again on each call, as is that of a last
+tile-part whose `Psot` is 0, which is never whole. The tiles it
 learned of are charged the read's budget again, as a read from the start
 charges them, so each call gives what `read_header_with` gives with `strict`
 off on the same bytes. It keeps about 140 bytes for each tile counted under

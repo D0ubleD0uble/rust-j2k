@@ -139,10 +139,11 @@ pub(crate) struct Jp2File<'a> {
     /// the first `rreq` ([`Reported`]). The rest (header boxes misplaced
     /// before `jp2h`, which OpenJPEG ignores, the JPX boxes and unknown ones)
     /// are skipped without a record, so padding of such boxes holds no
-    /// memory. Empty where the walks kept hold the lists of these boxes
-    /// ([`Walks`]), which `other_count` is then all that is checked of.
+    /// memory. Empty where the read took what an earlier walk read of these
+    /// boxes ([`Walks::walked_for`]), and the walks hold their lists.
     pub(crate) other: Vec<Jp2Box<'a>>,
-    /// How many boxes `other` holds, or would.
+    /// How many of these boxes the file holds before the codestream: as many
+    /// as `other` holds, unless the read took an earlier walk's result.
     pub(crate) other_count: usize,
     /// The boxes after the codestream, from just after its last
     /// tile-part, as far as OpenJPEG's walk there follows them (see
@@ -1558,7 +1559,9 @@ fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
     } = file;
     let other_count = *other_count;
     // A header taken from what an earlier walk read holds none of these
-    // boxes to read ([`Walks::walked_for`]).
+    // boxes to read ([`Walks::walked_for`]). Both halves are needed: a
+    // `jp2h` with no `colr` records none either way, so only the count tells
+    // such a read from one of a file with none of these boxes.
     if other.len() != other_count || !header.colr_recorded() {
         return Err(Error::inconsistent(
             "the boxes before the codestream were walked, not kept",
