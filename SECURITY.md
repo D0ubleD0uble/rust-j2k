@@ -116,7 +116,8 @@ its calls, `header` also holds:
   stopped, 152 of those 2512 bytes, and, for a box the metadata reports, a
   24-byte record until the box is in the lists below. After an error that
   more bytes cannot lift, found before the metadata is read, it keeps no
-  list of the boxes before the codestream unless boxes after it are listed;
+  list of the boxes before the codestream unless boxes after it are listed
+  (a refusal of the options or a limit keeps them);
 - in a JP2 file, a 24-byte record (12 on a 32-bit target) for each header box
   (`bpcc`, `pclr`, `cmap`, `cdef`) in or after `jp2h` before the
   codestream, and for each `res ` in it, made once and shared by every later

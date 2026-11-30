@@ -696,9 +696,11 @@ palette, `cmap` or `cdef` found a fault. The lists of the boxes the metadata
 reports before the codestream are built only once those three pass, and a
 call that ends in an error more bytes cannot lift, before it reads the
 metadata, lets go of them: a later call gives that error from what the walk
-read, and one that gets as far as the metadata, under other options, builds
-them again. With 100000 19-byte `xml ` boxes before the codestream, the
-decoder keeps after such an error
+read, and one that gets as far as the metadata, under other options or more
+bytes, builds them again. A refusal of the options or a limit keeps them, as
+other options or more bytes can lift it, a fixed limit included
+(`tests/header_option_flip_alloc.rs`). With 100000 19-byte `xml ` boxes
+before the codestream, the decoder keeps after such an error
 (`tests/header_box_fault_kept_alloc.rs`):
 
 | Fault | Before #794 | Now |

@@ -421,8 +421,10 @@ while the codestream's end is not yet fed, starts from them and reads only
 the boxes after it. They are built once the palette, `cmap` and `cdef` pass.
 A call that ends in an error more bytes cannot lift, before it reads the
 metadata, lets go of them, and a later call that gets as far as the metadata
-builds them again. So a file at fault there, in the main header or in a box
-after the codestream keeps none of them. They stay kept after a fault found
+builds them again. A refusal of the options or a limit keeps them, as other
+options or more bytes can lift it, a fixed limit included. So a file at
+fault there, in the main header or in a box after the codestream, keeps none
+of them. They stay kept after a fault found
 once the metadata is read, or once boxes after the codestream are in the
 lists, as a later call reads on from them. The walk of the boxes before the
 codestream allocates nothing for them and takes about 8 ns a box at the top

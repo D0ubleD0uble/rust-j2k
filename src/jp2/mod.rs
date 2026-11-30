@@ -926,7 +926,8 @@ pub(crate) struct Walks {
     /// while the codestream's end is not found) starts from a clone of
     /// these and reads only the boxes after the codestream. They are built
     /// once the palette, `cmap` and `cdef` pass ([`box_layout`]), and a read
-    /// that ends in a final error before the metadata lets go of them
+    /// that ends in a final error before the metadata, other than a refusal
+    /// of the options or a limit, lets go of them
     /// ([`Walks::release_lists`]); [`metadata`] builds them again.
     before: Option<Lists>,
     /// The records of the header boxes the walk before the codestream
