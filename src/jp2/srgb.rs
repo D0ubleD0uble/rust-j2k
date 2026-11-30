@@ -1331,3 +1331,84 @@ pub(crate) fn replicate(
         }
     }
 }
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    /// The profile of the case `name` in `icc/profiles.json`, one that
+    /// OpenJPEG converts.
+    fn converted(name: &str) -> Payload {
+        let text = include_str!("../../tests/fixtures/icc/profiles.json");
+        let profiles: serde_json::Value = serde_json::from_str(text).unwrap();
+        let case = profiles["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap();
+        assert!(case.get("planes").is_some(), "{name} is converted");
+        let hex = case["profile"].as_str().unwrap();
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        Payload::copy_of(&bytes)
+    }
+
+    /// The memo is keyed on the profile's bytes: a plan of another profile
+    /// reads that profile and builds its own transform, and does not get
+    /// the first one's.
+    #[test]
+    fn the_memo_reads_and_builds_again_for_another_profile() {
+        let (first, second) = (converted("identity"), converted("gamma22"));
+        let read = |profile: &Payload| Profile::parse(profile).unwrap().input_profile(Form::Rgb);
+        let mut memo = IccMemo::default();
+        let mut reads = 0;
+
+        let input = memo
+            .input(&first, Form::Rgb, || {
+                reads += 1;
+                read(&first)
+            })
+            .unwrap();
+        let built = memo.transform(&first, &input, Format::Rgb8);
+        // The same profile again is held, not read or built again.
+        let again = memo
+            .input(&first, Form::Rgb, || {
+                reads += 1;
+                read(&first)
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&again, &input));
+        assert!(Arc::ptr_eq(
+            &memo.transform(&first, &again, Format::Rgb8),
+            &built
+        ));
+        assert_eq!(reads, 1);
+
+        // Another profile is read, and its own transform built.
+        let other = memo
+            .input(&second, Form::Rgb, || {
+                reads += 1;
+                read(&second)
+            })
+            .unwrap();
+        assert_eq!(reads, 2);
+        assert!(!Arc::ptr_eq(&other, &input));
+        let rebuilt = memo.transform(&second, &other, Format::Rgb8);
+        assert!(!Arc::ptr_eq(&rebuilt, &built));
+        let fresh = Transform::new(&read(&second).unwrap(), Format::Rgb8);
+        let samples = [[64, 128, 192], [10, 20, 30], [200, 100, 50]];
+        for rgb in samples {
+            assert_eq!(rebuilt.rgb8(rgb), fresh.rgb8(rgb), "{rgb:?}");
+        }
+        // The two profiles convert differently, so the first transform is
+        // not the second's.
+        assert!(
+            samples
+                .iter()
+                .any(|&rgb| built.rgb8(rgb) != rebuilt.rgb8(rgb))
+        );
+    }
+}
