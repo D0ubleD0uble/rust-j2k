@@ -580,10 +580,10 @@ records grows its first block as a `Vec` does, so a file with a few header
 boxes allocates room for those, not a block of 64. While the bytes fed end
 before the codestream's `SOC` is whole, a repeat call on the same bytes gives
 the last call's answer without walking the boxes again, and allocates under
-1 KiB (`tests/header_codestream_unstarted_alloc.rs`). Under `ColorOutput::Srgb`, the
-decoder also keeps what the plan read of an ICC profile and the transform it
-built (`jp2::IccMemo`), at most three transforms of 50 to 400 KB, so a later
-call builds none of them again.
+1 KiB (`tests/header_codestream_unstarted_alloc.rs`). Under
+`ColorOutput::Srgb`, the decoder also keeps what the plan read of an ICC
+profile and the transform it built (`jp2::IccMemo`), at most three transforms
+of 50 to 400 KB, so a later call builds none of them again.
 
 These were measured with the same program, on more shapes: the base file
 alone; with 100000 empty `xml ` boxes or 100000 empty `free` boxes before

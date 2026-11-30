@@ -54,18 +54,22 @@ fn a_repeat_call_before_the_codestream_starts_walks_no_box_again() {
             let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
             decoder.feed(fed);
             let first = format!("{:?}", decoder.header());
-            let mut again = String::new();
-            let call = allocated(|| again = format!("{:?}", decoder.header()));
-            eprintln!("{name}, cut at +{cut}: a repeat call allocated {call} bytes");
-            assert_eq!(again, first, "{name} +{cut}");
             assert_eq!(first, "Ok(None)", "{name} +{cut}");
+            // Each of several repeat calls, not only the second, gives the
+            // same without the walk.
+            for repeat in 2..=5 {
+                let mut again = String::new();
+                let call = allocated(|| again = format!("{:?}", decoder.header()));
+                eprintln!("{name}, cut at +{cut}: call {repeat} allocated {call} bytes");
+                assert_eq!(again, first, "{name} +{cut} call {repeat}");
+                if call >= 1 << 10 {
+                    over.push(format!("{name} +{cut} call {repeat}: {call} bytes"));
+                }
+            }
             // A fresh decoder gives the same.
             let mut fresh = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
             fresh.feed(fed);
             assert_eq!(format!("{:?}", fresh.header()), first, "{name} +{cut}");
-            if call >= 1 << 10 {
-                over.push(format!("{name} +{cut}: {call} bytes"));
-            }
         }
     }
     assert!(
