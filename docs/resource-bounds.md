@@ -514,9 +514,10 @@ of 6, so both stay under the 3.2 above. A palette holds an `i32` for each
 entry of each column, 4 bytes for each byte of an 8-bit column, but has at
 most 1024 entries of 255 columns, so it holds at most about 1 MiB, whatever
 its box. What a header builds for each read is what depends on the
-options: an entry of 8 to 12 bytes for each output channel, in its
-`components`, `channels` and `channel_mapping`, at most about 8 KiB for the
-255 channels of a palette.
+options: entries for each output channel, in its `components`, `channels`
+and `channel_mapping`, 20 to 26 bytes a channel. A file has at most 16384
+output channels, one for each component when it has no palette, where a
+header holds 320 KiB of them; a palette's 255 columns take 6.5 KB.
 
 These were measured as the `rreq` was, on the same file with an `ftyp` of
 4 MiB, or with a `cdef` of 65535 entries or a `pclr` of 1024 entries by 255
@@ -542,6 +543,61 @@ header shares them. A later call still checks the boxes before the
 codestream, which is the 0.5 ms of the `ftyp` and `cdef` rows; it holds 68
 to 80 bytes of its own for them, and for the 255 channels of the palette
 6.6 KB, the entries built for the options.
+
+An `IncrementalDecoder` keeps what the boxes before the codestream built
+from the first call that finds the `jp2c` box, for as long as that box
+starts at the same place (`jp2::Walks::before`). While the codestream's end
+is not yet fed, the walk of the boxes after it starts again on each call,
+as the bytes it last read as boxes are now codestream; it starts from these
+lists, which it shares, and reads only the boxes after the codestream. A
+call still walks the boxes before the codestream to check them, but keeps
+no record of a box the metadata reports there, only a count. So a call
+costs about 9 ns and nothing allocated for each box at the top level before
+the codestream, plus the contents it checks (the `ftyp` codes, the
+`cdef`, `pclr` and `cmap` entries). Of the children of a `jp2h` it keeps a
+24-byte record each for the length of the call, in a list that grows by
+doubling, so a `jp2h` of many children costs about 10 bytes allocated for
+each byte of it on each call, freed when the call returns. Under
+`ColorOutput::Srgb`, the decoder also keeps what the plan read of an ICC
+profile and the transform it built (`jp2::IccMemo`), at most three
+transforms of 50 to 400 KB, so a later call builds none of them again.
+
+These were measured with the same program, on more shapes: the base file
+alone; with 100000 empty `xml ` boxes or 100000 empty `free` boxes before
+the `jp2c` box; with 50000 `colr` children of `METH` 3, which no reader
+uses, in its `jp2h`; a file of 16384 components of 1 x 1 and no palette;
+and the file of `tests/header_boxes_alloc.rs` with 3 and with 255 palette
+columns (4.8 and 5.0 MB of boxes, among them 200 small `uuid` and 200 small
+`uinf` boxes). "Later call" is a `header` call with nothing new fed: its
+median time, what it allocated, and what the header it returns holds. The
+streaming column is the same file with an 8 MiB tile-part fed 4 KiB at a
+time, over 200 calls: the time and the allocation of a call, and what the
+200 headers held hold together with the room the bytes fed grow into.
+"Before #786" is the parent commit, and "first #786 head" the change before
+it kept the lists across a walk that starts again. The 1-minute load was
+about 1.
+
+| File | Later call before #786 | Later call, first #786 head | Later call now | Header holds before #786 | Header holds now |
+| ---- | ---------------------- | --------------------------- | -------------- | ------------------------ | ---------------- |
+| base (390 bytes) | 2.1 µs, 1172 bytes | 1.9 µs, 1092 bytes | 1.7 µs, 1052 bytes | 72 | 68 |
+| 100000 `xml ` (800 KB) | 6.4 ms, 7.1 MB | 6.6 ms, 7.1 MB | 0.89 ms, 1052 bytes | 72 | 68 |
+| 100000 `free` (800 KB) | 6.1 ms, 801 KB | 6.2 ms, 801 KB | 0.81 ms, 1052 bytes | 72 | 68 |
+| 50000 `colr` children (550 KB) | 3.3 ms, 5.6 MB | 3.4 ms, 5.6 MB | 0.64 ms, 5.2 MB | 72 | 68 |
+| 16384 components | 1.9 ms, 2.4 MB | 1.5 ms, 2.0 MB | 1.5 ms, 2.0 MB | 327684 | 327680 |
+| header boxes, 3 columns | 1.8 ms, 4.5 MB | 0.37 ms, 29 KB | 0.34 ms, 1304 bytes | 1716318 | 98 |
+| header boxes, 255 columns | 2.8 ms, 7.7 MB | 0.39 ms, 58 KB | 0.36 ms, 31 KB | 2755566 | 6650 |
+
+| Streaming, 200 calls | Before #786 | First #786 head | Now |
+| -------------------- | ----------- | --------------- | --- |
+| header boxes, 3 columns | 2.0 ms, 6.5 MB a call; 690 MB held | 2.8 ms, 6.0 MB a call; 733 MB held | 0.34 ms, 1752 bytes a call; 2.5 MB held |
+| header boxes, 255 columns | 3.4 ms, 9.6 MB a call; 898 MB held | 3.6 ms, 7.0 MB a call; 941 MB held | 0.36 ms, 31 KB a call; 4.0 MB held |
+
+The 0.81 to 0.89 ms of the 100000 boxes is the walk that checks them, which
+took about 6 ms before, as it built a name for each box it read, for an
+error it might give. The 16384
+components cost the same in every column, as the main header is parsed again
+on each call, and the 320 KiB a header holds are its entries for the
+channels.
 
 ### Segment records
 

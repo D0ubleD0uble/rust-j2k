@@ -105,10 +105,10 @@ its calls, `header` also holds:
 - once a call has walked the tile-parts for the decode's error, that walk's
   heap: up to 14 bytes a tile of the grid, and the coding of each tile that
   later tile-parts restate with headers that differ;
-- in a JP2 file, the walks past the boxes before the codestream, 1824 bytes
+- in a JP2 file, the walks past the boxes before the codestream, 2448 bytes
   and up to four error messages. Of a box after the codestream it holds
   nothing but, for a last box of length 0, a fixed record of where its read
-  stopped, 152 of those 1824 bytes, and, for a box the metadata reports, a
+  stopped, 152 of those 2448 bytes, and, for a box the metadata reports, a
   24-byte record until the box is in the lists below;
 - in a JP2 file, the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
   `uinf`, the first `rreq`), each read once and shared by every later
@@ -126,7 +126,12 @@ its calls, `header` also holds:
 - in a JP2 file, the `colr` list (`jp2::Lists::colr`, a `MetadataList`): an
   entry of 32 bytes (24 on a 32-bit target) for each `colr` box before the
   codestream, so bounded by the header boxes there, with its payload held as
-  above.
+  above;
+- in a JP2 file decoded under `ColorOutput::Srgb` with an ICC profile, what
+  the plan read of the profile and built from it, kept so that a later call
+  builds none of it again: its curves and a transform for each output
+  format, at most three, of 50 to 400 KB each, until a call plans another
+  profile.
 
 The `IncrementalDecoder::header` rustdoc gives each of these in full (see also
 "Work and memory" in

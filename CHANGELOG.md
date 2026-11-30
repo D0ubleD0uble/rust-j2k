@@ -265,6 +265,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for each entry of a column, at most about 1 MiB, so the metadata holds up
   to about 3.2 bytes for each byte of metadata boxes, about 4.6 MiB more for
   the first `rreq` and about 1 MiB more for a palette (#786).
+- While the codestream is fed, each `IncrementalDecoder::header` call shares
+  what the boxes before it built, where it built them again: on a file of
+  4.8 MB of header boxes with an 8 MiB tile-part fed 4 KiB at a time, a call
+  took 2.0 ms and allocated 6.5 MB, and 200 headers held 690 MB; now 0.34 ms
+  and 1.8 KB, and 2.5 MB. A call keeps no record of the boxes before the
+  codestream the metadata reports, and builds no name for a box it walks:
+  100000 empty `xml ` boxes there took 6.4 ms and 7.1 MB a call, and now take
+  0.89 ms and allocate nothing for them. Under `ColorOutput::Srgb`, the
+  decoder keeps what it read of an ICC profile and the transform it built,
+  so a later call builds neither again: it took 0.8 to 11 ms and 52 to 281
+  KB on the conformance files, and now 2 to 3 µs and about 2 KB (#786).
 - `cargo test` on the unpacked package now runs the part of each mixed fixture
   test that uses the files the package ships, and skips only the entries it
   leaves out. A test that reads only left-out files still skips whole.

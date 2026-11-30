@@ -437,21 +437,33 @@ impl IncrementalDecoder {
     /// 13 MB at most under the 65536 segments a main header may have.
     ///
     /// Once the main header is whole, each call parses it again (its `PPM` data
-    /// included). In a JP2 file it also reads the boxes before the codestream
-    /// again, to check them, but builds nothing of them again: the `ftyp`
-    /// codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads and
-    /// the boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and its
-    /// UUIDs, the first `rreq`) are read once, by the first call that finds
-    /// them whole, and each later header shares their lists
+    /// included). In a JP2 file it also walks the boxes before the codestream
+    /// again, to check them, but builds none of what they hold again: the
+    /// `ftyp` codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads
+    /// and the boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and
+    /// its UUIDs, the first `rreq`) are read once, by the first call that
+    /// finds the `jp2c` box, and each later header shares their lists
     /// ([`MetadataList`](crate::MetadataList)), tables and payloads
-    /// ([`Payload`](crate::Payload)). What a header builds for each call is
-    /// what depends on the options: an entry of 8 to 12 bytes for each output
-    /// channel in `components`, `channels` and `channel_mapping`, at most
-    /// about 8 KiB for the 255 channels of a palette. The check costs time
-    /// alone: 0.5 ms a call for a 4 MiB `ftyp` or a 65535-entry `cdef`. The walk that finds where the
-    /// codestream ends and the walk of the boxes after it go on from where the
-    /// last call left them, and the header boxes after the codestream (`colr`,
-    /// `jp2h` and the like) are read once, as the walk reaches them. A last box
+    /// ([`Payload`](crate::Payload)). Under
+    /// [`ColorOutput::Srgb`](crate::ColorOutput::Srgb), what the plan read of
+    /// an ICC profile and the transform it built are kept too. The walk costs
+    /// time for each box: about 9 ns, and nothing allocated, for each box at
+    /// the top level (100000 empty `xml ` or `free` boxes take 0.8 to 0.9 ms
+    /// a call), plus the contents it checks, 0.5 ms for a 4 MiB `ftyp` or a
+    /// 65535-entry `cdef`. Of the children of a `jp2h` it keeps a 24-byte
+    /// record each for the length of the call, in a list that grows by
+    /// doubling: 50000 `colr` children that no reader uses (550 KB) take
+    /// 0.65 ms a call and allocate 5.2 MB, 3.1 MB at its peak. What a header
+    /// builds for each call is what depends on the options: entries for each
+    /// output channel in `components`, `channels` and `channel_mapping`,
+    /// which the header holds, 20 to 26 bytes a channel. There are at most
+    /// 16384 output channels, one for each component without a palette:
+    /// such a header holds 320 KiB, and with the parse of its main header a
+    /// call allocates 2.0 MB. A palette's 255 columns take 6.5 KB. The walk
+    /// that finds where the codestream ends and the walk of the boxes after
+    /// it go on from where the last call left them, and the header boxes
+    /// after the codestream (`colr`, `jp2h` and the like) are read once, as
+    /// the walk reaches them. A last box
     /// of length 0 there runs to the end of the bytes fed: a `jp2h` is read on
     /// from its last whole child, a `colr`, `pclr`, `cmap` or `cdef` that
     /// passed is not read again, and any other is checked on at most its first
@@ -507,7 +519,7 @@ impl IncrementalDecoder {
     /// tiles' sizes show them within the caps; otherwise a few hundred bytes,
     /// plus the counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
-    /// for as long as the decoder lives: 1824 bytes and up to four error
+    /// for as long as the decoder lives: 2448 bytes and up to four error
     /// messages, and the boxes the metadata reports. Each such box is read
     /// once, by the first call that finds it whole, and kept in the lists that
     /// every later header shares ([`MetadataList`](crate::MetadataList)), so a
