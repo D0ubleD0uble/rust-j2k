@@ -369,11 +369,12 @@ figure of 750 bytes is from #583's probes and is not isolated here.
 
 ### JP2 box records
 
-The JP2 box walk keeps a 24-byte record (a type and a slice of the input) for
-each top-level box before the codestream that the metadata reports (`xml `,
-`uuid`, `jp2i`, `uinf` and the first `rreq`), for each `jp2h` child it reads
-(`colr`, `bpcc`, `pclr`, `cmap`, `cdef`, `res `), and for each box after the
-codestream that the metadata reports (the same types as before it, `uuid`
+The JP2 box walk keeps a 24-byte record (a type and a slice or range of the
+input) for each top-level box before the codestream that the metadata reports
+(`xml `, `uuid`, `jp2i`, `uinf` and the first `rreq`), for each `jp2h` child it
+reads (`colr`, `bpcc`, `pclr`, `cmap`, `cdef`, `res `) and each box of those
+types but `res ` misplaced at the top level after `jp2h`, and for each box after
+the codestream that the metadata reports (the same types as before it, `uuid`
 only from 16 bytes of payload) or that OpenJPEG's walk there reads (`jP  `,
 `ftyp`, `jp2h`, `colr`, `bpcc`, `pclr`, `cmap` and `cdef`). Other boxes, before
 or after the codestream, are stepped over without a record: 16 MiB of 8-byte
