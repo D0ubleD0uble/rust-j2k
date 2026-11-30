@@ -10,7 +10,11 @@
 //! - **Whole copies.** A candidate that holds a whole left-out file of
 //!   [`COPY_MIN`] bytes or more, at any offset, whatever its bytes. It is
 //!   looked up by the file's window of the most byte values and matched by
-//!   a 64-bit hash of the whole file.
+//!   a 64-bit hash of the whole file, then confirmed byte for byte against
+//!   the left-out file read again (a hash alone can collide). A file of one
+//!   byte value throughout has no anchor: it would match inside any run of
+//!   that value, padding in first-party files, so a whole copy of it is not
+//!   looked for.
 //! - **Shared runs.** A candidate that shares a run of [`RUN`] bytes or more
 //!   with a left-out file. Runs are found through windows of [`WINDOW`]
 //!   bytes, and a window of fewer than [`MIN_DISTINCT`] byte values is not
@@ -209,18 +213,39 @@ pub fn packaged_fixtures() -> Vec<(String, PathBuf)> {
 /// sorted. Each candidate is `(name, bytes)`.
 pub fn restricted_runs(candidates: impl IntoIterator<Item = (String, Vec<u8>)>) -> Vec<Hit> {
     let candidates: Vec<_> = candidates.into_iter().collect();
-    let restricted = restricted_files()
+    let files = restricted_files();
+    let paths: HashMap<String, PathBuf> = files.iter().cloned().collect();
+    let restricted = files
         .into_iter()
         .map(|(rel, path)| (rel, std::fs::read(path).unwrap()));
-    shared(&candidates, restricted, DEFAULT)
+    shared_with(&candidates, restricted, DEFAULT, &|rel| {
+        std::fs::read(&paths[rel]).unwrap()
+    })
 }
 
-/// [`restricted_runs`] against the files `restricted` gives, read one at a
-/// time, under `params`.
+/// [`shared_with`] with the left-out files held in memory, for tests.
 pub fn shared(
     candidates: &[(String, Vec<u8>)],
     restricted: impl IntoIterator<Item = (String, Vec<u8>)>,
     params: Params,
+) -> Vec<Hit> {
+    let held: HashMap<String, Vec<u8>> = restricted.into_iter().collect();
+    shared_with(
+        candidates,
+        held.iter().map(|(n, b)| (n.clone(), b.clone())),
+        params,
+        &|name| held[name].clone(),
+    )
+}
+
+/// [`restricted_runs`] against the files `restricted` gives, read one at a
+/// time, under `params`. `reread` gives a left-out file's bytes again, to
+/// confirm a whole copy the hashes found.
+pub fn shared_with(
+    candidates: &[(String, Vec<u8>)],
+    restricted: impl IntoIterator<Item = (String, Vec<u8>)>,
+    params: Params,
+    reread: &dyn Fn(&str) -> Vec<u8>,
 ) -> Vec<Hit> {
     let index = Index::new(candidates, params);
     let mut anchors = Anchors::default();
@@ -237,7 +262,11 @@ pub fn shared(
         anchors.add(name, &bytes, params.copy_min);
     }
     for (name, bytes) in candidates {
-        for (restricted, len) in anchors.held_in(bytes) {
+        for (restricted, len, start) in anchors.held_in(bytes) {
+            // The hashes found it; the bytes confirm it. Hits are rare.
+            if bytes[start..start + len] != reread(&restricted)[..] {
+                continue;
+            }
             hits.push(Hit {
                 candidate: name.clone(),
                 restricted,
@@ -397,15 +426,20 @@ impl Anchors {
                 best = (varied, at, h);
             }
         });
-        let (_, at, h) = best;
+        let (varied, at, h) = best;
+        // A file of one value throughout: no anchor (see the module doc).
+        if varied < 2 {
+            return;
+        }
         self.by_hash
             .entry(h)
             .or_default()
             .push((name, bytes.len(), at, hash(bytes)));
     }
 
-    /// The left-out files `bytes` holds whole, with their lengths.
-    fn held_in(&self, bytes: &[u8]) -> Vec<(String, usize)> {
+    /// The left-out files `bytes` may hold whole, with their lengths and
+    /// where they start: the hashes agree, which a collision can do.
+    fn held_in(&self, bytes: &[u8]) -> Vec<(String, usize, usize)> {
         let mut out = Vec::new();
         if self.by_hash.is_empty() || bytes.len() < ANCHOR {
             return out;
@@ -432,8 +466,8 @@ impl Anchors {
                 }
                 let p = *powers.entry(*len).or_insert_with(|| power(*len));
                 let slice = prefix[end].wrapping_sub(prefix[start].wrapping_mul(p));
-                if slice == *whole && !out.iter().any(|(n, _)| n == name) {
-                    out.push((name.clone(), *len));
+                if slice == *whole && !out.iter().any(|(n, _, s)| n == name && *s == start) {
+                    out.push((name.clone(), *len, start));
                 }
             }
         });

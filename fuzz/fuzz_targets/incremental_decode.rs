@@ -36,7 +36,8 @@
 //! all the bytes under the decoder's options.
 //!
 //! With bit 6 of the first control byte, the input also changes the
-//! decoder's options before some refines: the reduction (0 to 2, or 33,
+//! decoder's options before some refines (and, with or without it, after a
+//! final refusal of `header()`, below): the reduction (0 to 2, or 33,
 //! past the 32 levels a file may have), the layer cap (none, or 1 to 3), or
 //! the region (the whole image, a window, tile 0 or 1), as a hash of the
 //! file picks. Each refine after is checked under the options as they are
@@ -51,6 +52,13 @@
 //! give. The hash changes with any byte, so `tmin` of a crash can flip the
 //! draw. They stay as drawn through the refines, as the decoder has no
 //! setter for either.
+//!
+//! `header()` is also called, twice, after each feed and option change,
+//! after each refine and after `finish`, and the two calls must agree. About
+//! one step in four (a hash of the bytes fed picks it), and `finish`, also
+//! hold the calls to `read_header_with` on the bytes fed
+//! (`header_oracle::check_call`), so the walks it keeps of the boxes and the
+//! main header are read between the refines and the changes of options.
 //!
 //! The first six input bytes steer the options, as `tile_body`'s first bytes
 //! steer its shape, so a small mutation of the file keeps them; the rest is
@@ -91,11 +99,17 @@
 
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../../tests/support/header_oracle.rs"]
+mod header_oracle;
 #[path = "../../tests/support/held.rs"]
 mod held;
 #[path = "../../tests/support/inconsistent.rs"]
 mod inconsistent;
 use inconsistent::checked;
+#[path = "../../tests/support/pieces.rs"]
+mod pieces;
+#[path = "../../tests/support/replaceable.rs"]
+mod replaceable;
 
 #[path = "../common/budget.rs"]
 mod budget;
@@ -138,6 +152,8 @@ fuzz_target!(|input: &[u8]| {
     // `incremental_target_repeat_check_holds_on_a_restarted_walk` in
     // `src/fuzz.rs`. Change both together.
     let mut hash = fnv1a(data);
+    // The file's own hash, which picks the steps `header()` is fully checked at.
+    let file = hash;
     // The code-block bound is the one earlier refines cut: the decoder
     // holds all its refines to it together. Without a bound, every refine
     // that decodes is the one-shot decode of its bytes.
@@ -257,11 +273,29 @@ fuzz_target!(|input: &[u8]| {
                 failed = None;
             }
         }
+        // `header()` after each feed and option change, before the refine
+        // and again after it: it takes the walk of the boxes before the
+        // codestream, and the kept lists, that the refine and the earlier
+        // calls built. Each call is held to `read_header_with` on the bytes
+        // fed, from both sides, and a second call to the first
+        // (`header_oracle::check_call`, as `header_split` does).
+        if check_headers(&decoder, data, fed, file, "") {
+            // A header refusal that is final: release the lists the walks
+            // kept, then change an option (a reduction, a layer cap or a
+            // region) and read again. The next feed's read follows.
+            let pick = splitmix(fed as u64 ^ 0x464c_4950);
+            if change(&mut decoder, &mut options, (pick & !7) | (pick >> 8) % 3) {
+                lenient = options.clone().with_strict(false);
+                failed = None;
+                check_headers(&decoder, data, fed, file, ", flipped");
+            }
+        }
         let (spent, _) = incremental_code_block_work(&decoder);
         if !packets.allows(1) {
             return;
         }
         let refine = checked(decoder.refine());
+        check_headers(&decoder, data, fed, file, ", refined");
         let waiting = match &refine {
             Ok(Refined::Waiting(why)) => Some(why.clone()),
             _ => None,
@@ -487,6 +521,7 @@ fuzz_target!(|input: &[u8]| {
         return;
     }
     let finished = checked(decoder.finish());
+    header_oracle::check_call(&decoder, data, data.len(), true, "finished");
     if !packets.allows(1) {
         return;
     }
@@ -501,6 +536,33 @@ fuzz_target!(|input: &[u8]| {
         expected => assert_eq!(keyed(finished), keyed(expected)),
     }
 });
+
+/// `header()` twice (three times in the oracle's check), which must give the
+/// same. Returns whether the first call refused with an error other than the
+/// options' or a limit's, a refusal the decoder gives for good, which the
+/// caller follows with a change of options. No call may give
+/// `Error::Inconsistent` (`checked`). About one call in four, by a hash of
+/// `fed` and the file, is also held to `read_header_with` on the bytes fed
+/// (`header_oracle::check_call`): the oracle reads the input again each time,
+/// which would make each execution several times slower.
+fn check_headers(
+    decoder: &IncrementalDecoder,
+    data: &[u8],
+    fed: usize,
+    file: u64,
+    what: &str,
+) -> bool {
+    let first = checked(decoder.header());
+    let refused =
+        matches!(&first, Err(e) if !matches!(e, Error::InvalidOptions(_) | Error::Limit(_)));
+    if splitmix(fed as u64 ^ file) % 4 == 0 {
+        header_oracle::check_call(decoder, data, fed, true, &format!("{fed} bytes{what}"));
+    } else {
+        let again = format!("{:?}", checked(decoder.header()));
+        assert_eq!(format!("{first:?}"), again, "{fed} bytes{what}: header again");
+    }
+    refused
+}
 
 /// Where the header of the first top-level `jp2c` box of `data` ends, if
 /// `data` holds it.

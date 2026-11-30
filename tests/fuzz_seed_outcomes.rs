@@ -861,8 +861,10 @@ fn the_inputs_at_each_work_cap_fit_it_and_one_more_row_does_not() {
 /// packet ledger changed it last (#695, charging every decode the visits it
 /// spent, `finish` and its check asking for a bound each, and 2 bounds for
 /// every input length): its checks only end an execution early, so they add
-/// no decode to that count.
-const INCREMENTAL_HASH: u64 = 9865290406208140497;
+/// no decode to that count. The calls of `header()` after each feed, refine
+/// and `finish` (#803) read headers only, so they add no decode and no
+/// bound either, and the `header()` flip after a refusal and the thinned oracle calls are as cheap.
+const INCREMENTAL_HASH: u64 = 7274033090388002875;
 
 /// `target`'s body from its `fuzz_target!` on, trimmed, without blank lines
 /// or comments.
