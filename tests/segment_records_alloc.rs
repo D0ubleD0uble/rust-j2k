@@ -28,7 +28,9 @@ mod alloc;
 #[path = "support/synth.rs"]
 mod synth;
 use alloc::{CURRENT, PEAK};
-use rust_j2k::{DecodeOptions, SampleLimit, decode_with};
+#[cfg(target_pointer_width = "64")]
+use rust_j2k::SampleLimit;
+use rust_j2k::{DecodeOptions, decode_with};
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;

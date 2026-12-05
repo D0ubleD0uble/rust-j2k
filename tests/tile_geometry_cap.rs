@@ -346,6 +346,7 @@ fn the_precinct_cap_scales_with_the_sample_limit() {
 /// One tile over both caps whose code-blocks need more than its precincts:
 /// `width` x `height`, no wavelet levels, 4x4 code-blocks in 16x8
 /// precincts, and an empty packet per precinct.
+#[cfg(target_pointer_width = "64")]
 fn blocks_over_precincts_tile(width: u32, height: u32) -> Vec<u8> {
     let packets = (width.div_ceil(16) * height.div_ceil(8)) as usize;
     synth::empty_tiles(
@@ -410,6 +411,7 @@ fn a_tile_over_both_caps_names_a_factor_that_admits_both() {
 /// The header of one `width` x `height` tile in 4x4 code-blocks and 32x32
 /// precincts, no wavelet levels, and a tile-part with no packet data. It is
 /// read, not decoded.
+#[cfg(target_pointer_width = "64")]
 fn huge_tile_header(width: u32, height: u32) -> Vec<u8> {
     synth::empty_tiles(
         [width, height, 0, 0, width, height, 0, 0],
@@ -424,6 +426,7 @@ fn huge_tile_header(width: u32, height: u32) -> Vec<u8> {
 /// The ladder of refusals `read_header_with` gives `bytes`, from the
 /// default, each retry taking the option the last refusal named, up to the
 /// header it admits or a refusal with nothing to retry with.
+#[cfg(target_pointer_width = "64")]
 fn header_ladder(bytes: &[u8]) -> (Vec<(LimitKind, Option<Raise>)>, bool) {
     let mut options = DecodeOptions::default();
     let mut ladder = Vec::new();

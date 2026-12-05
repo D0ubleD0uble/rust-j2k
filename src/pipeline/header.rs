@@ -2994,6 +2994,7 @@ mod tests {
     /// whether the call held a fault of the tile-parts that a read giving
     /// every error gives ([`read_header`]), and whether it gave an error
     /// other than an incomplete main header.
+    #[cfg(target_pointer_width = "64")]
     fn every_cut(whole: &[u8], options: &DecodeOptions) -> (u64, Vec<(bool, bool)>) {
         let counts = || LARGEST_COUNTS.with(|counts| counts.replace(0));
         let mut kept = HeaderCache::default();
@@ -3020,6 +3021,7 @@ mod tests {
     /// the target can address. Tile 0's tile-part has no `COD`, and tile
     /// 1's, which the decode's parse refuses, is of index 2. Then the
     /// `EOC`.
+    #[cfg(target_pointer_width = "64")]
     fn over_the_default_cap_then_tile_part_fault() -> Vec<u8> {
         use crate::synth;
         let siz = synth::siz_body([2048, 1024, 0, 0, 1024, 1024, 0, 0], &[[7, 1, 1]]);
@@ -3062,6 +3064,7 @@ mod tests {
     /// that cap by its own `COD`, but not within the default cap. Then
     /// tile 2's tile-part, which the decode's parse refuses, then tile 1's,
     /// with no `COD`, then the `EOC`.
+    #[cfg(target_pointer_width = "64")]
     fn largest_cap_reads_the_tile_parts() -> Vec<u8> {
         use crate::synth;
         let side = 1 << 26;

@@ -2810,6 +2810,7 @@ fn header_on_fixtures_whose_jp2c_box_ends_inside_the_main_header_is_a_read_from_
 
 /// A gray JP2 file whose one tile-part's header has a `COC` for component
 /// 5, which the image does not have, then `trailing` after the codestream.
+#[cfg(target_pointer_width = "64")]
 fn coc_fault_file(trailing: &[u8]) -> Vec<u8> {
     use crate::synth;
     let mut codestream = vec![0xFF, 0x4F];
