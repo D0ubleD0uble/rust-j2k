@@ -1231,6 +1231,7 @@ impl TileWalk {
 
 #[cfg(test)]
 mod size_tests {
+    #[cfg(target_pointer_width = "64")]
     use super::*;
 
     /// The fixed count of a walk's own struct is no smaller than the

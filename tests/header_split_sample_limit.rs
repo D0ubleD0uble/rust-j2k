@@ -533,6 +533,7 @@ fn after_an_xml_of_length_0_header_holds_a_fault_a_larger_cap_takes_away() {
 /// and a codestream whose tile-part chain is broken on bytes in (`12 34`
 /// where the `EOC` belongs) in a `jp2c` box of explicit length, then the
 /// `xml `.
+#[cfg(target_pointer_width = "64")]
 fn the_budget_stop_in_four_shapes() -> Vec<(&'static str, Vec<u8>)> {
     let main = main_header([512, 512, 0, 0, 16, 16, 0, 0], 1024, 5, 4);
     let part = synth::tile_part(28, 2, 3, &[], &[]);

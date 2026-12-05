@@ -1,5 +1,12 @@
+* text=auto eol=lf
 *.pgx binary
 *.jp2 binary
 *.j2k binary
+*.j2c binary
+*.jph binary
 *.pgm binary
+*.ppm binary
+*.raw binary
+*.seed binary
 fuzz/seeds/** binary
+tests/fixtures/conformance/COPYRIGHT -text
