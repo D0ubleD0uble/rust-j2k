@@ -517,7 +517,9 @@ fn tiles_with_no_sample_need_no_tile_part() {
 /// The walk of the tile-parts the header read and an `IncrementalDecoder`
 /// use for the decode's error gives the decode parse's answer, strict and
 /// lenient, on `no_tile_part_l1`, on it with tile 16 (which holds a sample)
-/// left out, and on their prefixes.
+/// left out, and on their prefixes. The walk is exported only to the
+/// repository's own tests (`__fuzz`), not to the packaged crate's.
+#[cfg(feature = "__fuzz")]
 #[test]
 fn the_fault_walk_agrees_with_the_parse_on_tiles_with_no_sample() {
     let bytes = read("no_tile_part_l1.j2k");
