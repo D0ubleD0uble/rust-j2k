@@ -66,7 +66,7 @@ and CI checks that the crate still builds on it. To check it locally:
 
 ```sh
 rustup toolchain install 1.87
-cargo +1.87 check
+cargo +1.87 check --all-targets
 ```
 
 ## Tool versions
