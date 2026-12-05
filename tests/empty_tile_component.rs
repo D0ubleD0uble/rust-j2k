@@ -514,6 +514,48 @@ fn tiles_with_no_sample_need_no_tile_part() {
     }
 }
 
+/// The walk of the tile-parts the header read and an `IncrementalDecoder`
+/// use for the decode's error gives the decode parse's answer, strict and
+/// lenient, on `no_tile_part_l1`, on it with tile 16 (which holds a sample)
+/// left out, and on their prefixes.
+#[test]
+fn the_fault_walk_agrees_with_the_parse_on_tiles_with_no_sample() {
+    let bytes = read("no_tile_part_l1.j2k");
+    rust_j2k::fuzz::tile_parts_walks_agree(&bytes);
+    rust_j2k::fuzz::tile_parts_walks_agree(&without_tile(&bytes, 16));
+}
+
+/// In a JP2 file whose last tile-part has `Psot = 0`, that tile-part ends
+/// at the `jp2c` box's end when its packets do: the check finds the tile
+/// by its index, though the tiles with no sample before it carry no
+/// tile-part. The box after `jp2c` is then not tile data, and the strict
+/// decode gives `opj_decompress`'s image.
+#[test]
+fn a_psot_0_tile_part_after_tiles_with_no_tile_part_ends_at_its_box() {
+    let bytes = read("no_tile_part_l1.j2k");
+    // The last tile-part (tile 23), with `Psot` 0 and no `EOC` after it.
+    let mut at = bytes.windows(2).position(|w| w == [0xFF, 0x90]).unwrap();
+    let mut last = at;
+    while bytes[at..at + 2] == [0xFF, 0x90] {
+        last = at;
+        at += u32::from_be_bytes(bytes[at + 6..at + 10].try_into().unwrap()) as usize;
+    }
+    assert_eq!(u16::from_be_bytes([bytes[last + 4], bytes[last + 5]]), 23);
+    let mut codestream = bytes[..at].to_vec();
+    codestream[last + 6..last + 10].fill(0);
+    let file = synth::jp2_file(
+        &[
+            synth::ihdr_for(&codestream),
+            synth::bx(b"colr", &synth::colr_enum(17)),
+        ],
+        &[],
+        &codestream,
+        &[synth::bx(b"free", b"after")],
+    );
+    let image = decode_with(&file, &DecodeOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(flat(&image), read("no_tile_part_l1.opj.raw"));
+}
+
 /// A tile that holds no sample may also carry a tile-part:
 /// `no_tile_part_l1` with an empty tile-part for each such tile, after the
 /// others, decodes to the same image.
@@ -527,15 +569,16 @@ fn a_tile_with_no_sample_may_still_carry_a_tile_part() {
     with_parts.extend([0xFF, 0xD9]);
     for strict in [true, false] {
         let options = DecodeOptions::default().with_strict(strict);
-        let image = decode_with(&with_parts, &options)
-            .unwrap_or_else(|e| panic!("strict {strict}: {e}"));
+        let image =
+            decode_with(&with_parts, &options).unwrap_or_else(|e| panic!("strict {strict}: {e}"));
         assert_eq!(flat(&image), read("no_tile_part_l1.opj.raw"));
         assert!(image.report.entries.is_empty(), "{:?}", image.report);
     }
     // Each tile alone gives the same with and without the empty tile-parts.
     for tile in 0..30 {
         let options = DecodeOptions::default().with_region(Region::Tile(tile));
-        let outcome = |bytes: &[u8]| format!("{:?}", decode_with(bytes, &options).map(|i| flat(&i)));
+        let outcome =
+            |bytes: &[u8]| format!("{:?}", decode_with(bytes, &options).map(|i| flat(&i)));
         assert_eq!(outcome(&bytes), outcome(&with_parts), "tile {tile}");
     }
 }
