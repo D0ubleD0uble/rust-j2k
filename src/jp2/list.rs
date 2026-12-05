@@ -86,11 +86,13 @@ impl<T> MetadataList<T> {
     }
 
     /// Whether the list holds no item.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The item at `index`, or `None` past the end.
+    #[must_use]
     pub fn get(&self, index: usize) -> Option<&T> {
         let block = index / BLOCK;
         if block < self.full {
@@ -102,16 +104,19 @@ impl<T> MetadataList<T> {
     }
 
     /// The first item.
+    #[must_use]
     pub fn first(&self) -> Option<&T> {
         self.get(0)
     }
 
     /// The last item.
+    #[must_use]
     pub fn last(&self) -> Option<&T> {
         self.get(self.len().checked_sub(1)?)
     }
 
     /// The items, in order.
+    #[must_use]
     pub fn iter(&self) -> MetadataListIter<'_, T> {
         MetadataListIter {
             list: self,
@@ -121,6 +126,7 @@ impl<T> MetadataList<T> {
     }
 
     /// The items copied into a `Vec`.
+    #[must_use]
     pub fn to_vec(&self) -> Vec<T>
     where
         T: Clone,

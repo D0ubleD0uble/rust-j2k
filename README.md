@@ -122,6 +122,18 @@ The rectangle is on the reference grid. It must overlap the image area, or
 `decode_with` returns `Error::InvalidOptions`; the part of it outside the
 image area is cut off.
 
+### Threads and async code
+
+A decode runs on the calling thread until it returns. It is CPU-bound,
+starts no threads and does no I/O: you pass it the bytes. This holds for
+`decode`, `decode_with`, `read_header`, `read_header_with` and the
+`IncrementalDecoder` methods. In async code, call them from
+`spawn_blocking` or on a thread pool of your own, so they don't stall the
+executor. Every public type is `Send` and `Sync`. There is no call to
+cancel a decode once it has started; to bound its time, see [Running a
+decode
+service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
+
 ## What a JPEG 2000 file holds
 
 A JPEG 2000 image is stored as one compressed stream of bytes, called a
@@ -326,6 +338,15 @@ fn show_as_it_arrives(pieces: &[&[u8]]) -> Result<(), rust_j2k::Error> {
 }
 ```
 
+`refine` decodes when the bytes fed have doubled since its last try (it may
+decode more often; `Waiting::MoreBytes` says at how many), so the image can
+stall for up to the last half of a download. To show what has arrived at any
+moment, decode it yourself:
+`decode_with(decoder.bytes(), &decoder.options().clone().with_strict(false))`.
+That decode is not held to the doubling and changes nothing in the decoder.
+Each call decodes all the bytes fed, so make it when you need a frame, not on
+every chunk.
+
 ### Large files
 
 A valid file can be refused with `Error::Limit` when it is very large or very
@@ -348,6 +369,25 @@ which limit refused the file and what to raise it to, as data:
 cap refusal also gives the tile, the amount it needs and the amount's unit
 (`LimitDetail::refused_at`), on every target. `DecodeOptions::raised_for`
 sets that limit for you:
+
+```rust
+use rust_j2k::{DecodeOptions, Error, Image, decode, decode_with};
+
+/// For a file you trust: retry once, with the limit that refused it raised.
+fn decode_trusted(bytes: &[u8]) -> Result<Image, Error> {
+    match decode(bytes) {
+        Err(Error::Limit(limit)) => match DecodeOptions::default().raised_for(&limit) {
+            Some(options) => decode_with(bytes, &options),
+            // No option raises this limit, or the refusal gave no factor.
+            None => Err(Error::Limit(limit)),
+        },
+        result => result,
+    }
+}
+```
+
+The retry can be refused again, by the same limit or another. This loop
+retries a few times and caps the factor:
 
 ```rust
 use rust_j2k::{DecodeOptions, Error, Image, LimitKind, Raise, SampleLimit, WorkLimit, decode_with};
@@ -404,8 +444,7 @@ fn decode_raising_limits(bytes: &[u8]) -> Result<Image, Error> {
 For files from outside, don't retry: set `sample_limit` to
 `SampleLimit::AtMost(n)` and run each decode under a timeout (see [Running
 a decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service)).
-A retry can be refused again, by the same limit or another, so the loop stops
-after a few. The [`WorkLimit`
+The [`WorkLimit`
 docs](https://docs.rs/rust-j2k/latest/rust_j2k/enum.WorkLimit.html) say how
 far to trust the factor.
 
