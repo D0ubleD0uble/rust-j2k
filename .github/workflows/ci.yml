@@ -191,8 +191,12 @@ jobs:
           find tests/fixtures/incremental -type f -size -4097c -exec cp {} fuzz/corpus/incremental_decode/ \;
       - name: Fuzz decode_partial (30s)
         run: cargo fuzz run decode_partial --target x86_64-unknown-linux-gnu -- -dict=fuzz/j2k.dict -max_total_time=30 -rss_limit_mb=4096 -timeout=30
+      # The committed seeds in fuzz/seeds/incremental_decode follow as a
+      # read-only second corpus directory (libFuzzer grows only the first), so
+      # the run starts from the kept-walk and header-split shapes too. The
+      # largest seed is 3837 bytes, so -max_len=4096 truncates none of them.
       - name: Fuzz incremental_decode (45s)
-        run: cargo fuzz run incremental_decode --target x86_64-unknown-linux-gnu -- -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=45 -rss_limit_mb=4096 -timeout=30
+        run: cargo fuzz run incremental_decode fuzz/corpus/incremental_decode fuzz/seeds/incremental_decode --target x86_64-unknown-linux-gnu -- -dict=fuzz/j2k.dict -max_len=4096 -max_total_time=45 -rss_limit_mb=4096 -timeout=30
       # window_crop starts from the decode corpus plus the window fixtures, the
       # OpenJPH .jph files and the JP2 fixtures under 200 KB. An input that
       # starts with SOC or the JP2 signature is the whole file, so these are
@@ -226,8 +230,11 @@ jobs:
           mkdir -p fuzz/corpus/header
           cp tests/fixtures/*.j2k tests/fixtures/jp2_*.jp2 tests/fixtures/header/* tests/fixtures/packed_overrun/*.j2k fuzz/corpus/header/
       # The JP2 box target takes the box dictionary instead.
+      # The committed seeds in fuzz/seeds/jp2_boxes follow as a read-only second
+      # corpus directory. This run sets no -max_len, so libFuzzer sizes inputs to
+      # the largest seed (4530 bytes) and truncates none.
       - name: Fuzz jp2_boxes (30s)
-        run: cargo fuzz run jp2_boxes --target x86_64-unknown-linux-gnu -- -dict=fuzz/jp2.dict -max_total_time=30 -rss_limit_mb=4096 -timeout=30
+        run: cargo fuzz run jp2_boxes fuzz/corpus/jp2_boxes fuzz/seeds/jp2_boxes --target x86_64-unknown-linux-gnu -- -dict=fuzz/jp2.dict -max_total_time=30 -rss_limit_mb=4096 -timeout=30
       # The header target checks read_header against decode on the same input.
       - name: Fuzz header (30s)
         run: cargo fuzz run header --target x86_64-unknown-linux-gnu -- -dict=fuzz/jp2.dict -max_total_time=30 -rss_limit_mb=4096 -timeout=30
