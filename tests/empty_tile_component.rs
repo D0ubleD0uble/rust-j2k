@@ -436,3 +436,166 @@ fn a_tile_with_no_sample_of_any_component_adds_none() {
     let tile = DecodeOptions::default().with_region(Region::Tile(0));
     assert_eq!(flat(&decode_with(&bytes, &tile).unwrap()), oracle);
 }
+
+/// The tiles that hold no sample of any component in `no_tile_part_l1`:
+/// tile columns 0 and 4 and tile rows 0 and 5 of its 5 x 6 grid.
+const NO_SAMPLE: [u16; 18] = [
+    0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 24, 25, 26, 27, 28, 29,
+];
+
+/// `bytes` less every tile-part of `tile`. The tile-parts run from the
+/// first `SOT` to the `EOC`, none with `Psot` 0.
+fn without_tile(bytes: &[u8], tile: u16) -> Vec<u8> {
+    let mut at = bytes
+        .windows(2)
+        .position(|w| w == [0xFF, 0x90])
+        .expect("an `SOT`");
+    let mut out = bytes[..at].to_vec();
+    while bytes[at..at + 2] == [0xFF, 0x90] {
+        let isot = u16::from_be_bytes([bytes[at + 4], bytes[at + 5]]);
+        let psot = u32::from_be_bytes(bytes[at + 6..at + 10].try_into().unwrap()) as usize;
+        assert_ne!(psot, 0);
+        if isot != tile {
+            out.extend_from_slice(&bytes[at..at + psot]);
+        }
+        at += psot;
+    }
+    assert_eq!(&bytes[at..], [0xFF, 0xD9]);
+    out.extend_from_slice(&bytes[at..]);
+    out
+}
+
+/// `no_tile_part_l1` carries no tile-part for the 18 tiles that hold no
+/// sample, as an encoder has nothing to write for them (ISO B-12 gives
+/// each of their tile-components `tcx0 == tcx1` or `tcy0 == tcy1`, so no
+/// precinct and no packet). Nothing is missing: the decode, strict and
+/// lenient, is `opj_decompress`'s image with a complete report, and
+/// `read_header` and an `IncrementalDecoder` agree.
+#[test]
+fn tiles_with_no_sample_need_no_tile_part() {
+    let bytes = read("no_tile_part_l1.j2k");
+    let oracle = read("no_tile_part_l1.opj.raw");
+    for strict in [true, false] {
+        let options = DecodeOptions::default().with_strict(strict);
+        let image =
+            decode_with(&bytes, &options).unwrap_or_else(|e| panic!("strict {strict}: {e}"));
+        assert_eq!(flat(&image), oracle, "strict {strict}");
+        assert!(image.report.is_complete(), "{:?}", image.report);
+        assert!(image.report.entries.is_empty(), "{:?}", image.report);
+        read_header_with(&bytes, &options).unwrap_or_else(|e| panic!("strict {strict}: {e}"));
+    }
+    let header = read_header(&bytes).unwrap();
+    let size = (header.components[0].width, header.components[0].height);
+    assert_eq!(size, (8, 6));
+
+    let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+    for part in bytes.chunks(97) {
+        decoder.feed(part);
+        decoder.refine().unwrap_or_else(|e| panic!("{e}"));
+    }
+    let header = decoder.header().unwrap().expect("the whole header is fed");
+    assert_eq!(
+        format!("{header:?}"),
+        format!("{:?}", read_header(&bytes).unwrap())
+    );
+    let image = decoder.finish().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(flat(&image), oracle);
+    assert!(image.report.is_complete(), "{:?}", image.report);
+    // A refine of the whole file gives the image, with nothing missing.
+    let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+    decoder.feed(&bytes);
+    match decoder.refine() {
+        Ok(rust_j2k::Refined::Image(image)) => {
+            assert_eq!(flat(&image), oracle);
+            assert!(image.report.is_complete(), "{:?}", image.report);
+            assert!(image.report.entries.is_empty(), "{:?}", image.report);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A tile that holds no sample may also carry a tile-part:
+/// `no_tile_part_l1` with an empty tile-part for each such tile, after the
+/// others, decodes to the same image.
+#[test]
+fn a_tile_with_no_sample_may_still_carry_a_tile_part() {
+    let bytes = read("no_tile_part_l1.j2k");
+    let mut with_parts = bytes[..bytes.len() - 2].to_vec();
+    for tile in NO_SAMPLE {
+        with_parts.extend(synth::tile_part(tile, 0, 1, &[], &[]));
+    }
+    with_parts.extend([0xFF, 0xD9]);
+    for strict in [true, false] {
+        let options = DecodeOptions::default().with_strict(strict);
+        let image = decode_with(&with_parts, &options)
+            .unwrap_or_else(|e| panic!("strict {strict}: {e}"));
+        assert_eq!(flat(&image), read("no_tile_part_l1.opj.raw"));
+        assert!(image.report.entries.is_empty(), "{:?}", image.report);
+    }
+    // Each tile alone gives the same with and without the empty tile-parts.
+    for tile in 0..30 {
+        let options = DecodeOptions::default().with_region(Region::Tile(tile));
+        let outcome = |bytes: &[u8]| format!("{:?}", decode_with(bytes, &options).map(|i| flat(&i)));
+        assert_eq!(outcome(&bytes), outcome(&with_parts), "tile {tile}");
+    }
+}
+
+/// A tile that holds a sample at full resolution is missing without a
+/// tile-part, at any reduction. Tile 16 of `no_tile_part_l1` spans grid
+/// rows 18 to 24, component rows 5 to 6, one row; at a reduction of 1 that
+/// is rows ceil(5/2) = 3 to ceil(6/2) = 3, none. Without its tile-part the
+/// decode is refused with `strict` on, and with it off reports the tile
+/// missing, at a reduction of 0 and of 1.
+#[test]
+fn a_tile_with_samples_only_at_full_resolution_is_still_missing() {
+    let bytes = without_tile(&read("no_tile_part_l1.j2k"), 16);
+    for reduction in [0, 1] {
+        let strict = DecodeOptions::default().with_resolution_reduction(reduction);
+        let refused = decode_with(&bytes, &strict).map(|_| ());
+        assert!(
+            matches!(&refused, Err(Error::Codestream(d))
+                if d.message() == "the codestream carries no tile-part for tile 16"),
+            "reduction {reduction}: {refused:?}"
+        );
+        let image = decode_with(&bytes, &strict.with_strict(false)).unwrap();
+        assert!(!image.report.is_complete());
+        assert!(
+            matches!(&image.report.entries[..],
+                [ReportEntry::MissingTiles { tiles, .. }] if *tiles == (16..17)),
+            "reduction {reduction}: {:?}",
+            image.report
+        );
+    }
+}
+
+/// A tile that holds a sample of one component and none of another is
+/// missing without a tile-part: tile 3 of `x_l0_lrcp` holds none of
+/// component 1 but some of component 0. With `strict` on the decode and an
+/// `IncrementalDecoder` refuse the file; with it off the decode reports the
+/// tile missing.
+#[test]
+fn a_tile_with_a_sample_of_one_component_is_still_missing() {
+    let bytes = without_tile(&read("x_l0_lrcp.j2k"), 3);
+    let message = "the codestream carries no tile-part for tile 3";
+    let strict = DecodeOptions::default();
+    let refused = decode_with(&bytes, &strict).map(|_| ());
+    assert!(
+        matches!(&refused, Err(Error::Codestream(d)) if d.message() == message),
+        "{refused:?}"
+    );
+    let mut decoder = IncrementalDecoder::new(strict.clone()).unwrap();
+    decoder.feed(&bytes);
+    let finished = decoder.finish().map(|_| ());
+    assert!(
+        matches!(&finished, Err(Error::Codestream(d)) if d.message() == message),
+        "{finished:?}"
+    );
+    let image = decode_with(&bytes, &strict.with_strict(false)).unwrap();
+    assert!(!image.report.is_complete());
+    assert!(
+        matches!(&image.report.entries[..],
+            [ReportEntry::MissingTiles { tiles, .. }] if *tiles == (3..4)),
+        "{:?}",
+        image.report
+    );
+}

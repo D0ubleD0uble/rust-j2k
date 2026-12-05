@@ -937,8 +937,8 @@ the file before it gets to the tile refused, for what only decoding finds, and
 so name another tile, kind or factor, or give another error: a fault or a work
 bound in the packets or code-blocks of a lower tile (with `strict` on, data
 that ends early or runs on past the last packet), or, with `strict` off, the
-charge of a step for each tile-component of the tiles read that have no
-tile-part, past the packet work bound. The header read decodes no packet, so
+charge of a step for each tile-component of the tiles read that hold a
+sample and have no tile-part, past the packet work bound. The header read decodes no packet, so
 it does not follow the decode there; `tests/tile_geometry_cap.rs` shows a case
 of the first and of the last. The main header is parsed into memory, but
 its `PPM` data is checked where it is in the input, not copied: the parse

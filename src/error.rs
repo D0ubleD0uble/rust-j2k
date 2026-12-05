@@ -68,7 +68,8 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// - A [`Error::Limit`] or [`Error::InvalidOptions`] the header read gives for
 ///   a tile, where the decode first refuses the file for something only it
 ///   checks: a fault or a work bound in a lower tile's data, or, with
-///   `strict` off, the work charged for tiles that have no tile-part.
+///   `strict` off, the work charged for tiles that hold a sample and have
+///   no tile-part.
 ///
 /// Separately, the header read can return `Ok` for a fault only decoding
 /// finds.

@@ -165,7 +165,8 @@ pub enum ReportEntry {
     /// in the output, after the DC level shift, as
     /// `opj_decompress -allow-partial` writes them: 0 for an unsigned
     /// component, not its mid-gray, and 0 for a signed one. A JP2 palette
-    /// then maps them as any other index 0.
+    /// then maps them as any other index 0. A tile that holds no sample of
+    /// any component (ISO B.3) needs no tile-part, and is not named here.
     #[non_exhaustive]
     MissingTiles {
         /// The tiles, a run of consecutive tile indices.

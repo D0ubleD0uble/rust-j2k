@@ -33,6 +33,11 @@ the components' samples one after another. For each encode, the oracle
 right edge or bottom, which holds no sample of component 1, and for each
 encode under two wavelet levels `<name>.r1.opj.raw` is `opj_decompress -r 1`.
 
+Last, `no_tile_part_l1` (see `NO_TILE_PART`): an encode whose image area
+the script narrows in `SIZ` until its edge tiles hold no sample, dropping
+their tile-parts. Its oracle is `opj_decompress` of the result, which the
+script checks against the decode of the encode, cropped.
+
 Usage: python3 scripts/gen-empty-tile-component-fixtures.py
 Requires OpenJPEG 2.5.0 `opj_compress` and `opj_decompress` on PATH.
 """
@@ -209,6 +214,70 @@ PROBES = {
 }
 
 
+# An encode whose edge tiles hold no sample and carry no tile-part.
+# `opj_compress` 2.5.0 cannot write a tile with no sample (it fails "Cannot
+# encode tile", or asserts on the first tile), so the encode is of a larger
+# image whose edge tiles hold one column or row of the component, and the
+# script then narrows the image area in `SIZ` by that column or row on each
+# side and drops the tile-parts of the tiles left with no sample. The tiles
+# that keep a sample keep their tile-component rectangles (ISO B-12), so
+# their tile-parts stand as encoded. name -> (width, height, sub-sampling,
+# flags, the narrowed image area (XOsiz, YOsiz, Xsiz, Ysiz)).
+NO_TILE_PART = {
+    # 1 x 1 at (6, 4) to (35, 33) in tiles of 8 x 6; one component, 3 x 4
+    # sub-sampled. Narrowed to (7, 5) to (33, 31), tile column 0 spans grid
+    # columns 7 to 8, component columns ceil(7/3) = 3 to ceil(8/3) = 3, and
+    # so on for column 4 and rows 0 and 5: 18 of the 30 tiles hold no sample.
+    "no_tile_part_l1": (29, 29, (3, 4), ["-t", "8,6", "-n", "2", "-d", "6,4"], (7, 5, 33, 31)),
+}
+
+
+def siz_area(data: bytes) -> tuple[int, int, int, int, int, int, int, int, list[tuple[int, int]]]:
+    """The `SIZ` of a codestream: Xsiz, Ysiz, XOsiz, YOsiz, XTsiz, YTsiz,
+    XTOsiz, YTOsiz and each component's (XRsiz, YRsiz)."""
+    assert data[2:4] == b"\xff\x51"
+    fields = struct.unpack(">8I", data[8:40])
+    count = struct.unpack(">H", data[40:42])[0]
+    subs = [(data[43 + 3 * c], data[44 + 3 * c]) for c in range(count)]
+    return (*fields, subs)
+
+
+def tiles_with_no_sample(data: bytes) -> set[int]:
+    """The tiles that hold no sample of any component (ISO B-7, B-12)."""
+    x1, y1, x0, y0, tw, th, tox, toy, subs = siz_area(data)
+    across, down = ceil_div(x1 - tox, tw), ceil_div(y1 - toy, th)
+    out = set()
+    for tile in range(across * down):
+        p, q = tile % across, tile // across
+        tx0, tx1 = max(tox + p * tw, x0), min(tox + (p + 1) * tw, x1)
+        ty0, ty1 = max(toy + q * th, y0), min(toy + (q + 1) * th, y1)
+        if all(ceil_div(tx0, dx) == ceil_div(tx1, dx) or ceil_div(ty0, dy) == ceil_div(ty1, dy)
+               for dx, dy in subs):
+            out.add(tile)
+    return out
+
+
+def narrow(data: bytes, area: tuple[int, int, int, int]) -> tuple[bytes, set[int]]:
+    """`data` with the image area in `SIZ` set to `area` and the tile-parts
+    of the tiles that then hold no sample dropped, and those tiles."""
+    out = bytearray(data)
+    x0, y0, x1, y1 = area
+    struct.pack_into(">4I", out, 8, x1, y1, x0, y0)
+    empty = tiles_with_no_sample(bytes(out))
+    at = out.index(b"\xff\x90")
+    kept = bytes(out[:at])
+    while out[at:at + 2] == b"\xff\x90":
+        tile, length = struct.unpack(">HI", out[at + 4:at + 10])
+        if length == 0:
+            sys.exit("a tile-part with `Psot` 0")
+        if tile not in empty:
+            kept += bytes(out[at:at + length])
+        at += length
+    if out[at:] != b"\xff\xd9":
+        sys.exit("the tile-parts do not end at `EOC`")
+    return kept + b"\xff\xd9", empty
+
+
 def main() -> None:
     require_openjpeg("opj_compress", "opj_decompress")
     DIR.mkdir(parents=True, exist_ok=True)
@@ -281,6 +350,33 @@ def main() -> None:
             oracle = opj_decode(j2k, 2, tmp)
             (DIR / f"{name}.opj.raw").write_bytes(oracle)
             print(f"{name}: {list(oracle)}")
+        for name, (w, h, (dx, dy), flags, area) in NO_TILE_PART.items():
+            src = tmp / f"{name}.raw"
+            src.write_bytes(source(w, h, [(dx, dy)]))
+            wide = tmp / f"{name}.wide.j2k"
+            run("opj_compress", "-i", str(src), "-o", str(wide), "-F",
+                f"{w},{h},1,8,u@{dx}x{dy}", *flags)
+            data = wide.read_bytes()
+            if tiles_with_no_sample(data):
+                sys.exit(f"{name}: the encode has a tile with no sample")
+            narrowed, empty = narrow(data, area)
+            j2k = DIR / f"{name}.j2k"
+            j2k.write_bytes(narrowed)
+            oracle = opj_decode(j2k, 1, tmp)
+            # The narrowed image is the encode's, less the component columns
+            # and rows the dropped tiles held.
+            x1, y1, x0, y0, *_ = siz_area(data)
+            nx0, ny0, nx1, ny1 = area
+            full = opj_decode(wide, 1, tmp)
+            stride = ceil_div(x1, dx) - ceil_div(x0, dx)
+            left, top = ceil_div(nx0, dx) - ceil_div(x0, dx), ceil_div(ny0, dy) - ceil_div(y0, dy)
+            crop = bytes(full[(top + y) * stride + left + x]
+                         for y in range(ceil_div(ny1, dy) - ceil_div(ny0, dy))
+                         for x in range(ceil_div(nx1, dx) - ceil_div(nx0, dx)))
+            if oracle != crop:
+                sys.exit(f"{name}: the narrowed decode is not the encode's, cropped")
+            (DIR / f"{name}.opj.raw").write_bytes(oracle)
+            print(f"{name}: {len(oracle)} samples, no tile-part for tiles {sorted(empty)}")
 
 
 if __name__ == "__main__":

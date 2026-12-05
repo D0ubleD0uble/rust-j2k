@@ -611,6 +611,7 @@ fn count_geometry(
         reduction,
         cap,
         strict,
+        empty: siz.empty_tiles(),
         walk: earlier.as_mut().and_then(|earlier| earlier.walk.take()),
         begun: false,
         known: match &mut earlier {
@@ -658,9 +659,11 @@ fn count_geometry(
             if let Some(lowest) = pending.take() {
                 rescue.begin(lowest as usize);
                 if strict
-                    && (lowest..=index)
-                        .rev()
-                        .any(|tile| fits(tile).is_some() && rescue.find(tile).is_none())
+                    && (lowest..=index).rev().any(|tile| {
+                        fits(tile).is_some()
+                            && !rescue.empty.holds_no_sample(tile)
+                            && rescue.find(tile).is_none()
+                    })
                 {
                     return Err(rescue
                         .walk_fault()
@@ -1400,6 +1403,8 @@ struct Rescue<'a> {
     reduction: u8,
     cap: samples::Cap,
     strict: bool,
+    /// The tiles that hold no sample, which need no tile-part.
+    empty: codestream::markers::EmptyTiles<'a>,
     /// The walk of the tile-parts, from the first tile counted on, and
     /// where it found the first tile-part of each tile the selection reads:
     /// at index `tile - from`, for each tile from the first counted to the
@@ -1564,10 +1569,11 @@ impl<'a> Rescue<'a> {
             }
         }
         // A tile with no tile-part: the decode refuses the file with `strict`
-        // on, and leaves the tile out with it off.
+        // on, unless the tile holds no sample, and leaves the tile out with
+        // it off.
         let part = match self.find(index) {
             Some(part) => part,
-            None if self.strict => {
+            None if self.strict && !self.empty.holds_no_sample(index) => {
                 let cap = self.cap;
                 return match self
                     .walk_fault()

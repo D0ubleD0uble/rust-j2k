@@ -487,7 +487,7 @@ pub fn read_header(bytes: &[u8]) -> Result<Header> {
 ///   (with `strict` on, data that ends early or runs on past the last
 ///   packet), or
 /// - with `strict` off, the charge of a step for each tile-component of the
-///   tiles read that have no tile-part, past the
+///   tiles read that hold a sample and have no tile-part, past the
 ///   [`packet_work_limit`](DecodeOptions::packet_work_limit).
 ///
 /// ## Faults in the tile-parts

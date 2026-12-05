@@ -1535,6 +1535,7 @@ fn walk_tiles<'a>(
 
     // Not strict: the run of missing tiles being gathered, as (first, end).
     let mut missing: Option<(u32, u32)> = None;
+    let empty = main.siz.empty_tiles();
     for (index, &slot) in slots.iter().enumerate() {
         // A record is made before its first tile-part is read, so one whose
         // part the input ended inside has no parts, and its tile is missing.
@@ -1542,6 +1543,14 @@ fn walk_tiles<'a>(
             .then(|| &tiles[usize::from(slot)])
             .filter(|tile| !tile.parts.is_empty());
         let Some(tile) = tile else {
+            // A tile that holds no sample has nothing to carry, so it is
+            // not missing, and it ends a run of tiles that are.
+            if empty.holds_no_sample(index as u32) {
+                if let Some((first, end)) = missing.take() {
+                    entries.push(ReportEntry::MissingTiles { tiles: first..end });
+                }
+                continue;
+            }
             if strict {
                 return Err(Error::codestream(format!(
                     "the codestream carries no tile-part for tile {index}"

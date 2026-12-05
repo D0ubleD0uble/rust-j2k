@@ -502,6 +502,32 @@ impl Siz {
         })
     }
 
+    /// What tells the tiles that hold no sample apart (see [`EmptyTiles`]).
+    pub fn empty_tiles(&self) -> EmptyTiles<'_> {
+        let mut by_x: Vec<(u8, [u64; 4])> = Vec::new();
+        let mut ys = [0u64; 4];
+        for c in &self.components {
+            // A factor of 0 is refused with `SIZ`; were one let through,
+            // its component would count as holding a sample everywhere, so
+            // no tile is taken for empty on its account.
+            let (x, y) = (c.x_sampling, c.y_sampling);
+            let set = match by_x.iter_mut().find(|(seen, _)| *seen == x) {
+                Some((_, set)) => set,
+                None => {
+                    by_x.push((x, [0; 4]));
+                    &mut by_x.last_mut().expect("just pushed").1
+                }
+            };
+            set[usize::from(y / 64)] |= 1 << (y % 64);
+            ys[usize::from(y / 64)] |= 1 << (y % 64);
+        }
+        EmptyTiles {
+            siz: self,
+            by_x,
+            ys,
+        }
+    }
+
     /// The whole image area on component `comp`'s sample grid (ISO B.2) — the
     /// canvas each tile-component is placed into. Its extent is
     /// [`component_extent_at`](Self::component_extent_at) at reduction 0.
@@ -592,6 +618,52 @@ impl Siz {
             reduce(self.x_size, self.x_offset, xr),
             reduce(self.y_size, self.y_offset, yr),
         ))
+    }
+}
+
+/// Which tiles hold no sample of any component at full resolution: every
+/// one of the tile's [`tile_component_rect`](Siz::tile_component_rect)s is
+/// empty (ISO B.3, Eq. B-12 gives `tcx0 == tcx1` or `tcy0 == tcy1`). Such a
+/// tile has no precinct and so no packet, and needs no tile-part. A
+/// reduction does not enter: a tile that holds a sample only at full
+/// resolution still has packets to carry.
+///
+/// Whether a tile-component is empty depends only on the component's
+/// sub-sampling factors, so the components are grouped by them: a tile
+/// holds a sample when, for some `XRsiz` whose columns the tile holds one
+/// of, a `YRsiz` paired with it has a row there too. That is at most 255
+/// columns and 255 rows checked a tile, where checking each component would
+/// be 16384, over as many as 65535 tiles that carry no tile-part.
+pub struct EmptyTiles<'a> {
+    siz: &'a Siz,
+    /// Each `XRsiz` of a component, with the set of `YRsiz` it comes with.
+    by_x: Vec<(u8, [u64; 4])>,
+    /// Every `YRsiz` of a component.
+    ys: [u64; 4],
+}
+
+impl EmptyTiles<'_> {
+    /// Whether tile `index` holds no sample. `false` if `index` names no
+    /// tile.
+    pub fn holds_no_sample(&self, index: u32) -> bool {
+        let Some(tile) = self.siz.tile_rect(index) else {
+            return false;
+        };
+        // Whether the span `[lo, hi)` of the reference grid holds a multiple
+        // of `factor`: a sample of a component sub-sampled by it (B-12).
+        let holds = |lo: u32, hi: u32, factor: u8| {
+            factor == 0 || lo.div_ceil(u32::from(factor)) < hi.div_ceil(u32::from(factor))
+        };
+        let mut rows = [0u64; 4];
+        for y in 0..=u8::MAX {
+            let bit = 1 << (y % 64);
+            if self.ys[usize::from(y / 64)] & bit != 0 && holds(tile.y0, tile.y1, y) {
+                rows[usize::from(y / 64)] |= bit;
+            }
+        }
+        !self.by_x.iter().any(|&(x, ys)| {
+            holds(tile.x0, tile.x1, x) && ys.iter().zip(rows).any(|(ys, rows)| ys & rows != 0)
+        })
     }
 }
 
