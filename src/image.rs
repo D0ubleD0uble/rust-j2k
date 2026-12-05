@@ -123,6 +123,7 @@ impl Image {
 
     /// The component at `index` in [`components`](Self::components) order,
     /// or `None` if out of range.
+    #[must_use]
     pub fn component(&self, index: usize) -> Option<&Component> {
         self.components.get(index)
     }
@@ -154,6 +155,7 @@ impl Component {
     }
 
     /// Sample at `(x, y)` on this component's own grid, or `None` if out of bounds.
+    #[must_use]
     pub fn sample(&self, x: u32, y: u32) -> Option<i32> {
         if x >= self.width || y >= self.height {
             return None;

@@ -236,6 +236,8 @@ pub struct IncrementalDecoder {
 impl IncrementalDecoder {
     /// A decoder with no bytes fed yet, which decodes under `options`.
     ///
+    /// # Errors
+    ///
     /// Options that are invalid whatever the input, which
     /// [`decode_with`] refuses before it reads a byte, are
     /// [`Error::InvalidOptions`] here. Options that do not fit the file,
@@ -567,6 +569,16 @@ impl IncrementalDecoder {
     /// column, at most about 1 MiB more, a `cdef` as 10 bytes an entry and an
     /// `ftyp` as 4 bytes a code. A call made while another thread is in one
     /// reads from the start.
+    ///
+    /// # Errors
+    ///
+    /// The error [`read_header_with`](crate::read_header_with) gives with
+    /// `strict` off on the bytes fed: a fault in the boxes, the main header or
+    /// the tile-parts it reads ([`Error::Codestream`], [`Error::Marker`],
+    /// [`Error::FileFormat`], [`Error::Unsupported`]), options that do not fit
+    /// the file ([`Error::InvalidOptions`]), or a limit ([`Error::Limit`]).
+    /// [`Error::Incomplete`] is `Ok(None)` instead, and an error held back as
+    /// above is not returned.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is
@@ -609,6 +621,8 @@ impl IncrementalDecoder {
     /// [`options`](Self::options). It clears an error an earlier refine
     /// returned, as the new options may not give it.
     ///
+    /// # Errors
+    ///
     /// Options invalid whatever the input are [`Error::InvalidOptions`], as
     /// in [`new`](Self::new), and leave the decoder as it was.
     pub fn set_resolution_reduction(&mut self, levels: u8) -> Result<()> {
@@ -620,8 +634,7 @@ impl IncrementalDecoder {
 
     /// Decode the first `layers` quality layers from now on: the
     /// [`max_quality_layers`](DecodeOptions::max_quality_layers) of the
-    /// later refines and of [`finish`](Self::finish). `Some(0)` is
-    /// [`Error::InvalidOptions`], and leaves the decoder as it was.
+    /// later refines and of [`finish`](Self::finish).
     ///
     /// The packet walks kept were read under the old layer cap, which
     /// decides the coding passes they keep, so the next refine that decodes
@@ -633,6 +646,11 @@ impl IncrementalDecoder {
     /// [`set_resolution_reduction`](Self::set_resolution_reduction), the
     /// change does not make the next refine decode sooner, and it clears an
     /// error an earlier refine returned.
+    ///
+    /// # Errors
+    ///
+    /// `Some(0)` is [`Error::InvalidOptions`], and leaves the decoder as it
+    /// was.
     pub fn set_max_quality_layers(&mut self, layers: Option<u16>) -> Result<()> {
         if self.options.max_quality_layers == layers {
             return Ok(());
@@ -641,8 +659,7 @@ impl IncrementalDecoder {
     }
 
     /// Decode `region` from now on: the [`region`](DecodeOptions::region)
-    /// of the later refines and of [`finish`](Self::finish). An empty window
-    /// is [`Error::InvalidOptions`], and leaves the decoder as it was.
+    /// of the later refines and of [`finish`](Self::finish).
     ///
     /// The packet walks do not depend on the region, so the walks kept are
     /// reused: a tile the new region reads goes on from where its walk
@@ -655,6 +672,11 @@ impl IncrementalDecoder {
     /// [`set_max_quality_layers`](Self::set_max_quality_layers)
     /// describes. As there, the change does not make the next refine decode
     /// sooner, and it clears an error an earlier refine returned.
+    ///
+    /// # Errors
+    ///
+    /// An empty window is [`Error::InvalidOptions`], and leaves the decoder
+    /// as it was.
     pub fn set_region(&mut self, region: Region) -> Result<()> {
         if self.options.region == region {
             return Ok(());
@@ -696,6 +718,18 @@ impl IncrementalDecoder {
     /// `PPM` data (4.19 million empty records), a refine that decodes takes
     /// about 64 ms and allocates about 64 KB (31 KB peak). One that only
     /// waits for the bytes to double allocates nothing and takes under 1 µs.
+    ///
+    /// # Errors
+    ///
+    /// An error is one that more bytes cannot replace (see
+    /// [`IncrementalDecoder`]): a fault in the boxes, the main header or the
+    /// tile-parts ([`Error::Codestream`], [`Error::Marker`],
+    /// [`Error::FileFormat`], [`Error::Unsupported`]), options that do not fit
+    /// the file ([`Error::InvalidOptions`]), or a limit more bytes do not lift
+    /// ([`Error::Limit`]), such as an image too large for the target to
+    /// address, or a refusal of the image under [`SampleLimit::AtMost`](crate::SampleLimit::AtMost). A refusal
+    /// more bytes can lift, and an error they can replace, are
+    /// [`Refined::Waiting`] instead.
     ///
     /// Any error is the one `decode_with` gives on those bytes, and more
     /// bytes will not clear it: each later call returns it again, until a
@@ -800,6 +834,13 @@ impl IncrementalDecoder {
     /// can be called again and gives the same result. When it refuses a
     /// work limit, [`into_bytes`](Self::into_bytes) gives the bytes back to
     /// decode with the limit raised.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`decode_with`] under the decoder's options, except that
+    /// a file that ends before its main header is whole is
+    /// [`Error::FileFormat`] or [`Error::Codestream`] (above), not
+    /// [`Error::Incomplete`].
     pub fn finish(&self) -> Result<Image> {
         match decode_with(&self.bytes, &self.options) {
             Err(Error::Incomplete(why)) => {
@@ -927,6 +968,7 @@ pub enum Refined {
 impl Refined {
     /// The image, or `None` when the refine waits, for a caller who does
     /// not need the reason.
+    #[must_use]
     pub fn image(self) -> Option<Image> {
         match self {
             Refined::Image(image) => Some(image),

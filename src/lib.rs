@@ -161,7 +161,24 @@
 //! ([`Waiting`]), and
 //! [`finish`](IncrementalDecoder::finish) decodes the whole input once it
 //! ends. Each refine goes on from where the last one stopped reading
-//! packets.
+//! packets. A refine decodes again only once the bytes fed have doubled
+//! since its last try ([`Waiting::MoreBytes`] says at how many), so the image
+//! can stay the same for up to the last half of a download. To show what has
+//! arrived at any moment, decode it yourself:
+//! `decode_with(decoder.bytes(), &decoder.options().clone().with_strict(false))`
+//! (see [`IncrementalDecoder::options`]).
+//!
+//! # Threads and async code
+//!
+//! A decode runs on the calling thread until it returns. It is CPU-bound,
+//! starts no threads and does no I/O: the caller passes the bytes. This holds
+//! for [`decode`], [`decode_with`], [`read_header`], [`read_header_with`] and
+//! the [`IncrementalDecoder`] methods. In async code, call them from
+//! `spawn_blocking` or on a thread pool of your own, so they do not stall the
+//! executor. Every public type is `Send` and `Sync`. There is no call to
+//! cancel a decode once it has started; to bound its time, see [Running a
+//! decode
+//! service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
 //!
 //! # Limits
 //!
@@ -176,8 +193,37 @@
 //! [`LimitKind`]. For one of the three it also gives the [`Raise`] to
 //! retry with (see [`Raise`] for how far to trust it).
 //!
-//! For a file from a source you trust, lift all three. [`WorkLimit`] and
-//! [`LimitDetail`] have examples that retry after an `Error::Limit`.
+//! For a file from a source you trust, retry with the limit that refused it
+//! raised, as [`DecodeOptions::raised_for`] sets it:
+//!
+//! ```
+//! use rust_j2k::{DecodeOptions, Error, decode, decode_with};
+//!
+//! # let bytes = include_bytes!(concat!(
+//! #     env!("CARGO_MANIFEST_DIR"),
+//! #     "/tests/fixtures/tier1_work_bound/t1bomb_1024_64_88.j2k"
+//! # )).to_vec();
+//! # /*
+//! let bytes = std::fs::read("image.j2k")?;
+//! # */
+//! let image = match decode(&bytes) {
+//!     Err(Error::Limit(limit)) => match DecodeOptions::default().raised_for(&limit) {
+//!         Some(options) => decode_with(&bytes, &options)?,
+//!         // No option raises this limit, or the refusal gave no factor.
+//!         None => return Err(Error::Limit(limit).into()),
+//!     },
+//!     result => result?,
+//! };
+//! # assert_eq!((image.width, image.height), (1024, 1024));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! The retry can be refused again, by the same limit or another. The [loop in
+//! the README][retry-loop] retries a few times and caps the factor, and
+//! [`WorkLimit`] and [`LimitDetail`] have more examples. Or lift all three
+//! limits for a file you trust.
+//!
+//! [retry-loop]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/README.md#large-files
 //!
 //! # Stability
 //!
@@ -366,6 +412,22 @@ mod readme_examples {}
 /// since the format has no checksum, and damage can show up as any variant
 /// (see the crate docs).
 ///
+/// # Errors
+///
+/// - [`Error::Incomplete`]: the input ends before the codestream's main header
+///   is whole.
+/// - [`Error::Codestream`]: the input is not JPEG 2000, the layout of its
+///   markers, tile-parts or packets is broken, its data ends early, or its
+///   coded data is corrupt.
+/// - [`Error::Marker`]: a marker segment says something invalid.
+/// - [`Error::FileFormat`]: a JP2 box is malformed, or a box after the
+///   codestream is cut short.
+/// - [`Error::Unsupported`]: valid JPEG 2000 that uses a feature this decoder
+///   does not read.
+/// - [`Error::Limit`]: the file is past one of the limits above, or a guard
+///   with no option.
+/// - [`Error::Inconsistent`]: a bug in this decoder.
+///
 /// [sample-limit]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-sample-limit
 /// [work-bound]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-tier-2-work-bound
 /// [tier1-bound]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-tier-1-work-bound
@@ -405,6 +467,16 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
 ///     Err(e) => println!("refused: {e}"),
 /// }
 /// ```
+///
+/// # Errors
+///
+/// The [`Error`] that [`decode`] returns for a fault in what the read
+/// covers: [`Error::Incomplete`] for input that ends before the main header is
+/// whole, [`Error::Codestream`], [`Error::Marker`] or [`Error::FileFormat`]
+/// for a damaged file, [`Error::Unsupported`] for a feature this decoder does
+/// not read, and [`Error::Limit`] for an image past the sample limit, a tile
+/// past a cap, or another guard. [`read_header_with`] says what the read
+/// covers.
 pub fn read_header(bytes: &[u8]) -> Result<Header> {
     read_header_with(bytes, &DecodeOptions::default())
 }
@@ -546,6 +618,10 @@ pub fn read_header(bytes: &[u8]) -> Result<Header> {
 ///   tile-parts restate.
 ///
 /// # Errors
+///
+/// The errors of [`read_header`], plus [`Error::InvalidOptions`] for options
+/// that are invalid on their own, contradict each other, or do not fit the
+/// file.
 ///
 /// A fault in what the read covers is the same [`Error`] that
 /// `decode_with(bytes, options)` returns for that input, since `decode_with`
@@ -791,8 +867,8 @@ pub struct DecodeOptions {
     pub(crate) code_block_work_cap: Option<u64>,
 }
 
-/// The derived format, with the fuzz cap shown only when it is set, so the
-/// options print the same outside the fuzz targets.
+// The derived format, with the fuzz cap shown only when it is set, so the
+// options print the same outside the fuzz targets.
 impl std::fmt::Debug for DecodeOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Destructured so that a new field cannot be left out.
@@ -1905,10 +1981,14 @@ impl DecodeOptions {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
-/// Failures are the same [`Error`] variants as [`decode`], plus
-/// [`Error::InvalidOptions`] for options that are invalid on their own
-/// (a limit of `Raised(0)`, a [`max_quality_layers`](DecodeOptions::max_quality_layers)
-/// of `Some(0)`), contradict each other, or do not fit the file.
+/// # Errors
+///
+/// The errors of [`decode`], plus [`Error::InvalidOptions`] for options that
+/// are invalid on their own (a limit of `Raised(0)`, a
+/// [`max_quality_layers`](DecodeOptions::max_quality_layers) of `Some(0)`),
+/// contradict each other, or do not fit the file. With
+/// [`strict`](DecodeOptions::strict) off, missing data and leftover bytes are
+/// not an error.
 pub fn decode_with(bytes: &[u8], options: &DecodeOptions) -> Result<Image> {
     pipeline::decode::decode_metered(bytes, options, None)
 }
