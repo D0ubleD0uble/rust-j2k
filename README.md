@@ -338,12 +338,14 @@ fn show_as_it_arrives(pieces: &[&[u8]]) -> Result<(), rust_j2k::Error> {
 }
 ```
 
-`refine` decodes again only once the bytes fed have doubled since its last
-try (`Waiting::MoreBytes` says at how many), so the image can stay the same
-for up to the last half of a download. To show what has arrived at any moment,
-decode it yourself:
+`refine` decodes when the bytes fed have doubled since its last try (it may
+decode more often; `Waiting::MoreBytes` says at how many), so the image can
+stall for up to the last half of a download. To show what has arrived at any
+moment, decode it yourself:
 `decode_with(decoder.bytes(), &decoder.options().clone().with_strict(false))`.
 That decode is not held to the doubling and changes nothing in the decoder.
+Each call decodes all the bytes fed, so make it when you need a frame, not on
+every chunk.
 
 ### Large files
 

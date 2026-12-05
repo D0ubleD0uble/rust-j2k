@@ -31,16 +31,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
       Refined::Image(image) => show(image),
       Refined::Waiting(Waiting::SampleLimit { limit, .. }) => return Err(Error::Limit(limit)),
       Refined::Waiting(Waiting::Held { error, .. }) => return Err(error),
-      // The other waits. `Refined` is `#[non_exhaustive]`.
+      // The other waits: `Refined` and `Waiting` are `#[non_exhaustive]`.
       _ => {}
   }
   ```
 
   Stopping on `Held` gives up, as 0.5 did, on a file that more bytes would
-  decode or give an earlier error for. The other waits (more bytes, the main header, the work bounds
-  and the charge for missing tiles) were `Ok(None)` in 0.5, and
-  `Waiting::RepeatLimit` is new. A refusal of the image under
-  `SampleLimit::AtMost` is still an `Err`.
+  decode or give an earlier error for. The other waits (more bytes, the main
+  header, the work bounds and the charge for missing tiles) were `Ok(None)`
+  in 0.5, and `Waiting::RepeatLimit` is new. A refusal of the image under
+  `SampleLimit::AtMost` is an `Err`.
 - The default sample limit grows with the input: the larger of 2^29 samples
   and 8 samples per byte, so past 64 MiB of input it admits more, and
   `SampleLimit::Raised(n)` is `n` times that (see Changed, #437). To keep

@@ -161,12 +161,13 @@
 //! ([`Waiting`]), and
 //! [`finish`](IncrementalDecoder::finish) decodes the whole input once it
 //! ends. Each refine goes on from where the last one stopped reading
-//! packets. A refine decodes again only once the bytes fed have doubled
-//! since its last try ([`Waiting::MoreBytes`] says at how many), so the image
-//! can stay the same for up to the last half of a download. To show what has
-//! arrived at any moment, decode it yourself:
+//! packets. A refine decodes when the bytes fed have doubled since its last
+//! try (it may decode more often; [`Waiting::MoreBytes`] says at how many),
+//! so the image can stall for up to the last half of a download. To show what
+//! has arrived at any moment, decode it yourself:
 //! `decode_with(decoder.bytes(), &decoder.options().clone().with_strict(false))`
-//! (see [`IncrementalDecoder::options`]).
+//! (see [`IncrementalDecoder::options`]). Each call decodes all the bytes
+//! fed, so make it when you need a frame, not on every chunk.
 //!
 //! # Threads and async code
 //!
@@ -1987,8 +1988,9 @@ impl DecodeOptions {
 /// are invalid on their own (a limit of `Raised(0)`, a
 /// [`max_quality_layers`](DecodeOptions::max_quality_layers) of `Some(0)`),
 /// contradict each other, or do not fit the file. With
-/// [`strict`](DecodeOptions::strict) off, missing data and leftover bytes are
-/// not an error.
+/// [`strict`](DecodeOptions::strict) off, missing tile data and leftover
+/// bytes are not an error; input cut before the main header is whole is still
+/// [`Error::Incomplete`].
 pub fn decode_with(bytes: &[u8], options: &DecodeOptions) -> Result<Image> {
     pipeline::decode::decode_metered(bytes, options, None)
 }

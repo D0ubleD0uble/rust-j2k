@@ -727,8 +727,9 @@ impl IncrementalDecoder {
     /// [`Error::FileFormat`], [`Error::Unsupported`]), options that do not fit
     /// the file ([`Error::InvalidOptions`]), or a limit more bytes do not lift
     /// ([`Error::Limit`]), such as an image too large for the target to
-    /// address, or a refusal of the image under [`SampleLimit::AtMost`](crate::SampleLimit::AtMost). A refusal
-    /// more bytes can lift, and an error they can replace, are
+    /// address, or a refusal of the image under
+    /// [`SampleLimit::AtMost`](crate::SampleLimit::AtMost). A refusal more
+    /// bytes can lift, and an error they can replace, are
     /// [`Refined::Waiting`] instead.
     ///
     /// Any error is the one `decode_with` gives on those bytes, and more
