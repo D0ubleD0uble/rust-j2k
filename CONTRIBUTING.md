@@ -59,7 +59,7 @@ clippy can pass code that CI's clippy fails.
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo +1.87 check                            # the minimum Rust version
+cargo +1.87 check --all-targets              # the minimum Rust version
 cargo deny check
 ```
 

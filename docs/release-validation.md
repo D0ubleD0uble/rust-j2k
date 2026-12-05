@@ -173,7 +173,7 @@ version check, the semver check or the dry run of the release cut.
   version check and the extended gate (step 5 of the same section):
 
   ```sh
-  cargo +<rust-version> check      # rust-version from Cargo.toml
+  cargo +<rust-version> check --all-targets  # rust-version from Cargo.toml
   RUSTDOCFLAGS='-D warnings' cargo doc --no-deps
   cargo publish --dry-run          # prints the packaged size
   ```

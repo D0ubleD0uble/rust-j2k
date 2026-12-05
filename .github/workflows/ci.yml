@@ -72,7 +72,9 @@ jobs:
         with:
           toolchain: "1.87"
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
-      - run: cargo check
+      # --all-targets also covers tests, examples and benches, so a newer-than-1.87
+      # API used only there fails here rather than for a contributor on 1.87.
+      - run: cargo check --all-targets
 
   deny:
     name: cargo-deny
