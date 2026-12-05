@@ -576,6 +576,29 @@ fn a_tile_with_no_sample_may_still_carry_a_tile_part() {
         assert_eq!(flat(&image), read("no_tile_part_l1.opj.raw"));
         assert!(image.report.entries.is_empty(), "{:?}", image.report);
     }
+    // Cut inside the last tile-part, of tile 29, which holds no sample:
+    // after its `SOT`, before its `SOD`. With `strict` off no sample is
+    // lost, so the image is whole and the report complete; it names the cut
+    // and the missing `EOC`, and no missing tile.
+    let cut = &with_parts[..with_parts.len() - 4];
+    let image = decode_with(cut, &DecodeOptions::default().with_strict(false)).unwrap();
+    assert_eq!(flat(&image), read("no_tile_part_l1.opj.raw"));
+    assert!(image.report.is_complete(), "{:?}", image.report);
+    assert!(
+        matches!(
+            image.report.entries[..],
+            [
+                ReportEntry::TruncatedTilePart {
+                    tile: 29,
+                    header_cut: true,
+                    ..
+                },
+                ReportEntry::MissingEoc { .. }
+            ]
+        ),
+        "{:?}",
+        image.report
+    );
     // Each tile alone gives the same with and without the empty tile-parts.
     for tile in 0..30 {
         let options = DecodeOptions::default().with_region(Region::Tile(tile));

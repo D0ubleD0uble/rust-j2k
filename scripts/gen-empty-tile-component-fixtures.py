@@ -224,7 +224,7 @@ PROBES = {
 # their tile-parts stand as encoded. name -> (width, height, sub-sampling,
 # flags, the narrowed image area (XOsiz, YOsiz, Xsiz, Ysiz)).
 NO_TILE_PART = {
-    # 1 x 1 at (6, 4) to (35, 33) in tiles of 8 x 6; one component, 3 x 4
+    # 29 x 29 at (6, 4) to (35, 33) in tiles of 8 x 6; one component, 3 x 4
     # sub-sampled. Narrowed to (7, 5) to (33, 31), tile column 0 spans grid
     # columns 7 to 8, component columns ceil(7/3) = 3 to ceil(8/3) = 3, and
     # so on for column 4 and rows 0 and 5: 18 of the 30 tiles hold no sample.

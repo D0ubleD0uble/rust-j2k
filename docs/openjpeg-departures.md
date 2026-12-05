@@ -1824,7 +1824,7 @@ report the same one. The exceptions are:
 - A `Limit` or `InvalidOptions` the header read gives for a tile, where the
   decode first refuses the file for something only it checks: a fault or a
   work bound in a lower tile's data, or, with `strict` off, the work charged
-  for tiles that have no tile-part.
+  for tiles that hold a sample and have no tile-part.
 
 Separately, `read_header_with` can return `Ok` for a fault only decoding
 finds. A JP2 file's box faults have no

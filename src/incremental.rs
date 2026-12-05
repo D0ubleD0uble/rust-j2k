@@ -354,7 +354,8 @@ impl IncrementalDecoder {
     /// ([`Error::InvalidOptions`]), such as [`Region::Tile`]`(500)` on a
     /// one-tile file. A decoder with `strict` on can get a header here for a
     /// file that `read_header_with` under the same options refuses for what
-    /// `strict` checks, such as a tile with no tile-part.
+    /// `strict` checks, such as a tile that holds a sample and has no
+    /// tile-part.
     /// [`read_header`](crate::read_header)`(decoder.bytes())` reads the
     /// header without the decoder's options. The default sample limit grows
     /// with the bytes fed, so a refusal of the image's samples here

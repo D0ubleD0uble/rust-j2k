@@ -441,9 +441,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A tile that holds no sample of any component needs no tile-part. A
   codestream that leaves such tiles out decodes with `strict` on, and with
   it off the report no longer names them in `MissingTiles` or calls the
-  image incomplete. OpenJPEG decodes these files too. A tile that holds a
-  sample at full resolution is still missing without a tile-part, at any
-  reduction (#817).
+  image incomplete; an input cut inside such a tile's tile-part is reported
+  complete too, with only the cut and the missing `EOC`, as no sample is
+  lost. OpenJPEG decodes these files too. A tile that holds a sample at full
+  resolution is still missing without a tile-part, at any reduction (#817).
 - `decode_with` and `IncrementalDecoder::refine` no longer copy the ICC
   profile of a `colr` box after the codestream to check it. Which files are
   accepted does not change (#741).

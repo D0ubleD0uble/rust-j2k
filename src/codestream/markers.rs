@@ -505,19 +505,23 @@ impl Siz {
     /// What tells the tiles that hold no sample apart (see [`EmptyTiles`]).
     pub fn empty_tiles(&self) -> EmptyTiles<'_> {
         let mut by_x: Vec<(u8, [u64; 4])> = Vec::new();
+        // For each `XRsiz`, one more than its position in `by_x`, or 0 where
+        // no component has it: one lookup a component, so the whole build is
+        // linear in the components.
+        let mut slot = [0u16; 256];
         let mut ys = [0u64; 4];
         for c in &self.components {
             // A factor of 0 is refused with `SIZ`; were one let through,
             // its component would count as holding a sample everywhere, so
             // no tile is taken for empty on its account.
             let (x, y) = (c.x_sampling, c.y_sampling);
-            let set = match by_x.iter_mut().find(|(seen, _)| *seen == x) {
-                Some((_, set)) => set,
-                None => {
-                    by_x.push((x, [0; 4]));
-                    &mut by_x.last_mut().expect("just pushed").1
-                }
-            };
+            let at = &mut slot[usize::from(x)];
+            if *at == 0 {
+                by_x.push((x, [0; 4]));
+                // At most 256 factors, so the count fits.
+                *at = by_x.len() as u16;
+            }
+            let set = &mut by_x[usize::from(*at) - 1].1;
             set[usize::from(y / 64)] |= 1 << (y % 64);
             ys[usize::from(y / 64)] |= 1 << (y % 64);
         }
@@ -631,9 +635,10 @@ impl Siz {
 /// Whether a tile-component is empty depends only on the component's
 /// sub-sampling factors, so the components are grouped by them: a tile
 /// holds a sample when, for some `XRsiz` whose columns the tile holds one
-/// of, a `YRsiz` paired with it has a row there too. That is at most 255
-/// columns and 255 rows checked a tile, where checking each component would
-/// be 16384, over as many as 65535 tiles that carry no tile-part.
+/// of, a `YRsiz` paired with it has a row there too. That is at most 256
+/// row and 255 column tests a tile, with no allocation, where checking each
+/// component would be 16384, over as many as 65535 tiles that carry no
+/// tile-part. Building it is one step a component.
 pub struct EmptyTiles<'a> {
     siz: &'a Siz,
     /// Each `XRsiz` of a component, with the set of `YRsiz` it comes with.
