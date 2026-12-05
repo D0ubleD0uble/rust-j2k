@@ -8,6 +8,60 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Migrating from 0.5
 
+- `IncrementalDecoder::refine` returns `Result<Refined>` in place of
+  `Result<Option<Image>>`, so a `match` on `Ok(Some(image))` and `Ok(None)`
+  no longer compiles (E0308). `Refined::Image(image)` is the old
+  `Ok(Some(image))`, and `Refined::Waiting(why)` says why there is no image
+  (see Changed). `decoder.refine()?.image()` gives an `Option<Image>`, but it
+  matches 0.5 only where 0.5 returned `Ok`. Two kinds of `Err` from 0.5 are
+  now waits, which `.image()` turns into `None`:
+  - a refusal by the default or a `Raised` sample limit, of the image or of a
+    tile's code-blocks or precincts, is `Waiting::SampleLimit { limit, .. }`,
+    as more bytes raise that limit (#437, #476);
+  - an error that more bytes can replace, such as a damaged packet header
+    before the `EOC`, or a fault in a JP2 box the bytes fed end inside, is
+    `Waiting::Held { error, .. }` (see Fixed). A refine decodes with
+    `strict` off, as in 0.5.
+
+  So a loop that stopped a download on `Err` now reads the whole file. To
+  stop as before, match the two:
+
+  ```rust
+  match decoder.refine()? {
+      Refined::Image(image) => show(image),
+      Refined::Waiting(Waiting::SampleLimit { limit, .. }) => return Err(Error::Limit(limit)),
+      Refined::Waiting(Waiting::Held { error, .. }) => return Err(error),
+      // The other waits: `Refined` and `Waiting` are `#[non_exhaustive]`.
+      _ => {}
+  }
+  ```
+
+  Stopping on `Held` gives up, as 0.5 did, on a file that more bytes would
+  decode or give an earlier error for. The other waits (more bytes, the main
+  header, the work bounds and the charge for missing tiles) were `Ok(None)`
+  in 0.5, and `Waiting::RepeatLimit` is new. A refusal of the image under
+  `SampleLimit::AtMost` is an `Err`.
+- The default sample limit grows with the input: the larger of 2^29 samples
+  and 8 samples per byte, so past 64 MiB of input it admits more, and
+  `SampleLimit::Raised(n)` is `n` times that (see Changed, #437). To keep
+  0.5's fixed ceiling, set
+  `DecodeOptions::default().with_sample_limit(SampleLimit::AtMost(1 << 29))`.
+  A refusal under `AtMost` has no `retry_with`.
+- `LimitKind::TileCodeBlocks` and `LimitKind::TilePrecincts` are adjustable:
+  their caps grow with the sample limit, and a refusal names a `Raised`
+  factor of `sample_limit` as its `retry_with`, which `raised_for` sets.
+  `read_header_with` counts the tiles it would read under the main header
+  and refuses a tile past a cap, where it returned the header in 0.5 (see
+  Changed, #476, #494).
+- Some refusals change variant (see Changed, #563). A match on the old
+  variant needs the new one:
+  - a Part 2 marker (`MCT`, `MCC`, `NLT`, `MCO`, `CBD`), an unrecognized
+    marker or a reserved marker 0xFF30 to 0xFF3F in a tile-part header:
+    `Error::Codestream` to `Error::Unsupported`;
+  - `PPT`, `SOP` or `EPH` in the main header, and a `PPT` in a codestream
+    that has a `PPM`: `Error::Unsupported` to `Error::Codestream`;
+  - a color transform over components 0 to 2 that do not share a wavelet:
+    `Error::Unsupported` to `Error::Marker`.
 - Some refusals move from `Error::Codestream` to `Error::Marker`, with the
   same messages. `Marker` is now a marker segment that says something
   invalid: a field, a length that does not fit its fields, or a coding
@@ -79,7 +133,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `[u8]`, `&[u8]`, `Vec<u8>` or byte array of the same bytes, either way
   round. Write `&payload[..]` where you passed a `&Vec<u8>`, and
   `payload.to_vec()` or `Vec::from(payload)` where you need one you own.
-  Cloning a `Payload` shares its bytes. It has no public constructor, so code
+  Cloning a `Payload` shares its bytes. A `Payload` of more than 15 bytes
+  can share one allocation with the others read in the same call, and
+  holding it keeps them all alive; to keep one without the rest, copy it
+  with `to_vec()`. It has no public constructor, so code
   can no longer build a `ColorSpace::RestrictedIcc`: match on it and read the
   profile (#769).
 - `Jp2Metadata::xml`, `uuid`, `ipr`, `uuid_info` and `color_specifications`,
@@ -340,8 +397,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an unknown marker in the main header, and a color transform over mixed
   wavelets (#579).
 - `IncrementalDecoder::refine` returns `Result<Refined>` in place of
-  `Result<Option<Image>>`. To migrate, call `.image()`:
-  `decoder.refine()?.image()` is the `Option<Image>` it returned before.
+  `Result<Option<Image>>` (see Migrating from 0.5).
   `Refined::Waiting` says why there is no image: `MoreBytes { until, .. }`,
   `HeaderIncomplete { .. }`, `SampleLimit { limit, .. }`,
   `WorkLimit { limit, .. }`, `BoundSpent { limit, .. }` and
@@ -435,6 +491,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `Error::Unsupported`.
   - Bytes that are not a marker where a tile-part header needs one stay
     `Error::Codestream`, with a message that says so.
+- The getters `message`, `kind`, `retry_with` and `refused_at` on the error
+  types, `RefusedAt::tile`, `amount` and `unit`, `LimitKind::is_adjustable`,
+  `Image::component`, `Component::sample`, `Refined::image` and the
+  `MetadataList` getters are `#[must_use]`, so a call whose result is
+  dropped warns (#819).
+- The docs give each public function and `IncrementalDecoder` method that
+  returns a `Result` an "Errors" section, say that a decode runs on the
+  calling thread with no I/O and how to call it from async code, say how to
+  show the bytes fed between refines, and open the README's "Large files"
+  with a one-retry example (#819).
 
 ### Fixed
 

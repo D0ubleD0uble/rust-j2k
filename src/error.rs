@@ -298,6 +298,7 @@ impl Error {
     /// // The diagnostic alone, after a label of your own.
     /// eprintln!("could not read the file: {}", error.message());
     /// ```
+    #[must_use]
     pub fn message(&self) -> &str {
         match self {
             Error::Codestream(d)
@@ -458,6 +459,7 @@ impl ErrorDetail {
 
     /// The diagnostic, without the prefix that the [`Error`]'s `Display`
     /// adds for the variant.
+    #[must_use]
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -519,6 +521,7 @@ pub struct LimitDetail {
 
 impl LimitDetail {
     /// Which limit refused the input.
+    #[must_use]
     pub fn kind(&self) -> LimitKind {
         self.kind
     }
@@ -549,6 +552,7 @@ impl LimitDetail {
     /// [`TilePrecincts`](LimitKind::TilePrecincts) that option is the sample
     /// limit, so a retry raises the limit on the whole image's samples, not
     /// only the tile's count.
+    #[must_use]
     pub fn retry_with(&self) -> Option<Raise> {
         self.retry_with
     }
@@ -607,6 +611,7 @@ impl LimitDetail {
     ///         .collect()
     /// }
     /// ```
+    #[must_use]
     pub fn refused_at(&self) -> Option<RefusedAt> {
         self.refused_at
     }
@@ -615,6 +620,7 @@ impl LimitDetail {
     /// not parse it: [`kind`](Self::kind),
     /// [`retry_with`](Self::retry_with) and [`refused_at`](Self::refused_at)
     /// hold its data.
+    #[must_use]
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -640,6 +646,7 @@ pub struct RefusedAt {
 impl RefusedAt {
     /// The index of the tile refused, in raster order from 0, as
     /// [`TileGrid::tile`](crate::TileGrid::tile) takes it.
+    #[must_use]
     pub fn tile(&self) -> u32 {
         self.tile
     }
@@ -649,6 +656,7 @@ impl RefusedAt {
     /// resolution, whatever the reduction, region or components; the
     /// sample-passes of the code-block work bound are only those of the
     /// code-blocks this decode reads under its options.
+    #[must_use]
     pub fn amount(&self) -> u64 {
         self.amount
     }
@@ -657,6 +665,7 @@ impl RefusedAt {
     /// limit's [`kind`](LimitDetail::kind): an
     /// [`AddressSpace`](LimitKind::AddressSpace) refusal of a tile counts
     /// code-blocks or precincts, whichever count is past the address space.
+    #[must_use]
     pub fn unit(&self) -> AmountUnit {
         self.unit
     }
@@ -725,6 +734,7 @@ impl LimitKind {
     /// [`TilePrecincts`](Self::TilePrecincts), which the sample limit raises.
     /// A tile whose geometry needs a sample limit past what the target can
     /// address is [`AddressSpace`](Self::AddressSpace) instead, which is not.
+    #[must_use]
     pub fn is_adjustable(self) -> bool {
         matches!(
             self,
