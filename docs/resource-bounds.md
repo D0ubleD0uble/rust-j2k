@@ -940,10 +940,10 @@ that ends early or runs on past the last packet), or, with `strict` off, the
 charge of a step for each tile-component of the tiles read that hold a sample
 and have no tile-part, past the packet work bound. The header read decodes no
 packet, so it does not follow the decode there; `tests/tile_geometry_cap.rs`
-shows a case of the first and of the last. The main header is parsed into memory, but
-its `PPM` data is checked where it is in the input, not copied: the parse
-holds 16 bytes for each `PPM` segment, at most 256. On a main header of
-16.8 MB of `PPM` markers holding 4.19 million empty records,
+shows a case of the first and of the last. The main header is parsed into
+memory, but its `PPM` data is checked where it is in the input, not copied:
+the parse holds 16 bytes for each `PPM` segment, at most 256. On a main
+header of 16.8 MB of `PPM` markers holding 4.19 million empty records,
 `read_header_with` peaks at 31 KB (168 MB before) and takes 63 ms (105 ms
 before), and on the same 16.8 MB as one record 31 KB (34 MB) in 29 µs (27
 ms). The decode builds each tile's packet headers from the `PPM` data as it

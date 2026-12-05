@@ -452,10 +452,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
 /// that read refuses a tile, finds a tile that holds a sample and has no
 /// tile-part before it, or stops at its budget (which can happen with no tile
 /// over a cap), it walks every tile-part header as the decode's parse does.
-/// That walk keeps no tile record: up to 14 bytes of heap a tile, plus the coding of each tile
-/// that later tile-parts restate with headers that differ. The packet
-/// headers of the last tile of a JP2 file whose tile-part has `Psot = 0`
-/// are read too. All of it is described on [`read_header_with`].
+/// That walk keeps no tile record: up to 14 bytes of heap a tile, plus the
+/// coding of each tile that later tile-parts restate with headers that
+/// differ. The packet headers of the last tile of a JP2 file whose tile-part
+/// has `Psot = 0` are read too. All of it is described on [`read_header_with`].
 ///
 /// ```
 /// use rust_j2k::{read_header, Error};
