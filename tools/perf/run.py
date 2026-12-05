@@ -4,6 +4,11 @@
     run.py check [--only SUBSTR]            check every decoder's output
     run.py time  [--only SUBSTR] [--runs N] time the decoders, interleaved
     run.py incremental [--runs N]           the incremental-decoder table
+    run.py instructions [--only SUBSTR] [--runs N] [--perf PATH]
+                                            user-space instruction counts
+
+`instructions` counts with `perf stat -e instructions:u`. A count is a proxy
+for time, not the time. It needs kernel.perf_event_paranoid at 1 or lower.
 
 Tool locations come from the environment (defaults in parentheses):
     PERF_DECODE  the tools/perf binary (target/release/perf-decode)
@@ -11,6 +16,7 @@ Tool locations come from the environment (defaults in parentheses):
     GROK         grk_decompress (grk_decompress on PATH)
     OJPH         ojph_expand (ojph_expand on PATH)
     OPJ_COMPRESS, OJPH_COMPRESS  to make the 8x8 file for the empty run
+    PERF_STAT    the perf binary for `instructions` (perf on PATH); --perf wins
     WORK         scratch directory for outputs (a fresh directory in /dev/shm)
 
 Needs python3 with numpy and /usr/bin/time (GNU).
@@ -643,11 +649,86 @@ def cmd_incremental(args):
         )
 
 
+def instructions(argv, work, perf_bin):
+    """User-space instructions of one run, summed over its threads."""
+    out = os.path.join(work, "perfstat")
+    r = subprocess.run(
+        [perf_bin, "stat", "-x,", "-e", "instructions:u", "-o", out, "--"] + argv,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if r.returncode != 0:
+        raise SystemExit(f"perf stat failed ({r.returncode}): {r.stderr.strip()[:200]}")
+    with open(out) as fh:
+        for line in fh:
+            cols = line.strip().split(",")
+            if len(cols) > 2 and cols[2].startswith("instructions"):
+                try:
+                    return int(cols[0])
+                except ValueError:
+                    raise SystemExit(f"perf stat gave no count: {line.strip()}")
+    raise SystemExit("perf stat printed no instructions line")
+
+
+def cmd_instructions(args):
+    """The instruction-count table: the median of N runs per cell, with the
+    empty run of the same decoder subtracted, like `time`. In-process rows
+    are one decode: a run of two decodes after the warm-up, minus a run of
+    one."""
+    work = work_dir()
+    pb = args.perf or env("PERF_STAT", "perf")
+    p1, ht = make_empty(work)
+    print(f"runs per cell: {args.runs} (median); counts in millions of instructions:u")
+    print(f"perf: {pb}; load: {os.getloadavg()}")
+    print("| file | decoder | threads | median M | min M | max M | empty M | net M |")
+    for f in chosen(args.only):
+        label, checked = check_file(f, work)
+        rows = [v for v, text in checked if text not in ("n/a", "cannot decode") and output_ok(text, f)]
+        counts = {v[0]: [] for v in rows}
+        empties = {v[0]: [] for v in rows}
+        for _ in range(args.runs):
+            for v in rows:
+                out = os.path.join(work, "t")
+                counts[v[0]].append(instructions(v[3](f, out), work, pb))
+                clean(work, out)
+                ef = ("empty", ht if v[0] == "openjph" else p1, "p1", None, None)
+                empties[v[0]].append(instructions(v[3](ef, out), work, pb))
+                clean(work, out)
+        for v in rows:
+            med = statistics.median(counts[v[0]])
+            emp = statistics.median(empties[v[0]])
+            print(
+                f"| {f[0]} | {v[0]} | {v[4]} | {med / 1e6:.1f} | {min(counts[v[0]]) / 1e6:.1f} "
+                f"| {max(counts[v[0]]) / 1e6:.1f} | {emp / 1e6:.1f} | {(med - emp) / 1e6:.1f} |"
+            )
+        for engine in ("rust-j2k", "hayro"):
+            if not any(v[0].startswith(engine.split("-")[0]) for v in rows):
+                continue
+            one_decode = []
+            for _ in range(args.runs):
+                n = []
+                for iters in ("1", "2"):
+                    a = [PERF, engine, f[1], "--iters", iters] + srgb(f, engine)
+                    if f[3]:
+                        a += ["--window", f[3]]
+                    if f[4] is not None:
+                        a += ["--tile", str(f[4])]
+                    n.append(instructions(a, work, pb))
+                one_decode.append(n[1] - n[0])
+            print(
+                f"| {f[0]} | {engine} in-process | 1 | {statistics.median(one_decode) / 1e6:.1f} "
+                f"| {min(one_decode) / 1e6:.1f} | {max(one_decode) / 1e6:.1f} | - | - |"
+            )
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("check", cmd_check), ("time", cmd_time), ("incremental", cmd_incremental)):
+    for name, fn in (("check", cmd_check), ("time", cmd_time), ("incremental", cmd_incremental), ("instructions", cmd_instructions)):
         s = sub.add_parser(name)
+        s.add_argument("--perf", default="")
         s.add_argument("--only", default="")
         s.add_argument("--runs", type=int, default=7)
         s.set_defaults(fn=fn)
