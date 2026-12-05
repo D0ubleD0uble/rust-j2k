@@ -732,7 +732,9 @@ cargo +nightly fuzz tmin decode fuzz/artifacts/decode/crash-<hash>
 
 `corpus/`, `artifacts/`, `coverage/`, and `target/` are git-ignored; only the
 target and its manifest are tracked, so the corpus stays reproducible from the
-committed fixtures. No seed corpus is committed: the commands above, and the CI
-smoke, build each one. The CI smoke (`.github/workflows/ci.yml`) seeds each
-target as the recipes above do, builds every target, and runs them for 15 to
+committed fixtures. The exception is `seeds/`, which holds a committed seed
+corpus for `jp2_boxes` and `incremental_decode`; the CI smoke reads it for those
+two targets. The other targets get their corpus from the commands above and the
+CI smoke. The CI smoke (`.github/workflows/ci.yml`) seeds each target as the
+recipes above do, builds every target, and runs them for 15 to
 60 s each, with `-timeout=30` and `-rss_limit_mb=4096`.

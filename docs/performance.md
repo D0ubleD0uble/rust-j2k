@@ -1,12 +1,13 @@
 # Performance
 
 This page compares the speed and peak memory of this decoder with OpenJPEG,
-Grok, OpenJPH and hayro-jpeg2000 on the same files. It names the release it
+Grok, OpenJPH and hayro-jpeg2000 on the same files. It names the commit it
 measured, the machine, every version and build flag, and the commands, so you
 can repeat it. Kakadu is left out because it is commercial.
 
-Measured commit: `d733b48` of `main` (`Cargo.toml` reads 0.5.0), with
-hayro-jpeg2000 0.5.0. Every table on this page was measured on that one
+Measured commit: `d733b48` of `main` (`Cargo.toml` reads 0.5.0). Its library
+code (`src/`) is the code that ships as 0.6.0. The hayro-jpeg2000 version is
+0.5.0. Every table on this page was measured on that one
 commit, in one sitting. The other decoders' versions are the ones in
 [Decoders and builds](#decoders-and-builds).
 
@@ -348,7 +349,7 @@ Its oracle is OpenJPEG, which decodes it. The row is marked generated in the
 tables.
 
 Where each file lives is in `tests/fixtures/README.md` and the conformance
-manifests; none of them is in the published crate.
+manifests; only `regular_latlon` is in the published crate.
 
 ## Method
 

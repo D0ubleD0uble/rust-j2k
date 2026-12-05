@@ -234,7 +234,7 @@ jobs:
       # The JP2 box target takes the box dictionary instead.
       # The committed seeds in fuzz/seeds/jp2_boxes follow as a read-only second
       # corpus directory. This run sets no -max_len, so libFuzzer sizes inputs to
-      # the largest seed (4530 bytes) and truncates none.
+      # the largest file in either directory, so no seed is truncated.
       - name: Fuzz jp2_boxes (30s)
         run: cargo fuzz run jp2_boxes fuzz/corpus/jp2_boxes fuzz/seeds/jp2_boxes --target x86_64-unknown-linux-gnu -- -dict=fuzz/jp2.dict -max_total_time=30 -rss_limit_mb=4096 -timeout=30
       # The header target checks read_header against decode on the same input.
