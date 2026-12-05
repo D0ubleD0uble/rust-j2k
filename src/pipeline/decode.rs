@@ -271,8 +271,9 @@ fn decode_codestream(
         return Err(limit_hint::missing_tiles(cost, meter.first(), poc_bitmap));
     }
     for (position, tile) in cs.tiles.iter().enumerate() {
-        // `tiles` holds every tile when strict, so `index` is also its
-        // position; not strict, a missing tile is left out.
+        // `tiles` leaves out a tile with no tile-part: one that holds no
+        // sample, and, not strict, a missing one. So `index` need not be
+        // the tile's position.
         let index = tile.index as usize;
         if !reads.get(index).copied().unwrap_or(false) {
             continue;

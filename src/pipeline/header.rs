@@ -611,6 +611,7 @@ fn count_geometry(
         reduction,
         cap,
         strict,
+        empty: siz.empty_tiles(),
         walk: earlier.as_mut().and_then(|earlier| earlier.walk.take()),
         begun: false,
         known: match &mut earlier {
@@ -658,9 +659,11 @@ fn count_geometry(
             if let Some(lowest) = pending.take() {
                 rescue.begin(lowest as usize);
                 if strict
-                    && (lowest..=index)
-                        .rev()
-                        .any(|tile| fits(tile).is_some() && rescue.find(tile).is_none())
+                    && (lowest..=index).rev().any(|tile| {
+                        fits(tile).is_some()
+                            && !rescue.empty.holds_no_sample(tile)
+                            && rescue.find(tile).is_none()
+                    })
                 {
                     return Err(rescue
                         .walk_fault()
@@ -1400,6 +1403,8 @@ struct Rescue<'a> {
     reduction: u8,
     cap: samples::Cap,
     strict: bool,
+    /// The tiles that hold no sample, which need no tile-part.
+    empty: codestream::markers::EmptyTiles<'a>,
     /// The walk of the tile-parts, from the first tile counted on, and
     /// where it found the first tile-part of each tile the selection reads:
     /// at index `tile - from`, for each tile from the first counted to the
@@ -1564,10 +1569,11 @@ impl<'a> Rescue<'a> {
             }
         }
         // A tile with no tile-part: the decode refuses the file with `strict`
-        // on, and leaves the tile out with it off.
+        // on, unless the tile holds no sample, and leaves the tile out with
+        // it off.
         let part = match self.find(index) {
             Some(part) => part,
-            None if self.strict => {
+            None if self.strict && !self.empty.holds_no_sample(index) => {
                 let cap = self.cap;
                 return match self
                     .walk_fault()
@@ -2126,6 +2132,53 @@ mod tests {
         }
         bytes.extend_from_slice(&[0xFF, 0xD9]);
         bytes
+    }
+
+    /// Four tiles of 2080 x 1024 from an image origin of 2079, one
+    /// component sub-sampled 2 across, so tile 0 spans grid columns 2079 to
+    /// 2080, component columns ceil(2079/2) = 1040 to 1040: it holds no
+    /// sample, and has no tile-part. Under the main header (one level, 1x1
+    /// precincts at resolution 0) tiles 1 to 3 are over the precinct cap;
+    /// each one's own `COD` (maximal precincts) brings it within. The
+    /// header read looks for a missing tile below the first tile over the
+    /// cap, and must pass over tile 0 as the decode does, which then counts
+    /// tile 1 under its own `COD` and accepts the file. Without that, the
+    /// read refused tile 1 as over the cap (532480 precincts), where the
+    /// decode gives the image.
+    #[test]
+    fn a_tile_with_no_sample_and_no_tile_part_is_not_missing_below_a_rescued_tile() {
+        use crate::synth;
+        let mut cod = synth::cod_body(1, 1, 4, 0);
+        cod[0] = 1;
+        cod.extend([0x00, 0x11]);
+        let siz = synth::siz_body([2080 * 4, 1024, 2079, 0, 2080, 1024, 0, 0], &[[7, 2, 1]]);
+        let mut bytes = [
+            vec![0xFF, 0x4F],
+            synth::seg(0xFF51, &siz),
+            synth::seg(0xFF52, &cod),
+            synth::seg(0xFF5C, &synth::qcd_none_body(2, &[8, 9, 9, 10])),
+        ]
+        .concat();
+        let own = synth::seg(0xFF52, &synth::cod_body(1, 1, 4, 0));
+        for tile in 1..4u16 {
+            bytes.extend(synth::tile_part(tile, 0, 1, &own, &[0, 0]));
+        }
+        bytes.extend_from_slice(&[0xFF, 0xD9]);
+        for strict in [true, false] {
+            for reduction in [0, 1] {
+                let options = DecodeOptions::default()
+                    .with_strict(strict)
+                    .with_resolution_reduction(reduction);
+                let decoded = crate::decode_with(&bytes, &options).map(|_| ());
+                assert!(decoded.is_ok(), "strict {strict}, reduction {reduction}");
+                let header = crate::read_header_with(&bytes, &options).map(|_| ());
+                assert_eq!(
+                    format!("{header:?}"),
+                    format!("{decoded:?}"),
+                    "strict {strict}, reduction {reduction}"
+                );
+            }
+        }
     }
 
     /// The `SOT` marker segments `read_header_with` reads on `bytes` under

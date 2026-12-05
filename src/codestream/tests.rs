@@ -6455,3 +6455,60 @@ fn a_main_header_parse_resumed_over_cuts_is_a_parse_from_the_start() {
         check_resumed_at(name, &bytes, points);
     }
 }
+
+/// `EmptyTiles`, which groups the components by their sub-sampling, finds
+/// the tiles every one of whose `tile_component_rect`s is empty, and no
+/// others, over random grids: offsets, tile sizes and factors small enough
+/// that many tiles hold no sample of some or all components.
+#[test]
+fn empty_tiles_are_the_tiles_whose_every_tile_component_is_empty() {
+    let mut state = 817u64;
+    let mut next = |below: u32| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 33) % u64::from(below)) as u32
+    };
+    let (mut empty_seen, mut mixed_seen) = (0, 0);
+    for _ in 0..4000 {
+        let (tile_x_offset, tile_y_offset) = (next(8), next(8));
+        let (tile_width, tile_height) = (1 + next(9), 1 + next(9));
+        let x_offset = tile_x_offset + next(tile_width);
+        let y_offset = tile_y_offset + next(tile_height);
+        let components = (0..1 + next(4))
+            .map(|_| SizComponent {
+                bit_depth: 8,
+                signed: false,
+                x_sampling: [1, 2, 3, 5, 7, 255][next(6) as usize],
+                y_sampling: [1, 2, 3, 4, 9, 255][next(6) as usize],
+            })
+            .collect();
+        let siz = Siz {
+            x_size: x_offset + 1 + next(40),
+            y_size: y_offset + 1 + next(40),
+            x_offset,
+            y_offset,
+            tile_width,
+            tile_height,
+            tile_x_offset,
+            tile_y_offset,
+            components,
+        };
+        let empty = siz.empty_tiles();
+        for tile in 0..siz.num_tiles() {
+            let holds: Vec<bool> = (0..siz.components.len())
+                .map(|c| !siz.tile_component_rect(tile, c).unwrap().is_empty())
+                .collect();
+            let none = !holds.contains(&true);
+            assert_eq!(empty.holds_no_sample(tile), none, "{siz:?}, tile {tile}");
+            empty_seen += usize::from(none);
+            mixed_seen += usize::from(holds.contains(&true) && holds.contains(&false));
+        }
+        assert!(!empty.holds_no_sample(siz.num_tiles()));
+    }
+    // The grids hold both kinds of tile that matter.
+    assert!(
+        empty_seen > 1000 && mixed_seen > 1000,
+        "{empty_seen} {mixed_seen}"
+    );
+}

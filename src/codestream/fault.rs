@@ -603,9 +603,11 @@ impl Walk {
                 ppm_seq,
             )));
         }
+        let empty = main.siz.empty_tiles();
         for (index, tile) in seen.iter().enumerate() {
             if tile.parts == 0 {
-                if strict {
+                // A tile that holds no sample needs no tile-part.
+                if strict && !empty.holds_no_sample(index as u32) {
                     return Err(Error::codestream(format!(
                         "the codestream carries no tile-part for tile {index}"
                     )));

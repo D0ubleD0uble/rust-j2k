@@ -61,6 +61,19 @@ another, 8 bits each:
 | `probe_y_1pkt` | 1 x 2, (1x1, 1x2), 1 x 1 | 0 | LRCP |
 | `probe_none_l1` | 2 x 1, (2x1), 1 x 1: tile 1 holds no sample of any component | 1 | LRCP |
 | `probe_xy_l2` | 3 x 3, (1x1, 2x2), 1 x 1: column 1 and row 1 hold no sample of component 1 | 2 | LRCP |
+| `no_tile_part_l1` | 26 x 26 at offset (7, 5), (3x4), 8 x 6: tile columns 0 and 4 and rows 0 and 5 hold no sample, and carry no tile-part | 1 | LRCP |
+
+`no_tile_part_l1` (#817) starts as an `opj_compress` encode of a source of
+29 x 29 at offset (6, 4), whose edge tiles each hold one column or row of
+the component (`opj_compress` 2.5.0 cannot encode a tile with no sample: it
+asserts when the first tile has none, and fails "Cannot encode tile" for a
+later one). The script then sets the image area in `SIZ` to (7, 5) to
+(33, 31), which leaves 18 of the 30 tiles with no sample, and drops their
+tile-parts. The other tiles keep their tile-component rectangles (ISO
+B-12), so their tile-parts stand as encoded. The script checks that
+`opj_decompress` of the result is its decode of the encode with those
+columns and rows cut off. Its oracle `no_tile_part_l1.opj.raw` is that
+decode, which OpenJPEG gives without complaint.
 
 OpenJPEG 2.5.0 does not give the source back where the image width is not a
 multiple of `XRsiz`, nor for a component one sample wide at an odd origin

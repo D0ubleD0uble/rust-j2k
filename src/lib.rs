@@ -386,10 +386,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
 /// not read, so it can still be damaged, unsupported, or past a work bound
 /// ([`Error::Limit`]). The tile-part headers are read only where a tile is
 /// over a cap on its code-blocks or precincts under the main header. Where
-/// that read refuses a tile, finds a tile with no tile-part before it, or
-/// stops at its budget (which can happen with no tile over a cap), it walks
-/// every tile-part header as the decode's parse does. That walk keeps no
-/// tile record: up to 14 bytes of heap a tile, plus the coding of each tile
+/// that read refuses a tile, finds a tile that holds a sample and has no
+/// tile-part before it, or stops at its budget (which can happen with no tile
+/// over a cap), it walks every tile-part header as the decode's parse does.
+/// That walk keeps no tile record: up to 14 bytes of heap a tile, plus the coding of each tile
 /// that later tile-parts restate with headers that differ. The packet
 /// headers of the last tile of a JP2 file whose tile-part has `Psot = 0`
 /// are read too. All of it is described on [`read_header_with`].
@@ -487,7 +487,7 @@ pub fn read_header(bytes: &[u8]) -> Result<Header> {
 ///   (with `strict` on, data that ends early or runs on past the last
 ///   packet), or
 /// - with `strict` off, the charge of a step for each tile-component of the
-///   tiles read that have no tile-part, past the
+///   tiles read that hold a sample and have no tile-part, past the
 ///   [`packet_work_limit`](DecodeOptions::packet_work_limit).
 ///
 /// ## Faults in the tile-parts
@@ -497,9 +497,9 @@ pub fn read_header(bytes: &[u8]) -> Result<Header> {
 ///
 /// - refuses a tile,
 /// - stops at its budget, or
-/// - with `strict` on, finds a tile with no tile-part (it looks up the tiles
-///   it would read, up to a tile over a cap, before it counts any lower
-///   tile).
+/// - with `strict` on, finds a tile that holds a sample and has no tile-part
+///   (it looks up the tiles it would read, up to a tile over a cap, before it
+///   counts any lower tile).
 ///
 /// It keeps no tile record, and gives the parse's error where it finds one:
 /// the first fault in the tile-parts or, with `strict` on, the missing tile.

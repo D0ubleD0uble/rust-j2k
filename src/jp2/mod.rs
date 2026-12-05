@@ -1282,10 +1282,12 @@ fn probe_packets(codestream: &[u8], tile: u16, packet_work: &WorkLimit) -> (bool
     let Ok(parsed) = crate::codestream::parse_header(codestream) else {
         return (false, 0);
     };
-    // Every tile needs a tile-part, of at least an SOT segment and an SOD
-    // (14 bytes), so a codestream shorter than that is missing tiles and
-    // fails either way. Only the walked tile's header is resolved: a fault in
-    // another one is found by the decode, the same whichever end is used.
+    // A tile needs a tile-part, of at least an SOT segment and an SOD (14
+    // bytes), unless it holds no sample, so a codestream shorter than 14
+    // bytes a tile is not walked: it is missing tiles, or most of its tiles
+    // hold no sample, and either way its end is not looked for. Only the
+    // walked tile's header is resolved: a fault in another one is found by
+    // the decode, the same whichever end is used.
     let siz = &parsed.header.siz;
     let tiles = siz.num_tiles() as usize;
     if tiles > PROBE_TILES
@@ -1297,7 +1299,11 @@ fn probe_packets(codestream: &[u8], tile: u16, packet_work: &WorkLimit) -> (bool
     let Ok(cs) = crate::codestream::split_tiles(codestream, parsed) else {
         return (false, 0);
     };
-    let index = usize::from(tile);
+    // A tile that holds no sample may carry no tile-part, so the tile's
+    // record is looked up by its index.
+    let Some(index) = cs.tiles.iter().position(|t| t.index == u32::from(tile)) else {
+        return (false, 0);
+    };
     let (Some(data), Ok(header)) = (cs.tiles.get(index), cs.tile_header(index)) else {
         return (false, 0);
     };

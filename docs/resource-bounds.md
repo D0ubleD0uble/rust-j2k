@@ -937,10 +937,10 @@ the file before it gets to the tile refused, for what only decoding finds, and
 so name another tile, kind or factor, or give another error: a fault or a work
 bound in the packets or code-blocks of a lower tile (with `strict` on, data
 that ends early or runs on past the last packet), or, with `strict` off, the
-charge of a step for each tile-component of the tiles read that have no
-tile-part, past the packet work bound. The header read decodes no packet, so
-it does not follow the decode there; `tests/tile_geometry_cap.rs` shows a case
-of the first and of the last. The main header is parsed into memory, but
+charge of a step for each tile-component of the tiles read that hold a sample
+and have no tile-part, past the packet work bound. The header read decodes no
+packet, so it does not follow the decode there; `tests/tile_geometry_cap.rs`
+shows a case of the first and of the last. The main header is parsed into memory, but
 its `PPM` data is checked where it is in the input, not copied: the parse
 holds 16 bytes for each `PPM` segment, at most 256. On a main header of
 16.8 MB of `PPM` markers holding 4.19 million empty records,
@@ -1289,6 +1289,11 @@ with no sample costs 32 steps, as the end of a tile's data does with `strict`
 off: the default bound's 2^24 steps hold about a quarter of a second of it. A
 tile-component that holds a sample has a packet, which pays for it, so a file
 without an empty one spends no more than it did.
+
+A tile that holds no sample of any component needs no tile-part (#817). The
+check for such a tile groups the components by their sub-sampling factors,
+built in one step a component, and costs at most 256 row and 255 column tests
+a tile, with no allocation, however many components there are.
 
 Measured on release builds. Each shape is one-sample tiles from the origin,
 component 0 full size and the others sub-sampled 255 both ways, so each of
