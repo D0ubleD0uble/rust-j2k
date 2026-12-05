@@ -41,7 +41,7 @@ retires fewer instructions per sample), so compare counts of one decoder
 across commits or files, and read ratios between decoders as a guide, not as
 speed. What a count has over a time is that it does not depend on the load of
 the machine: the 7 runs of a one-thread or in-process cell agree to within
-0.6% on every cell over 100 million instructions, where the wall times in the
+0.1% on every cell over 100 million instructions, where the wall times in the
 time tables varied by several percent. The table was measured at a one-minute
 load average of 3.34 before and 3.61 after.
 
@@ -82,17 +82,16 @@ load average of 3.34 before and 3.61 after.
 | generated 2048 x 2048 gray | 379.0 | 381.0 | 182.4 | 182.8 | 121.9 | 452.0 | 393.2 |
 
 The all-core counts of OpenJPEG and Grok are higher than their one-thread
-counts, by up to 1.7x on the multi-tile HTJ2K files (Grok on `ds1_ht_04_b9`:
-120.8 M against 70.5 M; OpenJPEG on `ds1_ht_05_b11`: 1.39x). The extra is
+counts, by up to 1.7x on the HTJ2K files (Grok on `ds1_ht_02_b11` and
+`ds1_ht_04_b9`; OpenJPEG on `ds1_ht_05_b11`: 1.39x). The extra is most likely
 the threads waiting and being scheduled, not decoding work, and these counts
-vary a little from run to run (about 1.5%), as the one-thread counts do not.
-On one thread, rust-j2k retires within 9% of OpenJPEG's count on `p0_07`,
-`p0_08` and the GRIB2-shaped file, and 1.6x to 1.7x as many on `p0_05`,
-`p1_03` and the tiled file. It retires 1.25x to 1.75x as many instructions as
-Grok on every Part 1 file but the tiny `regular_latlon`. On the HTJ2K files
-it retires 2.2x to 2.5x as many as Grok on `ds1_ht_02_b11`, `ds0_ht_05_b11`,
-`ds0_ht_07_b16` and the generated file, and 3.7x as many as OpenJPH on the
-generated file.
+vary a little from run to run (about 1.5%), as the one-thread counts do not. On
+one thread, rust-j2k retires within 9% of OpenJPEG's count on `p0_07`, `p0_08`
+and the GRIB2-shaped file, and 1.6x to 1.7x as many on `p0_05`, `p1_03` and the
+tiled file. It retires 1.25x to 1.75x as many instructions as Grok on every
+Part 1 file but the tiny `regular_latlon`. On the HTJ2K files it retires 2.2x
+to 2.5x as many as Grok on `ds1_ht_02_b11`, `ds0_ht_05_b11`, `ds0_ht_07_b16`
+and the generated file, and 3.7x as many as OpenJPH on the generated file.
 
 ### Wall time
 
@@ -184,41 +183,41 @@ there is no OpenJPEG time to compare with.
 Times in these notes are the net command-line times in the wall-time tables,
 on one thread unless said otherwise.
 
-- **Against OpenJPEG.** On the Part 1 files rust-j2k is within 11% of
-  OpenJPEG on one thread for the large lossless files (`p0_07`, `p0_08`,
-  `file7.jp2`, GRIB2-shaped), 21% to 47% slower on `p0_05`, `p1_03` and the
-  tiled file. By instruction count it is within 9% on `p0_07`, `p0_08` and
-  the GRIB2-shaped file, 1.2x on `file7.jp2`, and on `p0_05`, `p1_03` and the
-  tiled file it retires 1.6x to 1.7x the instructions but takes only 1.2x to
-  1.5x the time. On the HTJ2K files it decodes `ds1_ht_04_b9` in a third of the time (11.4 ms
-  against 31.4 ms; a quarter of the instructions) and `ds1_ht_05_b11` in
-  1.16x the time (1.28x the instructions). All of these are single-threaded;
-  OpenJPEG with all cores is 1.1x to 5.5x faster than OpenJPEG on one thread
-  on the Part 1 files (the tiled file is the 1.1x) and slower on the
-  multi-tile HTJ2K files (`ds1_ht_05_b11`, `ds1_ht_04_b9`), where its threads
-  cost more than they save.
+- **Against OpenJPEG.** On the Part 1 files rust-j2k is within 11% of OpenJPEG
+  on one thread for the large lossless files (`p0_07`, `p0_08`, `file7.jp2`,
+  GRIB2-shaped), 21% to 47% slower on `p0_05`, `p1_03` and the tiled file. By
+  instruction count it is within 9% on `p0_07`, `p0_08` and the GRIB2-shaped
+  file, 1.2x on `file7.jp2`, and on `p0_05`, `p1_03` and the tiled file it
+  retires 1.6x to 1.7x the instructions but takes only 1.2x to 1.5x the time.
+  On the HTJ2K files it decodes `ds1_ht_04_b9` in a third of the time (11.4 ms
+  against 31.4 ms; a quarter of the instructions) and `ds1_ht_05_b11` in 1.16x
+  the time (1.28x the instructions). All of these are single-threaded; OpenJPEG
+  with all cores is 1.1x to 5.5x faster than OpenJPEG on one thread on the Part
+  1 files (the tiled file is the 1.1x) and slower on the multi-tile HTJ2K files
+  (`ds1_ht_05_b11`, `ds1_ht_04_b9`), where its threads cost more than they
+  save.
 - **Against Grok.** Grok on one thread is 1.1x to 1.2x as fast as rust-j2k on
   the Part 1 files, and rust-j2k retires 1.25x to 1.75x as many instructions
-  (all but `regular_latlon`). On four of
-  the larger HTJ2K files it is faster: 2.3x on `ds1_ht_02_b11`, 2.7x on
-  `ds0_ht_05_b11`, 2.1x on `ds0_ht_07_b16` and 3.0x on the generated file
-  (2.2x to 2.5x as many instructions on the same four). On `ds1_ht_04_b9` the
-  two have the same time (11.4 ms against 11.6 ms), though Grok retires 1.6x
-  fewer instructions; on `ds1_ht_05_b11` rust-j2k is 3.3x faster and retires
-  2.3x fewer. This decoder's HT path is the slow part where it loses.
+  (all but `regular_latlon`). On four of the larger HTJ2K files Grok is faster:
+  2.3x on `ds1_ht_02_b11`, 2.7x on `ds0_ht_05_b11`, 2.1x on `ds0_ht_07_b16` and
+  3.0x on the generated file (rust-j2k retires 2.2x to 2.5x as many
+  instructions on the same four). On `ds1_ht_04_b9` the two have the same time
+  (11.4 ms against 11.6 ms), though Grok retires 1.6x fewer instructions; on
+  `ds1_ht_05_b11` rust-j2k is 3.3x faster and retires 2.3x fewer. This
+  decoder's HT path is the slow part where it loses.
 - **Against OpenJPH.** On the generated file OpenJPH is 4.0x faster than
   rust-j2k (13.6 ms against 55.1 ms; 3.7x fewer instructions), and uses a
   quarter of the memory. It decodes only two conformance files, both too
   small to time (below).
 - **Against hayro-jpeg2000.** On the Part 1 files hayro-jpeg2000 is within
-  about 25% of rust-j2k either way, except on the tiled file where it is
-  1.38x faster: faster on `p0_07`, `p0_08` and the tiled file, level on
-  `p0_05` and the GRIB2-shaped file, slower on `p1_03` (1.25x). Its instruction counts are
+  about 25% of rust-j2k either way, except on the tiled file where it is 1.38x
+  faster: faster on `p0_07`, `p0_08` and the tiled file, level on `p0_05` and
+  the GRIB2-shaped file, slower on `p1_03` (1.25x). Its instruction counts are
   within 7% of rust-j2k's on the same files except `p1_03` (1.4x more) and the
-  tiled file (1.4x fewer). Its output is 8-bit, so on
-  the 12-bit files (`p0_07`, `p0_08`) and the 16-bit GRIB2-shaped file the
-  work it does is not the same work. It uses more memory than rust-j2k on
-  every file but the tiny `regular_latlon`.
+  tiled file (1.4x fewer). Its output is 8-bit, so on the 12-bit files
+  (`p0_07`, `p0_08`) and the 16-bit GRIB2-shaped file the work it does is not
+  the same work. It uses more memory than rust-j2k on every file but the tiny
+  `regular_latlon`.
 - **Memory.** On the Part 1 files the peaks differ by up to 1.9x on the
   larger files, and no decoder is lowest throughout. On the tiny
   `regular_latlon` Grok is 3.6x rust-j2k (10.8 MiB against 3.0). rust-j2k is
@@ -392,14 +391,14 @@ manifests; none of them is in the published crate.
 
 CPU: Intel Core i7-10700KF at 3.8 GHz, 8 cores and 16 threads, on Linux
 6.14.0-35-generic. The CPU frequency governor was `powersave` (the
-`intel_pstate` driver); it was not changed, and it affects absolute times.
-The machine is shared, so other jobs ran. The one-minute load average was
-3.34 before and 3.61 after the instruction-count table, 3.61 before and
-5.46 after the wall-time tables, and 5.46 before and 5.64 after the
-incremental table (read from `/proc/loadavg`). The instruction counts of
-one-thread and in-process runs do not depend on it. Counts come from `perf` 6.8.12 (Ubuntu
-package `linux-tools-6.8.0-155-generic`), with `kernel.perf_event_paranoid`
-at 1.
+`intel_pstate` driver); it was not changed, and it affects absolute times. The
+machine is shared, so other jobs ran. The one-minute load average was 3.34
+before and 3.61 after the instruction-count table, 3.61 before and 5.46 after
+the wall-time tables, and 5.46 before and 5.64 after the incremental table
+(read from `/proc/loadavg`). The instruction counts of one-thread and
+in-process runs do not depend on it. Counts come from `perf` 6.8.12 (Ubuntu
+package `linux-tools-6.8.0-155-generic`), with `kernel.perf_event_paranoid` at
+1.
 
 ## Decoders and builds
 
@@ -441,8 +440,8 @@ nice -n 19 ninja -C ojph-build -j2 install
 Build the comparison program, which holds the rust-j2k and hayro-jpeg2000
 decoders, and run the check and the measurements. The script needs `python3`
 with `numpy`, GNU `time` at `/usr/bin/time`, and `opj_decompress` and
-`opj_compress` 2.5.0 on `PATH`. The tool variables below point at the prefixes the build commands
-above install to.
+`opj_compress` 2.5.0 on `PATH`. The tool variables below point at the prefixes
+the build commands above install to.
 
 ```sh
 cd tools/perf
@@ -484,8 +483,8 @@ decoder that picks its SIMD code at run time (Grok) retires different
 instructions on different CPUs, so compare counts across commits on the same
 CPU, not across machines.
 
-`run.py time`, `run.py check` and `run.py instructions` take `--only
-SUBSTRING` to run the files whose name contains it. `perf-decode` also runs by hand, for example
-`perf-decode rust-j2k FILE --iters 10` for in-process times, and
+`run.py time`, `run.py check` and `run.py instructions` take `--only SUBSTRING`
+to run the files whose name contains it. `perf-decode` also runs by hand, for
+example `perf-decode rust-j2k FILE --iters 10` for in-process times, and
 `perf-decode hayro FILE --out PREFIX` to write the components. Its header
 comment lists every flag.
