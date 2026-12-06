@@ -324,7 +324,7 @@ fn an_odd_lsot_is_refused_once_the_input_holds_it() {
                     assert_eq!(
                         error_of(&cut).as_deref(),
                         Some(
-                            "Codestream(\"truncated marker segment; with `strict` off this is reported, not refused\")"
+                            "Codestream(\"truncated marker segment; with `strict` off this is not refused\")"
                         ),
                         "{context}"
                     );

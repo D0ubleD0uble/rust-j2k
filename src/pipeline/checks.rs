@@ -17,28 +17,29 @@ pub(super) fn pick<T: Clone>(all: Vec<T>, order: &[usize]) -> Vec<T> {
 
 /// Refuse with [`Error::Incomplete`] input that is not read as a JP2 file
 /// and already differs from `SOC`, but is too short to say it is not a JP2
-/// file. Input that carries the signature box's type in bytes 4 to 8 is read
+/// file. That is input of 5 to 7 bytes whose bytes from 4 on start the
+/// signature box's type: input that carries that type in bytes 4 to 8 is read
 /// as a JP2 file whatever its first four bytes ([`jp2::looks_like_jp2`]), so
-/// input under 8 bytes whose bytes from 4 on start that type may yet be one.
-/// Were it taken for a codestream with no `SOC`, more bytes could turn that
-/// error into a fault of the signature box. Input that `SOC` still starts
-/// (`FF`) is left to the codestream parser, which waits on it too, and
-/// empty input is [`Error::Incomplete`] as well. Input that neither `SOC`
-/// nor the signature box can start is [`Error::Codestream`]: it is not
-/// JPEG 2000.
+/// more bytes could turn an error about a missing `SOC` into a fault of the
+/// signature box. A prefix of the signature box itself is read as a JP2 file
+/// before this runs and waits there. Input that `SOC` still starts (`FF`, `FF 4F`) is left to the
+/// codestream parser, which waits on it too, and empty input is
+/// [`Error::Incomplete`] as well. Input that neither `SOC` nor the signature
+/// box can start is [`Error::Codestream`], however short: it is not JPEG 2000.
 pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
     if bytes.is_empty() {
         return Err(Error::incomplete("the input is empty"));
     }
-    let kind = &jp2::SIGNATURE[4..8];
-    let not_soc = bytes
+    let is_soc_prefix = bytes
         .iter()
         .zip([0xFF, 0x4F])
-        .any(|(&byte, soc)| byte != soc);
-    if !not_soc {
+        .all(|(&byte, soc)| byte == soc);
+    if is_soc_prefix {
         return Ok(());
     }
-    if bytes.len() < 8 && kind.starts_with(bytes.get(4..).unwrap_or_default()) {
+    let kind = &jp2::SIGNATURE[4..8];
+    let in_type = (5..8).contains(&bytes.len()) && kind.starts_with(&bytes[4..]);
+    if in_type {
         return Err(Error::incomplete(
             "the input ends before its first 8 bytes, which tell a codestream from a JP2 file",
         ));

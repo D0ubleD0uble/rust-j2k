@@ -305,7 +305,7 @@ says what was missing, and its `complete_reduction` is the finest resolution
 the data already gives in full.
 
 `Error::is_strict_only` tells you when only `strict` refused a file; its
-message then ends with "with `strict` off this is reported, not refused".
+message then ends with "with `strict` off this is not refused".
 A strict decode reads every tile-part before it decodes any, so decoding again
 with `strict` off can still fail: on damage anywhere in the data, on a per-tile
 option error such as a reduction past a tile's levels, or on a limit:

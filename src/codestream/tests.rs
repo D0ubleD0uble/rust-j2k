@@ -5831,7 +5831,7 @@ fn the_fault_walk_gives_the_tile_parts_parse_error_on_rare_shapes() {
                 ],
                 &eoc,
             ),
-            "Codestream(\"tile 1 declares 1 tile-part, 2 with the `TPsot == TNsot` correction, but carries 1; with `strict` off this is reported, not refused\")",
+            "Codestream(\"tile 1 declares 1 tile-part, 2 with the `TPsot == TNsot` correction, but carries 1; with `strict` off this is not refused\")",
         ),
         (
             "two counts",
@@ -5863,7 +5863,7 @@ fn the_fault_walk_gives_the_tile_parts_parse_error_on_rare_shapes() {
             "a missing tile",
             true,
             grid_of_four(&[], &[all(0), all(1), all(3)], &eoc),
-            "Codestream(\"the codestream carries no tile-part for tile 2; with `strict` off this is reported, not refused\")",
+            "Codestream(\"the codestream carries no tile-part for tile 2; with `strict` off this is not refused\")",
         ),
         (
             "missing tiles, strict off",

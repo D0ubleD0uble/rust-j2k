@@ -106,7 +106,7 @@ fn a_byte_where_an_empty_component_s_packet_would_be_is_left_over() {
     let strict = decode_with(&bytes, &DecodeOptions::default()).map(|_| ());
     assert!(
         matches!(&strict, Err(Error::Codestream(d))
-            if d.message() == "tile 1 has 1 byte left after the last packet; with `strict` off this is reported, not refused"),
+            if d.message() == "tile 1 has 1 byte left after the last packet; with `strict` off this is not refused"),
         "{strict:?}"
     );
     let image = decode_with(&bytes, &DecodeOptions::default().with_strict(false)).unwrap();
@@ -622,7 +622,7 @@ fn a_tile_with_samples_only_at_full_resolution_is_still_missing() {
         let refused = decode_with(&bytes, &strict).map(|_| ());
         assert!(
             matches!(&refused, Err(Error::Codestream(d))
-                if d.message() == "the codestream carries no tile-part for tile 16; with `strict` off this is reported, not refused"),
+                if d.message() == "the codestream carries no tile-part for tile 16; with `strict` off this is not refused"),
             "reduction {reduction}: {refused:?}"
         );
         let image = decode_with(&bytes, &strict.with_strict(false)).unwrap();
@@ -644,7 +644,7 @@ fn a_tile_with_samples_only_at_full_resolution_is_still_missing() {
 #[test]
 fn a_tile_with_a_sample_of_one_component_is_still_missing() {
     let bytes = without_tile(&read("x_l0_lrcp.j2k"), 3);
-    let message = "the codestream carries no tile-part for tile 3; with `strict` off this is reported, not refused";
+    let message = "the codestream carries no tile-part for tile 3; with `strict` off this is not refused";
     let strict = DecodeOptions::default();
     let refused = decode_with(&bytes, &strict).map(|_| ());
     assert!(

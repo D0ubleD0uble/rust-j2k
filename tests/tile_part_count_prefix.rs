@@ -222,11 +222,11 @@ fn strict_refuses_with_the_stated_count() {
     for (bytes, text) in [
         (
             corrected_file(),
-            "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, but carries 2; with `strict` off this is reported, not refused",
+            "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, but carries 2; with `strict` off this is not refused",
         ),
         (
             uncorrected_file(),
-            "tile 1 declares 3 tile-parts but carries 2; with `strict` off this is reported, not refused",
+            "tile 1 declares 3 tile-parts but carries 2; with `strict` off this is not refused",
         ),
     ] {
         let error = decode_with(&bytes, &options(true)).unwrap_err();

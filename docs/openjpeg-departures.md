@@ -784,7 +784,7 @@ default when the existing checks (the full packet walk, coverage, leftover
 bytes) would still catch a wrong guess. So such a file is read with
 `strict = false`. `Error::is_strict_only` says when an error is one of these,
 which `strict = false` reports rather than refuses, and the error's message
-then ends with "with `strict` off this is reported, not refused".
+then ends with "with `strict` off this is not refused".
 
 ## Packets a POC sequence leaves out
 

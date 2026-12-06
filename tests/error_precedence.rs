@@ -239,7 +239,7 @@ fn under(limit: SampleLimit) -> DecodeOptions {
 fn a_cut_tile_part_comes_before_the_tile_cap() {
     let bytes = cut_after_sot();
     let cut = Err(
-        "Codestream(\"truncated marker segment; with `strict` off this is reported, not refused\")"
+        "Codestream(\"truncated marker segment; with `strict` off this is not refused\")"
             .to_string(),
     );
     for limit in [SampleLimit::Default, SampleLimit::Unlimited] {

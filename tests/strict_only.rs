@@ -33,7 +33,7 @@ use rust_j2k::{
 use synth::{cod_body, qcd_none_body, seg, siz_body, sot, tile_part};
 
 /// The end of the message of every strict-only error.
-const HINT: &str = "; with `strict` off this is reported, not refused";
+const HINT: &str = "; with `strict` off this is not refused";
 
 fn strict() -> DecodeOptions {
     DecodeOptions::default()
