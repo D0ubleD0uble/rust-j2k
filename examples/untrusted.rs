@@ -23,15 +23,15 @@
 //!    when you can afford the decode it asks for.
 //! 3. On an error that `Error::is_strict_only` says only strict mode gave,
 //!    such as for a file cut after its main header, decode again with
-//!    `with_strict(false)`. That decodes what the input holds and lists what
-//!    is missing on `Image::report`. It lets through only missing data and
-//!    bytes left after a tile's last packet; any other damage is still an
-//!    error. A strict decode reads every tile-part before it decodes any,
-//!    and stops at the first strict-only fault, so a file also damaged
-//!    anywhere in its data, or later in its chain of tile-parts, fails
-//!    again. This step needs no flag: every limit still holds, counted on
-//!    the data that is there. A file cut before its main header ends is
-//!    `Error::Incomplete`, which strict off does not help.
+//!    `with_strict(false)`. That decodes what the input holds and lists what is
+//!    missing on `Image::report`. It lets through only missing data and bytes
+//!    left after a tile's last packet; any other damage is still an error. A
+//!    strict decode reads the tile-parts before it decodes any, and stops
+//!    reading at the first strict-only fault, so a file also damaged anywhere
+//!    in its data, or later in its chain of tile-parts, fails again. This step
+//!    needs no flag: every limit still holds, counted on the data that is
+//!    there. A file cut before its main header ends is `Error::Incomplete`,
+//!    which strict off does not help.
 //!
 //! Every other error is printed and ends the run. The exit status is 0 for
 //! a complete image, 2 for an image with data missing, and 1 for an error.

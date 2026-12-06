@@ -8,17 +8,17 @@
 //! inputs are built here (`support/synth.rs`) or cut from committed
 //! fixtures; nothing new is committed.
 //!
-//! The sweep decodes every file under `tests/fixtures` and `fuzz/seeds`,
-//! and every prefix of a few of them, and holds each strict error to the
-//! decode with `strict` off: a strict-only error decodes there, and any
-//! other strict error fails there too. A decode with `strict` off reads on
-//! past a strict-only fault, so it may meet a fault the strict decode never
-//! reached: a limit, or another fault in the few files [`SECOND_FAULT`]
-//! names. It must never give a strict-only error. A strict decode reads
-//! every tile-part before it decodes any and stops at the first strict-only
-//! fault, so that other fault can lie anywhere in the data or later in the
-//! chain of tile-parts, or be a per-tile option error; the last tests here
-//! pin one of each.
+//! The sweep decodes every file under `tests/fixtures` and `fuzz/seeds`, and
+//! every prefix of a few of them, and holds each strict error to the decode
+//! with `strict` off: a strict-only error decodes there, and any other strict
+//! error fails there too. A decode with `strict` off reads on past a
+//! strict-only fault, so it may meet a fault the strict decode never reached: a
+//! limit, or another fault in the few files [`SECOND_FAULT`] names. It must
+//! never give a strict-only error. A strict decode reads the tile-parts before
+//! it decodes any, and stops reading at the first strict-only fault, so that
+//! other fault can lie anywhere in the data or later in the chain of
+//! tile-parts, or be a per-tile option error; the last tests here pin one of
+//! each.
 
 #[path = "support/skip.rs"]
 mod skip;

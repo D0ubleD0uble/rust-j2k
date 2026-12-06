@@ -337,13 +337,12 @@ impl Error {
     /// [`Error::Codestream`], but a fault in a tile-part header that the
     /// input ends inside can be another variant.
     ///
-    /// A strict decode reads every tile-part before it decodes any, and stops
-    /// at the first strict-only fault, so a retry with `strict` off can
+    /// A strict decode reads the tile-parts before it decodes any, and stops
+    /// reading at the first strict-only fault, so a retry with `strict` off can
     /// still fail: on damage anywhere in the data, on a fault later in the
-    /// chain of tile-parts, on a per-tile option error such as a reduction
-    /// past a tile's levels, or on a limit. The packet work bound, for one,
-    /// charges each tile with no tile-part and each packet past the end of
-    /// the data.
+    /// chain of tile-parts, on a per-tile option error such as a reduction past
+    /// a tile's levels, or on a limit. The packet work bound, for one, charges
+    /// each tile with no tile-part and each packet past the end of the data.
     ///
     /// ```
     /// use rust_j2k::{DecodeOptions, decode_with};
