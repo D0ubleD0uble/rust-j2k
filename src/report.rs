@@ -287,9 +287,15 @@ pub enum ReportEntry {
     /// The codestream ends without its `EOC` marker. On its own this changes
     /// no sample.
     ///
-    /// When the last tile-part has `Psot` 0, this entry is given whenever the
-    /// input does not end in `FF D9`, wherever it is cut. When a tile-part's
-    /// `Psot` runs past the end of the input, it is always given.
+    /// When the last tile-part has `Psot` 0, its data runs to two bytes before
+    /// the end of the input, and those two bytes are taken for the `EOC`
+    /// whatever they hold, as a strict decode and OpenJPEG take them. This
+    /// entry is then given only when the input ends inside that tile-part's
+    /// header and not in `FF D9`, or less than two bytes after the header. A
+    /// cut inside its data shows as the packets the cut leaves out of what
+    /// the decode reads; packets only in resolutions a reduction drops are
+    /// not listed. When a tile-part's `Psot` runs past the end of the input,
+    /// it is always given.
     #[non_exhaustive]
     MissingEoc,
 }

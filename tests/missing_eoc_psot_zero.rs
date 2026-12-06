@@ -1,6 +1,9 @@
-//! `MissingEoc` for a last tile-part with `Psot` 0, with `strict` off: it is
-//! reported exactly when the input does not end in `FF D9`, whether the input
-//! is cut inside the tile-part's header or inside its data.
+//! `MissingEoc` for a last tile-part with `Psot` 0, with `strict` off. Cut
+//! inside the tile-part's header, it is reported exactly when the input does
+//! not end in `FF D9`. With the header whole, the tile-part's data runs to two
+//! bytes before the end of the input, and those two bytes are taken for its
+//! `EOC` whatever they hold, as a strict decode and OpenJPEG take them: it is
+//! reported only when fewer than two bytes follow the header.
 
 #![cfg(feature = "__fuzz")]
 
@@ -13,12 +16,27 @@ use rust_j2k::{DecodeOptions, IncrementalDecoder, Refined, ReportEntry, decode_w
 /// The `SOT` of the fixture's last tile-part.
 const LAST_SOT: usize = 5854;
 
+/// Where that tile-part's data starts, after its `SOD`.
+const DATA: usize = 5868;
+
 /// `tiles_multipart_lossless.j2k` with `Psot` 0 in its last tile-part.
 fn fixture() -> Vec<u8> {
     let mut bytes = std::fs::read("tests/fixtures/tiles_multipart_lossless.j2k").unwrap();
     assert_eq!(bytes[LAST_SOT..LAST_SOT + 2], [0xFF, 0x90]);
     bytes[LAST_SOT + 6..LAST_SOT + 10].fill(0);
     bytes
+}
+
+/// How many `MissingEoc` entries a decode of `cut`, a prefix of the fixture
+/// that holds the last tile-part's `SOT` marker, reports: one when it ends
+/// inside that tile-part's header and not in `FF D9`, or less than two bytes
+/// after the header, and none when the two bytes there can be its `EOC`.
+fn expected_missing_eoc(cut: &[u8]) -> usize {
+    if cut.len() < DATA {
+        usize::from(!cut.ends_with(&[0xFF, 0xD9]))
+    } else {
+        usize::from(cut.len() < DATA + 2)
+    }
 }
 
 fn count_missing_eoc(entries: &[ReportEntry]) -> usize {
@@ -31,6 +49,7 @@ fn count_missing_eoc(entries: &[ReportEntry]) -> usize {
 #[test]
 fn every_cut_of_a_psot_zero_tile_part_reports_the_missing_eoc() {
     let bytes = fixture();
+    assert_eq!(bytes[DATA - 2..DATA], [0xFF, 0x93]);
     let options = DecodeOptions::default().with_strict(false);
     for end in LAST_SOT..=bytes.len() {
         let cut = &bytes[..end];
@@ -39,9 +58,16 @@ fn every_cut_of_a_psot_zero_tile_part_reports_the_missing_eoc() {
         let entries = &image.report.entries;
         assert_eq!(
             count_missing_eoc(entries),
-            usize::from(!cut.ends_with(&[0xFF, 0xD9])),
+            expected_missing_eoc(cut),
             "cut {end}: {entries:?}"
         );
+        // Strict accepts a cut exactly when the report is empty: a cut in the
+        // data that strict refuses shows as the packets it leaves out.
+        let strict = decode_with(cut, &DecodeOptions::default());
+        assert_eq!(strict.is_ok(), entries.is_empty(), "cut {end}: {entries:?}");
+        if let Ok(strict) = strict {
+            assert_eq!(strict, image, "cut {end}");
+        }
     }
 }
 
@@ -49,7 +75,13 @@ fn every_cut_of_a_psot_zero_tile_part_reports_the_missing_eoc() {
 fn an_incremental_decode_reports_the_same_missing_eoc() {
     let bytes = fixture();
     let options = DecodeOptions::default().with_strict(false);
-    for end in [LAST_SOT + 12, LAST_SOT + 100, bytes.len() - 2, bytes.len()] {
+    for end in [
+        LAST_SOT + 12,
+        DATA + 1,
+        LAST_SOT + 100,
+        bytes.len() - 2,
+        bytes.len(),
+    ] {
         let cut = &bytes[..end];
         let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
         decoder.feed(cut);
@@ -58,7 +90,7 @@ fn an_incremental_decode_reports_the_same_missing_eoc() {
         };
         assert_eq!(
             count_missing_eoc(&image.report.entries),
-            usize::from(!cut.ends_with(&[0xFF, 0xD9])),
+            expected_missing_eoc(cut),
             "cut {end}"
         );
     }

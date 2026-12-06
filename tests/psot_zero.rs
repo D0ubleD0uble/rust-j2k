@@ -14,7 +14,10 @@
 mod synth;
 use std::path::PathBuf;
 
-use rust_j2k::{Error, Jp2Metadata, decode, read_header};
+use rust_j2k::{
+    DecodeOptions, DecodeReport, Error, IncrementalDecoder, Jp2Metadata, decode, decode_with,
+    read_header, read_header_with,
+};
 
 /// The payloads of a file's `xml ` boxes, in order.
 fn xml_payloads(metadata: &Jp2Metadata) -> Vec<&[u8]> {
@@ -349,5 +352,65 @@ fn a_psot_zero_tile_within_its_walk_bound_ends_at_its_box() {
             "{name}"
         );
         assert_eq!(read_header(&bytes).unwrap().jp2, image.jp2, "{name}");
+    }
+}
+
+/// Every file here that decodes strict decodes the same with `strict` off,
+/// with an empty report, and `read_header_with` and
+/// `IncrementalDecoder::finish` agree with `decode_with`. The two bytes
+/// before the end of a `Psot = 0` tile-part's input are taken for its `EOC`
+/// whatever they hold, as OpenJPEG 2.5.0 takes them (it warns "Stream does
+/// not end with EOC" and decodes, with or without `-allow-partial`), so they
+/// are not reported as a missing `EOC`: not in place of an `EOC`
+/// (`*_junk_tail`), and not in a JP2 file whose codestream ends at its
+/// `jp2c` box's end (`jp2_p0noeoc_*`, `jp2_t2bomb_visits`).
+#[test]
+fn a_file_that_decodes_strict_has_an_empty_report_with_strict_off() {
+    let mut names: Vec<_> = std::fs::read_dir(dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".j2k") || name.ends_with(".jp2"))
+        .collect();
+    names.sort();
+    let mut decoded = Vec::new();
+    for name in &names {
+        let bytes = std::fs::read(dir().join(name)).unwrap();
+        for reduction in [0, 1] {
+            let strict = DecodeOptions::default().with_resolution_reduction(reduction);
+            let lenient = strict.clone().with_strict(false);
+            let Ok(image) = decode_with(&bytes, &strict) else {
+                continue;
+            };
+            let at = format!("{name}, reduction {reduction}");
+            assert_eq!(image.report, DecodeReport::default(), "{at}");
+            let partial = decode_with(&bytes, &lenient).unwrap_or_else(|e| panic!("{at}: {e}"));
+            assert_eq!(partial.report.entries, [], "{at}");
+            assert_eq!(partial, image, "{at}");
+            for options in [&strict, &lenient] {
+                let header =
+                    read_header_with(&bytes, options).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert_eq!(header.jp2, image.jp2, "{at}");
+                let mut decoder = IncrementalDecoder::new(options.clone()).unwrap();
+                decoder.feed(&bytes);
+                let finished = decoder.finish().unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert_eq!(finished, image, "{at}");
+            }
+            if reduction == 0 {
+                decoded.push(name.as_str());
+            }
+        }
+    }
+    // The files the two decodes disagreed on (#825).
+    for name in [
+        "jp2_p0noeoc_badcolr.jp2",
+        "jp2_p0noeoc_tileparts_xml_uuid.jp2",
+        "jp2_p0noeoc_xml.jp2",
+        "jp2_p0noeoc_xml_junk.jp2",
+        "jp2_t2_many_layers.jp2",
+        "jp2_t2bomb_visits.jp2",
+        "single_psot0_junk_tail.j2k",
+        "tiled_psot0_junk_tail.j2k",
+    ] {
+        assert!(decoded.contains(&name), "{name} decodes strict");
     }
 }

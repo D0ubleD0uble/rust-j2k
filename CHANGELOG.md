@@ -718,8 +718,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when the codestream had no `PPM`, and such a `PPM` decoded before and hid
   a `PPT` beside it (#564).
 - With `strict` off, a decode whose last tile-part has `Psot` 0 reports
-  `ReportEntry::MissingEoc` whenever the input does not end in `FF D9`. It
-  was left out when the input ended inside that tile-part's data (#588).
+  `ReportEntry::MissingEoc` when the input ends less than two bytes after
+  that tile-part's header. It was left out there. The two bytes at the end
+  of a longer input are taken for the `EOC` whatever they hold, as a strict
+  decode and OpenJPEG take them, so they are not reported (#588, #825).
 - With `strict` off, input cut inside the header of a last tile-part with
   `Psot` 0, where the bytes kept end in `FF D9`, no longer refuses its
   `PPM` for chunks left over, as for any other cut (#588).
