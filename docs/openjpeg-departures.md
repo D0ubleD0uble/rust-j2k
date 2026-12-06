@@ -783,8 +783,11 @@ default. The exception (#269): a lenient reading can stay in the strict
 default when the existing checks (the full packet walk, coverage, leftover
 bytes) would still catch a wrong guess. So such a file is read with
 `strict = false`. `Error::is_strict_only` says when an error is one of these,
-which `strict = false` reports rather than refuses, and the error's message
-then ends with "with `strict` off this is reported, not refused".
+which `strict = false` does not refuse and reports where it costs the image,
+and the error's message then ends with "with `strict` off this is not
+refused". The report says what the damage costs the image the decode returns,
+which can be nothing when the damage lies only in data the options skip, such
+as the resolutions a reduction drops.
 
 ## Packets a POC sequence leaves out
 

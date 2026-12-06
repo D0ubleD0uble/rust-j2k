@@ -95,7 +95,7 @@ fn cases() -> Vec<(&'static str, Vec<u8>, &'static str, &'static str)> {
             "not raised",
             built(4, 3),
             stated,
-            "Codestream(\"tile 0 tile-part 1 of a declared 1 tile-part; with `strict` off this is reported, not refused\")",
+            "Codestream(\"tile 0 tile-part 1 of a declared 1 tile-part; with `strict` off this is not refused\")",
         ),
     ]
 }

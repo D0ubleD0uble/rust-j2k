@@ -123,7 +123,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   TNsot` correction applies, a count no `SOT` states. A new `corrected`
   field says the correction applies, so the tile is held to `declared + 1`
   parts, and the entry's text gives both counts ("tile 1 declares 2
-  tile-part(s), 3 with the `TPsot == TNsot` correction, and 2 were found")
+  tile-parts, 3 with the `TPsot == TNsot` correction, and 2 were found")
   (#618).
 - The box payloads in the JP2 metadata are a `Payload`, not a `Vec<u8>`:
   `XmlBox::payload`, `IprBox::payload`, `UuidBox::payload`,
@@ -295,10 +295,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it was `None`. Its amount and unit are the count that is past the address
   space (#613, #625).
 - `Error::is_strict_only` says whether only `strict` mode refused the
-  input: a decode with `strict` off reads past what the error names and
-  lists it on the report. The message of such an error ends with a hint that
-  says so. The README and the `untrusted` example use it to decide when to
-  decode again with `strict` off (#823).
+  input: a decode with `strict` off reads past what the error names, and
+  its report lists what that costs the image it returns, which can be nothing
+  (a reduction can drop the damaged packets). The message of such an error
+  ends with a hint that says so. The README and the `untrusted` example use
+  it to decide when to decode again with `strict` off (#823).
 
 ### Changed
 
@@ -520,7 +521,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - An image offset outside the image says it is not inside the "reference
     grid".
   - An error that only `strict` mode gives ends with "; with `strict` off
-    this is reported, not refused" (see Added).
+    this is not refused" (see Added).
 - The docs give each public function and `IncrementalDecoder` method that
   returns a `Result` an "Errors" section, say that a decode runs on the
   calling thread with no I/O and how to call it from async code, say how to
@@ -529,6 +530,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `decode_with` and `read_header_with` (and so `decode`, `read_header` and
+  `IncrementalDecoder::finish`) refuse input of 1 to 4 bytes that opens
+  neither a codestream (`FF 4F`) nor the JP2 signature box, such as "a" or
+  "GIF8", as not JPEG 2000 (`Error::Codestream`, the error a longer such
+  input gives), where they gave `Error::Incomplete`. Every prefix of a
+  codestream or JP2 start is still `Incomplete`. `IncrementalDecoder::refine`
+  and `header` still wait on such input, since a longer one can be a JP2 file
+  with a damaged signature box, which they refuse with that box's error.
 - A tile that holds no sample of any component needs no tile-part. A
   codestream that leaves such tiles out decodes with `strict` on, and with
   it off the report no longer names them in `MissingTiles` or calls the
@@ -588,9 +597,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `SOT` marker segment whose `Lsot` is not 10 is refused as soon as the
   input holds `Lsot`, with `strict` on and off, with the `Error::Marker`
   the whole segment gives: a length below 2, a body too short for the
-  fields, or "`SOT` segment has N unexpected trailing byte(s)". With
-  `strict` off, input that ended inside a longer `SOT`, past its first 12
-  bytes, was refused as `Error::Codestream` ("truncated marker segment"),
+  fields, or "`SOT` segment has N unexpected trailing bytes" ("byte" for
+  1). With `strict` off, input that ended inside a longer `SOT`, past its
+  first 12 bytes, was refused as `Error::Codestream` ("truncated marker
+  segment"),
   which more bytes turn into the `Marker` error, so
   `IncrementalDecoder::refine` could stop on an error the whole file does
   not give. An `Lsot` that runs past the end of the file, even one that
@@ -694,7 +704,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one where the `TPsot == TNsot` correction applies, which can rest on
   bytes past the tile-part at fault, so the counts changed as a prefix
   grew. With `strict` on it gives the same counts and then says the raised
-  ones ("tile 0 declares 1 tile-parts in one `SOT` and 3 in another, 2 and
+  ones ("tile 0 declares 1 tile-part in one `SOT` and 3 in another, 2 and
   4 with the `TPsot == TNsot` correction"). The other two count errors,
   "tile T tile-part P of a declared N tile-parts" and "tile T declares N
   tile-parts but carries M", name the stated count too, and add the held

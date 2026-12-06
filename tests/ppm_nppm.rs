@@ -376,7 +376,7 @@ fn a_ppm_whose_nppms_are_all_zero_is_read_on_every_prefix() {
         }
         assert_eq!(
             outcome(decode_with(&bytes, &options(true))),
-            "Codestream(\"the packed packet headers of tile 0 end before the last packet; with `strict` off this is reported, not refused\")",
+            "Codestream(\"the packed packet headers of tile 0 end before the last packet; with `strict` off this is not refused\")",
             "{name}"
         );
         assert_eq!(

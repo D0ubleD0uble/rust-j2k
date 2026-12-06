@@ -74,8 +74,9 @@ hidden `__fuzz` feature is not covered (see "What is not covered").
   was missed before, the error that file gives can change, variant included
   (see "Which fault wins" below).
 - **Which errors are strict-only.** `Error::is_strict_only` is true only
-  for an error that a decode with `strict` off reads past and lists on its
-  report, and never for an error a decode with `strict` off gives. Each kind
+  for an error that a decode with `strict` off reads past, and whose report
+  lists what the damage costs the image it returns, which can be nothing, and
+  never for an error a decode with `strict` off gives. Each kind
   of fault is strict-only or not, and this follows the rule for which
   variant a fault gives, exceptions included: changing it for a kind of
   fault is a breaking change, but a fix under "Decoded output" that changes
@@ -272,15 +273,19 @@ different error from the one `refine` gave.
 ### What `header` returning `Ok(None)` means
 
 `IncrementalDecoder::header` returns `Result<Option<Header>>`, and
-`Ok(None)` has two meanings:
+`Ok(None)` has three meanings:
 
 - The main header is not complete yet.
+- The bytes are 1 to 4 that start neither a codestream nor the JP2
+  signature box. `read_header_with` refuses them as not JPEG 2000, but a
+  longer input can still be a JP2 file with a damaged signature box, which
+  `header` refuses with that box's error once its type is in.
 - In a JP2 file, a fault in a box before the codestream is held, because
   more bytes could change it, such as a `jp2h` or `ftyp` box of length 0,
   or one cut inside its `XLBox`.
 
-`refine` tells the two apart: it waits with `Waiting::HeaderIncomplete` for
-the first and with `Waiting::Held { error }` for the second. `finish`
+`refine` waits with `Waiting::HeaderIncomplete` for the first and the second,
+and with `Waiting::Held { error }` for the third. `finish`
 reports the held fault once the input ends.
 
 ### The minimum Rust version

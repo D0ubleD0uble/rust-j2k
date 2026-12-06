@@ -93,7 +93,8 @@ fn a_missing_tile_comes_before_a_tile_its_own_header_refuses() {
         &include_bytes!("fixtures/header/own_cap_then_missing.j2k")[..],
         "the seed is this shape"
     );
-    let missing = "the codestream carries no tile-part for tile 2; with `strict` off this is reported, not refused";
+    let missing =
+        "the codestream carries no tile-part for tile 2; with `strict` off this is not refused";
     for region in [Region::Whole, Region::Tile(1)] {
         let options = DecodeOptions::default().with_region(region);
         let header = read_header_with(&bytes, &options);
@@ -210,7 +211,7 @@ fn a_missing_tile_after_a_tile_over_a_cap_comes_first() {
     let header = read_header_with(bytes, &strict);
     assert!(
         matches!(&header, Err(Error::Codestream(d))
-            if d.message() == "the codestream carries no tile-part for tile 1; with `strict` off this is reported, not refused"),
+            if d.message() == "the codestream carries no tile-part for tile 1; with `strict` off this is not refused"),
         "{header:?}"
     );
     assert_eq!(keyed(header), keyed(decode_with(bytes, &strict)));
@@ -262,7 +263,7 @@ fn a_strict_only_fault_can_come_before_the_tile_parts_fault() {
 #[test]
 fn a_count_fault_with_strict_on_and_a_data_fault_with_it_off() {
     let bytes = include_bytes!("fixtures/header/s_three_or_hole.j2k");
-    let count = "Codestream(\"tile 0 declares 2 tile-parts but carries 1; with `strict` off this is reported, not refused\")";
+    let count = "Codestream(\"tile 0 declares 2 tile-parts but carries 1; with `strict` off this is not refused\")";
     let strict = DecodeOptions::default();
     assert_eq!(
         keyed(read_header_with(bytes, &strict)),

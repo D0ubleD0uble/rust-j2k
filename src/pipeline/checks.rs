@@ -43,10 +43,35 @@ pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
             "the input ends before its first 8 bytes, which tell a codestream from a JP2 file",
         ));
     }
-    Err(Error::codestream(
+    Err(not_jpeg_2000())
+}
+
+/// The refusal of input that is not JPEG 2000.
+fn not_jpeg_2000() -> Error {
+    Error::codestream(
         "the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the `SOC` \
          marker nor the JP2 signature",
-    ))
+    )
+}
+
+/// Refuse as not JPEG 2000 input of 1 to 4 bytes that is a prefix of neither
+/// `SOC` nor the JP2 signature box, with the error a longer such input gives.
+/// Only the calls on complete input make this check ([`crate::decode_with`],
+/// [`crate::read_header_with`] and so `finish`): they know no more bytes are
+/// coming. An [`IncrementalDecoder`](crate::IncrementalDecoder) waits instead,
+/// since a longer input can still be a JP2 file with a damaged signature box,
+/// which it must refuse with that box's error.
+pub(crate) fn check_not_a_short_non_jpeg_2000(bytes: &[u8]) -> Result<()> {
+    let prefix_of = |start: &[u8]| start.starts_with(bytes);
+    let soc = [0xFF, 0x4F];
+    if (1..=4).contains(&bytes.len())
+        && !bytes.starts_with(&soc)
+        && !prefix_of(&soc)
+        && !prefix_of(&jp2::SIGNATURE)
+    {
+        return Err(not_jpeg_2000());
+    }
+    Ok(())
 }
 
 /// Options that contradict each other, whatever the input.

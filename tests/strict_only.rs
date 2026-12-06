@@ -33,7 +33,7 @@ use rust_j2k::{
 use synth::{cod_body, qcd_none_body, seg, siz_body, sot, tile_part};
 
 /// The end of the message of every strict-only error.
-const HINT: &str = "; with `strict` off this is reported, not refused";
+const HINT: &str = "; with `strict` off this is not refused";
 
 fn strict() -> DecodeOptions {
     DecodeOptions::default()
@@ -771,4 +771,22 @@ fn a_retry_can_fail_on_a_reduction_past_a_tile_s_levels() {
         "{lenient_error:?}"
     );
     assert!(!lenient_error.is_strict_only());
+}
+
+/// Under a resolution reduction, a strict refusal can be strict-only while
+/// the decode with `strict` off reports no missing data: the damaged packets
+/// lie only in resolutions the reduction drops.
+#[test]
+fn a_strict_only_refusal_can_cost_the_reduced_image_nothing() {
+    let bytes = fixture("psot0/single_psot0_no_eoc.j2k");
+    let reduced = strict().with_resolution_reduction(1);
+    let error = decode_with(&bytes, &reduced).map(|_| ()).unwrap_err();
+    assert!(error.is_strict_only(), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "codestream: a packet body segment overruns the data of tile 0; with `strict` off this is not refused"
+    );
+    let image = decode_with(&bytes, &reduced.with_strict(false)).unwrap();
+    assert_eq!(image.report.complete_reduction, Some(1));
+    assert!(image.report.entries.is_empty(), "{:?}", image.report);
 }

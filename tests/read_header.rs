@@ -298,7 +298,7 @@ fn a_tile_part_cod_rescues_a_tile_the_header_reads_past_a_later_fault() {
     assert!(read_header_with(&bytes, &options).is_ok());
     let error = decode_with(&bytes, &options).unwrap_err();
     assert!(
-        matches!(&error, Error::Codestream(d) if d.message() == "tile 2 has 1 byte left after the last packet; with `strict` off this is reported, not refused"),
+        matches!(&error, Error::Codestream(d) if d.message() == "tile 2 has 1 byte left after the last packet; with `strict` off this is not refused"),
         "{error:?}"
     );
     decode_with(&bytes, &options.with_region(Region::Tile(1))).expect("tile 1 alone decodes");

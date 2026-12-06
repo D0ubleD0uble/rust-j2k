@@ -154,7 +154,9 @@ use crate::{LimitKind, Raise};
 /// options. Some refusals are not final
 /// while bytes may still come, so `refine` waits on them, with the reason as a
 /// [`Waiting`], and only `finish` reports them: a main header cut short
-/// ([`Error::Incomplete`]), a refusal by the default or a
+/// ([`Error::Incomplete`], or, on 1 to 4 bytes that start no JPEG 2000
+/// file, the not-JPEG-2000 [`Error::Codestream`] that `decode_with` gives
+/// on them), a refusal by the default or a
 /// [`Raised`](crate::SampleLimit::Raised) sample limit (of the image, or of the
 /// precincts and code-blocks a tile may hold), the packet or
 /// code-block work bound or the charge for missing tiles, which more bytes
@@ -327,7 +329,9 @@ impl IncrementalDecoder {
     /// [`SampleLimit`](Waiting::SampleLimit),
     /// [`WorkLimit`](Waiting::WorkLimit) or
     /// [`MissingTiles`](Waiting::MissingTiles), it is the same refusal, as an
-    /// error.
+    /// error (for `HeaderIncomplete`, [`Error::Incomplete`], or, on 1 to 4
+    /// bytes that start no JPEG 2000 file, the not-JPEG-2000
+    /// [`Error::Codestream`]).
     ///
     /// With `strict` left on, it refuses a stream that is cut short, as
     /// [`finish`](Self::finish) does. The kind differs where the bytes end
@@ -578,8 +582,11 @@ impl IncrementalDecoder {
     /// the tile-parts it reads ([`Error::Codestream`], [`Error::Marker`],
     /// [`Error::FileFormat`], [`Error::Unsupported`]), options that do not fit
     /// the file ([`Error::InvalidOptions`]), or a limit ([`Error::Limit`]).
-    /// [`Error::Incomplete`] is `Ok(None)` instead, and an error held back as
-    /// above is not returned.
+    /// [`Error::Incomplete`] is `Ok(None)` instead, and so is the
+    /// not-JPEG-2000 [`Error::Codestream`] that `read_header_with` gives on 1
+    /// to 4 bytes that start neither `SOC` nor the signature box, since a
+    /// longer input can still be a JP2 file with a damaged signature box. An
+    /// error held back as above is not returned.
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is
@@ -823,7 +830,9 @@ impl IncrementalDecoder {
     /// [`Error::FileFormat`] when it ends inside the boxes of a JP2 file
     /// before its codestream, and [`Error::Codestream`] when it ends inside
     /// the codestream's main header, or, where the bytes do not start the
-    /// signature box, too soon to tell a codestream from a JP2 file. A JP2
+    /// signature box, too soon to tell a codestream from a JP2 file. Input of
+    /// 1 to 4 bytes that start neither `SOC` nor the signature box is
+    /// [`Error::Codestream`] too, saying it is not JPEG 2000. A JP2
     /// file whose `pclr`, `cmap` or `cdef` boxes are malformed is refused for
     /// that with [`Error::FileFormat`] once its `jp2c` box header is in, by
     /// `refine`, [`header`](Self::header) and `finish` alike, even when the
@@ -1041,7 +1050,8 @@ pub enum Waiting {
         until: usize,
     },
     /// The main header is not whole yet: the bytes fed end before the first
-    /// `SOT` marker, or, in a JP2 file, inside the boxes before it.
+    /// `SOT` marker, or, in a JP2 file, inside the boxes before it, or they
+    /// are 1 to 4 bytes that start no JPEG 2000 file.
     /// [`header`](IncrementalDecoder::header) returns `Ok(None)` for the
     /// same bytes, and also for a held fault of a box before a JP2 file's
     /// codestream, which `refine` gives as [`Held`](Waiting::Held).

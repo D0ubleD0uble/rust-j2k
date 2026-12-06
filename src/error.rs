@@ -170,11 +170,17 @@ pub enum Error {
     /// If no more bytes are coming, the file is truncated. A box or segment
     /// length that is damaged so that it reaches past the end of the input
     /// looks the same as a cut, so it is this variant too. So is input under
-    /// 8 bytes that does not open with `SOC` and whose bytes from 4 on may
-    /// still give the JP2 signature box's type, which makes the input a JP2
-    /// file whatever its first 4 bytes. Input that can no longer become JPEG
-    /// 2000 is [`Error::Codestream`]: for example `hello`, which opens with
-    /// neither `SOC` nor, in bytes 4 to 8, `jP  `.
+    /// 8 bytes that still opens `SOC` or the JP2 signature box, or whose
+    /// bytes from 4 on may still give the signature box's type, which makes
+    /// the input a JP2 file whatever its first 4 bytes. Input that can no
+    /// longer become JPEG 2000 is [`Error::Codestream`]: for example `hello`,
+    /// which opens with neither `SOC` nor, in bytes 4 to 8, `jP  `. So is
+    /// input of 1 to 4 bytes that opens neither `SOC` nor the signature box,
+    /// such as `a` or `GIF8`, from [`decode_with`](crate::decode_with) and
+    /// [`read_header_with`](crate::read_header_with), which know no more
+    /// bytes are coming; an [`IncrementalDecoder`](crate::IncrementalDecoder)
+    /// waits on it, as a longer input can still be a JP2 file with a damaged
+    /// signature box.
     ///
     /// ```
     /// use rust_j2k::{DecodeOptions, Error, decode_with, read_header};
@@ -315,10 +321,14 @@ impl Error {
     /// Whether only [`strict`](crate::DecodeOptions::strict) mode refused
     /// the input here. What the error names is something a decode with
     /// `strict` off reads past and lists on
-    /// [`Image::report`](crate::Image::report): data that ends early, a tile
+    /// [`Image::report`](crate::Image::report) where it costs the image it
+    /// decodes: data that ends early, a tile
     /// with no tile-part, a tile-part count that disagrees with the parts
     /// found, packets the `POC` volumes leave out, or bytes left after a
     /// tile's last packet. The message then ends with a hint that says so.
+    /// The report says what the damage costs the image the decode returns,
+    /// which can be nothing when the damage lies only in data the options
+    /// skip, such as the packets of resolutions a reduction drops.
     ///
     /// It is false for every error that a decode with `strict` off can give
     /// as well: any [`Error::Limit`] or [`Error::Incomplete`], damage or an
@@ -418,8 +428,10 @@ pub(crate) fn count_of(n: impl fmt::Display, one: &str, many: &str) -> String {
     format!("{n} {noun}")
 }
 
-/// The end of the message of an error only `strict` mode gives.
-pub(crate) const STRICT_ONLY_HINT: &str = "; with `strict` off this is reported, not refused";
+/// The end of the message of an error only `strict` mode gives. It holds for
+/// every call that can return the error: with `strict` off a decode, a header
+/// read and `finish` do not refuse the input, and only the decodes have a report.
+pub(crate) const STRICT_ONLY_HINT: &str = "; with `strict` off this is not refused";
 
 impl std::error::Error for Error {}
 

@@ -74,7 +74,7 @@ fn pinned(bytes: &[u8]) {
     }
 }
 
-const REFUSED: &str = "tile 0 tile-part 2 of a declared 1 tile-part, 2 with the `TPsot == TNsot` correction; with `strict` off this is reported, not refused";
+const REFUSED: &str = "tile 0 tile-part 2 of a declared 1 tile-part, 2 with the `TPsot == TNsot` correction; with `strict` off this is not refused";
 
 /// The unedited files decode to the oracle's image, so the edits below are
 /// the only difference.
