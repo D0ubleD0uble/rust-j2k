@@ -11,8 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `IncrementalDecoder::refine` returns `Result<Refined>` in place of
   `Result<Option<Image>>`, so a `match` on `Ok(Some(image))` and `Ok(None)`
   no longer compiles (E0308). `Refined::Image(image)` is the old
-  `Ok(Some(image))`, and `Refined::Waiting(why)` says why there is no image
-  (see Changed). `decoder.refine()?.image()` gives an `Option<Image>`, but it
+  `Ok(Some(image))`, and `Refined::Waiting(why)` says why there is no image:
+  `MoreBytes { until, .. }`, `HeaderIncomplete { .. }`,
+  `RepeatLimit { .. }`, `Held { error, .. }`, or a limit with its
+  `LimitDetail`: `SampleLimit`, `WorkLimit`, `BoundSpent` or `MissingTiles`,
+  each as `{ limit, .. }`. Both enums and their variants are
+  `#[non_exhaustive]`, so a `match` needs a `_` arm and `..` in each variant
+  (#466, #493). `decoder.refine()?.image()` gives an `Option<Image>`, but it
   matches 0.5 only where 0.5 returned `Ok`. Two kinds of `Err` from 0.5 are
   now waits, which `.image()` turns into `None`:
   - a refusal by the default or a `Raised` sample limit, of the image or of a
@@ -29,7 +34,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ```rust
   match decoder.refine()? {
       Refined::Image(image) => show(image),
-      Refined::Waiting(Waiting::SampleLimit { limit, .. }) => return Err(Error::Limit(limit)),
+      Refined::Waiting(Waiting::SampleLimit { limit, .. }) => {
+          return Err(Error::Limit(limit));
+      }
       Refined::Waiting(Waiting::Held { error, .. }) => return Err(error),
       // The other waits: `Refined` and `Waiting` are `#[non_exhaustive]`.
       _ => {}
@@ -40,37 +47,87 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   decode or give an earlier error for. The other waits (more bytes, the main
   header, the work bounds and the charge for missing tiles) were `Ok(None)`
   in 0.5, and `Waiting::RepeatLimit` is new. A refusal of the image under
-  `SampleLimit::AtMost` is an `Err`.
-- The default sample limit grows with the input: the larger of 2^29 samples
-  and 8 samples per byte, so past 64 MiB of input it admits more, and
-  `SampleLimit::Raised(n)` is `n` times that (see Changed, #437). To keep
-  0.5's fixed ceiling, set
+  `SampleLimit::AtMost` is an `Err`. `BoundSpent` is a refine cut short by
+  the code-block work earlier refines spent, at a tile whose work fits the
+  whole bound, so its `retry_with` is `None`; the code-blocks it did not
+  decode can still hold the error `decode_with` gives first. A `WorkLimit`
+  of the code-block bound comes only where the refine decoded every tile
+  before the one refused, and carries the refusal `decode_with` gives on the
+  bytes fed (#485, #487).
+- The default sample limit grows with the input: the larger of 2^29
+  samples and 8 samples per byte of input. Up to 64 MiB of input nothing
+  changes; past it a larger file that holds at least one byte for every 8
+  samples is no longer refused. A lossless 23171 x 23171 file of 234 MB,
+  refused before, now decodes bit-exact against `opj_decompress` with a peak
+  of 2.84 GiB. `SampleLimit::Raised(n)` is `n` times that default, so past
+  64 MiB each factor allows more than before, and a refusal may name a
+  smaller factor. A 100 MB file may now ask for about 3 GiB of output, and a
+  decode of it may peak at about 4.1 GiB for a square tile and up to about
+  9.6 GiB for a tile one sample wide, input included. Padding counts as
+  input, so bound the size of the input you accept, measured in memory after
+  any decompression. To keep 0.5's fixed ceiling, set
   `DecodeOptions::default().with_sample_limit(SampleLimit::AtMost(1 << 29))`.
-  A refusal under `AtMost` has no `retry_with`.
-- `LimitKind::TileCodeBlocks` and `LimitKind::TilePrecincts` are adjustable:
-  their caps grow with the sample limit, and a refusal names a `Raised`
-  factor of `sample_limit` as its `retry_with`, which `raised_for` sets.
-  `read_header_with` counts the tiles it would read under the main header
-  and refuses a tile past a cap, where it returned the header in 0.5 (see
-  Changed, #476, #494).
-- Some refusals change variant (see Changed, #563). A match on the old
-  variant needs the new one:
+  A refusal under `AtMost` has no `retry_with` (#437).
+- The code-blocks and precincts one tile may hold grow with the sample
+  limit: max(2^20, the samples it allows / 512) code-blocks and max(2^18,
+  those samples / 2048) precincts. At the defaults the caps stay 2^20 and
+  2^18 up to 64 MiB of input. `LimitKind::TileCodeBlocks` and
+  `LimitKind::TilePrecincts` are now adjustable: a refusal names a `Raised`
+  factor of `DecodeOptions::sample_limit` as its `retry_with`, which
+  `raised_for` sets, or `Unlimited` where no `Raised` factor admits the
+  tile. A tile over both caps is refused for its precincts, with a factor
+  that admits its code-blocks too. Under `SampleLimit::AtMost(n)` the caps
+  are set from `n` and a refusal names no retry. A tile whose geometry needs
+  a sample limit past what the target can address is
+  `LimitKind::AddressSpace`, which is not adjustable. The bookkeeping of a
+  tile at the caps is at most about a third of the output the same limit
+  allows. A 40000 x 40000 one-tile file in 32x32 code-blocks padded to
+  210 MB, refused before at every option, now decodes at the defaults,
+  bit-exact against `opj_decompress` (#476, #494, #575).
+- `read_header_with` counts the tiles it would read under the main header
+  and refuses a tile past a cap, where 0.5 returned the header. It gives the
+  error `decode_with` gives for the file: the first fault of the
+  tile-parts, or the lowest tile the decode refuses, with the same kind and
+  `retry_with`. It reads tile-part headers only where a tile is over a cap
+  under the main header, and otherwise stops at the first `SOT`. Its
+  rustdoc lists the cases where the decode can still fail first (#495,
+  #498, #501, #545, #578).
+- Some refusals change variant. A match on the old variant needs the new
+  one:
   - a Part 2 marker (`MCT`, `MCC`, `NLT`, `MCO`, `CBD`), an unrecognized
     marker or a reserved marker 0xFF30 to 0xFF3F in a tile-part header:
-    `Error::Codestream` to `Error::Unsupported`;
+    `Error::Codestream` to `Error::Unsupported`, as in the main header,
+    which still skips a reserved marker. A code read where a damaged length
+    led into the packet data stays `Codestream`: a code is taken for a
+    marker only when the header's markers go on from it to `SOD` within the
+    tile-part (#563);
   - `PPT`, `SOP` or `EPH` in the main header, and a `PPT` in a codestream
-    that has a `PPM`: `Error::Unsupported` to `Error::Codestream`;
+    that has a `PPM`: `Error::Unsupported` to `Error::Codestream` (#563);
   - a color transform over components 0 to 2 that do not share a wavelet:
-    `Error::Unsupported` to `Error::Marker`;
+    `Error::Unsupported` to `Error::Marker`, naming the tile where a tile's
+    markers cause it (#563);
   - a `COD` or `COC` code-block style that sets the reserved bit 0x80
-    without 0x40: `Error::Unsupported` to `Error::Marker` (#823).
+    without 0x40: `Error::Unsupported` to `Error::Marker` (#823);
+  - a `SIZ` whose image holds no sample of a component: `Error::Marker`
+    ("component C holds no sample in the image"), from `read_header` too.
+    The decode refused it at the first tile as `Error::Codestream` ("tile N
+    has an empty area on component C"), and `read_header` read it (#595);
+  - a tile-part header that runs past its `Psot`: `Error::Codestream`
+    ("tile T tile-part P declares `Psot` N, shorter than its header", or
+    "shorter than its `SOT`"), once the input holds the `Psot`, with
+    `strict` on or off, whatever the segment past the `Psot` holds. A bad
+    field in that segment gave `Error::Marker` before. A fault the header's
+    checks find within the `Psot`, such as quantization steps that do not
+    match the decomposition levels, or a later tile-part's `COD` or `QCD`
+    that differs from the one in force, gave its own error before; the
+    `Psot` is now refused first (#597).
 - Some refusals move from `Error::Codestream` to `Error::Marker`, with the
   same messages. `Marker` is now a marker segment that says something
   invalid: a field, a length that does not fit its fields, or a coding
   parameter another segment rules out. `Codestream` is the layout of the
   markers, tile-parts and packets, input that runs out, and corrupt coded
-  data. A match that took these faults as `Codestream` needs a `Marker`
-  arm too. The moved faults are:
+  data. Which fault a file reports is unchanged. A match that took these
+  faults as `Codestream` needs a `Marker` arm too. The moved faults are:
   - a marker segment length below 2;
   - a segment body too short for its fields ("truncated marker segment"
     where the whole segment is there), or with bytes left over;
@@ -79,22 +136,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     step table of the wrong length for its style;
   - an `SOP` whose `Lsop` is not 4;
   - an `RGN`, or a MIXED code-block style, that `CAP` rules out.
-- A `PPT` or `PPM` of length 3 (only its `Zppt` or `Zppm`) is refused as
-  `Error::Marker`, where some such files decoded before.
-- A tile-part header that runs past its `Psot` is refused as
-  `Error::Codestream` ("tile T tile-part P declares `Psot` N, shorter than
-  its header", or "shorter than its `SOT`"), whatever the segment past the
-  `Psot` holds. A bad field in that segment gave `Error::Marker` before,
-  and the message named the header's length. Faults the header's checks
-  find within the `Psot` of such a header, such as quantization steps that
-  do not match the decomposition levels, or a later tile-part's `COD` or
-  `QCD` that differs from the one in force, gave their own error before;
-  the `Psot` is now refused first.
-- A `SIZ` whose image holds no sample of a component is refused as
-  `Error::Marker` ("component C holds no sample in the image"), by
-  `read_header` too. The decode refused it at the first tile as
-  `Error::Codestream` ("tile N has an empty area on component C"), and
-  `read_header` read it.
+
+  A segment that runs past the end of the input stays `Codestream` (or
+  `Incomplete` in the main header), and so does the cap of 65,536
+  main-header marker segments. A `PPM` chunk that runs past the joined `PPM`
+  payload stays `Codestream` and now reads "a `PPM` packet-header chunk runs
+  past the `PPM` payload", where it read "truncated marker segment" (#564).
 - `DecodeOptions::sample_limit` is now a `SampleLimit`, with the same
   `Default`, `Raised` and `Unlimited` as before plus the new `AtMost`.
   Write `SampleLimit::` where you wrote `WorkLimit::` for the sample limit;
@@ -130,23 +177,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `UuidInfo::location`, `ColorSpecification::payload`, the profile in
   `ColorSpace::RestrictedIcc`, and the `rreq` masks:
   `ReaderRequirements::fully_understand` and `decode_completely`, and
-  `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload` derefs
-  to `[u8]`, so slice methods work as before, and it compares equal to a
-  `[u8]`, `&[u8]`, `Vec<u8>` or byte array of the same bytes, either way
-  round. Write `&payload[..]` where you passed a `&Vec<u8>`, and
+  `StandardFeature::mask` and `VendorFeature::mask` (#783). A `Payload`
+  derefs to `[u8]`, so slice methods work as before, and it compares equal
+  to a `[u8]`, `&[u8]`, `Vec<u8>` or byte array of the same bytes, either
+  way round. Write `&payload[..]` where you passed a `&Vec<u8>`, and
   `payload.to_vec()` or `Vec::from(payload)` where you need one you own.
   Cloning a `Payload` shares its bytes. A `Payload` of more than 15 bytes
   can share one allocation with the others read in the same call, and
   holding it keeps them all alive; to keep one without the rest, copy it
-  with `to_vec()`. It has no public constructor, so code
-  can no longer build a `ColorSpace::RestrictedIcc`: match on it and read the
-  profile (#769).
+  with `to_vec()`. It has no public constructor, so code can no longer
+  build a `ColorSpace::RestrictedIcc`: match on it and read the profile
+  (#769).
 - `Jp2Metadata::xml`, `uuid`, `ipr`, `uuid_info` and `color_specifications`,
   `ReaderRequirements::standard_features` and `vendor_features`,
   `FileType::compatibility` and `UuidInfo::ids` are a `MetadataList`, not a
   `Vec`, and `Jp2Metadata::channel_definitions` is an
-  `Option<MetadataList<ChannelDefinitionEntry>>`. A clone shares its items, so
-  `IncrementalDecoder::header` reads only the boxes fed since the last call.
+  `Option<MetadataList<ChannelDefinitionEntry>>`. A clone shares its items.
   It is not a slice, so `&list[..]` and slice methods do not work: use
   `.iter()`, `for item in &list`, or `for item in list` (a
   `MetadataListIntoIter` of clones of the items) to go over it, `list[i]` or
@@ -154,107 +200,58 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.to_vec()` or `Vec::from(list)` where you need a `Vec`. It compares equal
   to a slice, `Vec` or array of the same items, either way round. It has no
   public constructor but `Default`, an empty list. It cannot be changed in
-  place: assign `Default::default()` to empty it, or edit a `.to_vec()` (#769,
-  #780, #783, #786).
-- `IncrementalDecoder::header` leaves out of the metadata a last box of length
-  0 after the codestream of a type the metadata reports (`xml `, `uuid`,
-  `jp2i`, `uinf`, `rreq`), as more bytes can still change it. `finish`,
-  `refine` and the one-shot functions report it as before (#769).
+  place: assign `Default::default()` to empty it, or edit a `.to_vec()`
+  (#769, #780, #783, #786).
 
 ### Added
 
-- Two examples: `cargo run --example decode` writes a decoded file as a PGM
-  or PPM, and `cargo run --example info` prints what `read_header` returns.
-  `examples/README.md` lists them.
-- Two more examples: `cargo run --example thumbnail` decodes at a reduced
-  resolution or a window, and `cargo run --example stream` feeds a file to
-  `IncrementalDecoder` in chunks and prints each refine.
-- The `untrusted` and `grib2` examples: `cargo run --example untrusted`
-  shows the default limits, an opt-in retry with
-  `DecodeOptions::raised_for` and a decode with `strict` off for a
-  cut-short file, and `cargo run --example grib2` scales a GRIB2 section 7
-  codestream to physical values.
+- Six examples, listed in `examples/README.md` and run with
+  `cargo run --example <name>`: `decode` writes a decoded file as a PGM or
+  PPM, `info` prints what `read_header` returns, `thumbnail` decodes at a
+  reduced resolution or a window, `stream` feeds a file to
+  `IncrementalDecoder` in chunks and prints each refine, `untrusted` shows
+  the default limits, an opt-in retry with `DecodeOptions::raised_for` and a
+  decode with `strict` off for a cut-short file, and `grib2` scales a GRIB2
+  section 7 codestream to physical values (#699, #700, #701, #702).
 - `docs/stability.md` says what the API covers within a minor version and
   what can change: message and `Display` text, which fault is reported
   first, and the default limit values (raised in any release, lowered only
   in a minor one or as a security fix). The minimum Rust version rises only
   in a minor release. It also says a value under a catch-all (`Enumerated`,
   `Other`, `Reserved`) keeps its variant within a minor version, that the
-  output types stay `Eq`, and names OpenJPEG 2.5.0 as the oracle version.
-  The `Error::message` example no longer pins the `Display` format (#515,
-  #673).
+  output types stay `Eq`, when a change that follows OpenJPEG can ship in a
+  patch release, and names OpenJPEG 2.5.0 as the oracle version. The
+  `Error::message` example no longer pins the `Display` format (#515, #673,
+  #771).
 - SECURITY.md's promise that a decode never panics or hangs now covers the
   `IncrementalDecoder` methods too, and says a security fix may lower a
   default limit in a patch release (#515).
 - `IncrementalDecoder::header` reads the header of the bytes fed so far
   (`Ok(None)` until the main header is whole), as `read_header_with` reads
   it with `strict` off, except that it holds back an error more bytes can
-  replace (see Fixed). `IncrementalDecoder::bytes` borrows the bytes.
-  What a call costs and what the decoder keeps between calls:
-  - While the main header is cut short, a call goes on from the last whole
-    box before the codestream and the last whole marker segment of the
-    main header, and, where the `jp2c` box ends inside its own main
-    header, from where the last call left the walk that finds where the
-    codestream ends. A box of length 0 before the codestream has each call
-    read the boxes from the start. Until the main header is whole, the
-    decoder keeps what the segments read so far set: up to about 20 bytes
-    for each byte of `COC`, `QCC` and `RGN` segments, plus under 1 KB and 4
-    bytes for each component, and 24 to 48 bytes for each `PPM` segment,
-    about 13 MB at most.
-  - Once the main header is whole, the decoder keeps its parse, and each later
-    call shares it instead of parsing or hashing it again. No header read
-    copies the `PPM` data: it is checked where it is in the input, so
-    `read_header` on a main header of 16.8 MB of `PPM` data peaks at 31 KB
-    (168 MB before), and a later `header` call allocates 25 bytes (252 MB
-    before), or on a small JP2 file 104 bytes (892 before). A main header
-    refused once whole is kept as its error. In a JP2 file a call also reads
-    the boxes before the codestream again, goes on with the walk to the
-    codestream's end and the walk of the boxes after it from where the last
-    call left them, reads each header box after the codestream once, and reads
-    each box the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and the
-    first `rreq`) once, into lists that later headers share (see the #769
-    entries below). The decoder keeps the walks past the boxes before the
-    codestream for as long as it lives, a change of options included. Of the
-    boxes after it, it keeps a 24-byte record for each box the metadata
-    reports only until the lists hold it, and of the other boxes there nothing
-    but, for a last box of length 0, a fixed record of where its read stopped.
-    A last box of length 0 after the codestream runs to the end of the bytes
-    fed: a `jp2h` there is read on from its last whole child, and a `colr`,
-    `pclr`, `cmap` or `cdef` that passed is not read again. Any other box
-    there, or one of those four that has not passed, is checked on at most its
-    first 258 bytes. Fed 4 KiB at a time, a file with such a `jp2h` of a
-    million 8-byte children takes about 50 ms in all (#756, #758).
-  - For the tiles over a cap, the decoder keeps the walk of the
-    tile-parts and the counts of the tiles' own headers, about 140 bytes for
-    each tile counted under its own header and up to 9 bytes for each other
-    tile, until the options change. It also keeps the walk for the
-    decode's error for the tile-parts, over a change of options too. So
-    the calls after each feed walk the tile-parts about once in all: a
-    call walks those fed since, plus up to the read's budget, and the walk
-    for the decode's error reads a tile's first tile-part header again at
-    most twice. The header of a tile-part not yet fed in full, or of a last
-    tile-part whose `Psot` is 0, is read again on each call. Bytes after
-    an `EOC` do not recount the tiles under the largest cap, nor do any
-    bytes once that count has passed with no tile over a cap under the
-    main header. On a window of 1530 tiles of a 235 MB file of 16.7
-    million tile-parts, calls after each 256 KiB fed take 66 ms in all;
-    with tile 0 refused and read alone, calls after each 1 MiB fed take
-    170 ms (#502, #556, #560, #590, #682, #707, #719, #747).
+  replace (see Fixed), and leaves out a last box of length 0 after the
+  codestream of a type the metadata reports (`xml `, `uuid`, `jp2i`,
+  `uinf`, `rreq`), as more bytes can still change it. Each call goes on
+  from what the earlier calls read: the main header, the JP2 boxes and the
+  walk of the tile-parts are read once and shared, so the calls after each
+  feed read the file about once in all, and a call with nothing new fed
+  takes microseconds. Its rustdoc gives the costs and what the decoder keeps
+  between calls. `IncrementalDecoder::bytes` borrows the bytes fed (#413,
+  #502, #556, #560, #590, #682, #707, #719, #747, #756, #758, #769, #783,
+  #786, #788, #789, #792, #794).
 - `IncrementalDecoder::set_resolution_reduction`, `set_max_quality_layers`
   and `set_region` change the options between refines. Each later image is
-  the strict-off decode of its bytes under the new options. A change of
-  region keeps the packet walks, unless the walks kept are past the room of
-  the new region's decode: then walks of tiles the region does not read are
-  let go until the rest fit. A change of the reduction keeps the walks
-  too, as they do not depend on it. A change of the layer cap walks the
-  tiles again, charged to the bound on the walks of tiles not kept. The
-  cadence of refines does not reset, and an error the old options gave is
-  cleared.
+  the strict-off decode of its bytes under the new options, an error the
+  old options gave is cleared, and the cadence of refines does not reset.
+  The packet walks the decoder keeps survive a change of reduction, and of
+  region as far as they fit the new region's room; a change of the layer
+  cap walks the tiles again, charged to the bound on the walks of tiles not
+  kept (#413, #471).
 - `IncrementalDecoder::options` returns the decoder's options as the
   caller set them. To get an image right after a change of options,
   without waiting for the next refine, call
   `decode_with(decoder.bytes(), &decoder.options().clone().with_strict(false))`.
-  That decode spends nothing from the decoder's bounds.
+  That decode spends nothing from the decoder's bounds (#465).
 - `SampleLimit::AtMost(n)` on `DecodeOptions::sample_limit` sets a fixed
   ceiling of `n` samples, whatever the input's length or padding: at most
   `4·n` bytes of output, and sample buffers of no more than about 3.2 times
@@ -264,36 +261,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shrink with `n`: a tile may hold at least 2^20 code-blocks and 2^18
   precincts at any ceiling, estimated at about 0.8 GiB. Below about
   `n` = 2^26 they, not the samples, set the peak. Code-block segment
-  records add up to about 65 bytes for each byte of input.
-  It holds every count the default limit holds (the tiles a region reads, in
-  every component the codestream codes, a palette's expanded channels and
-  sRGB output). `read_header_with` refuses the sample count as the decode
-  would, and the tile caps where the main header shows them. A refusal under
-  it gives no retry, and in an `IncrementalDecoder` a refusal of the image
-  is an error, not a wait. A tile's cap refusal waits as `Held`
-  until the codestream reaches its `EOC`, and in a JP2 file until that
-  `EOC` is in and no box after the codestream can turn at fault. One met
-  while a refine counts the code-block work ends the count as
-  `BoundSpent`.
-  `AtMost(0)` is `InvalidOptions`. It
-  replaces counting the samples by hand from the header (#475).
-- For a refusal by the code-block work bound or by a tile's cap on
-  code-blocks or precincts, `LimitDetail::refused_at` gives the tile refused
-  and the amount it needs, as a `RefusedAt` with `tile()` and `amount()`, so
-  a caller need not parse the message. The amount is in sample-passes for
-  the work bound, code-blocks for `TileCodeBlocks` and precincts for
-  `TilePrecincts`. The refusal `decode_with` and `read_header_with` give
-  carries it, and so do `Waiting::WorkLimit` and a `Waiting::BoundSpent`
-  where the whole bound refuses a tile. For other kinds it is `None` today
-  and a later release may set it. It is also `None` for a `BoundSpent` whose
-  count found no tile the whole bound refuses, where only the work the
-  earlier refines spent refused it (#493, #513).
-- `RefusedAt` has a `unit()`, an `AmountUnit` (`SamplePasses`, `CodeBlocks`
-  or `Precincts`), so `amount()` no longer depends on the limit's `kind()`.
-  A tile over a cap that is refused as `AddressSpace` now carries
-  `refused_at` too, as every tile cap refusal does on a 32-bit target, where
-  it was `None`. Its amount and unit are the count that is past the address
-  space (#613, #625).
+  records add up to about 65 bytes for each byte of input. It holds every
+  count the default limit holds (the tiles a region reads, in every
+  component the codestream codes, a palette's expanded channels and sRGB
+  output). `read_header_with` refuses the sample count as the decode
+  would, and the tile caps where the main header shows them. A refusal
+  under it gives no retry, and in an `IncrementalDecoder` a refusal of the
+  image is an error, not a wait. A tile's cap refusal waits as `Held` until
+  the codestream reaches its `EOC`, and in a JP2 file until that `EOC` is
+  in and no box after the codestream can turn at fault. One met while a
+  refine counts the code-block work ends the count as `BoundSpent`.
+  `AtMost(0)` is `InvalidOptions`. It replaces counting the samples by hand
+  from the header (#474, #475).
+- `LimitDetail::refused_at` gives the tile a limit refused and the amount
+  it needs, as a `RefusedAt` with `tile()`, `amount()` and `unit()`, an
+  `AmountUnit` (`SamplePasses`, `CodeBlocks` or `Precincts`), so a caller
+  need not parse the message. It is set for a refusal by the code-block
+  work bound, by a tile's cap on code-blocks or precincts, and for a tile
+  refused as `AddressSpace`, whose amount is the count past the address
+  space. The refusal `decode_with` and `read_header_with` give carries it,
+  and so do `Waiting::WorkLimit` and a `Waiting::BoundSpent` where the
+  whole bound refuses a tile. It is `None` for other kinds, which a later
+  release may cover, and for a `BoundSpent` where only the work the earlier
+  refines spent refused the tile (#493, #513, #613, #625).
 - `Error::is_strict_only` says whether only `strict` mode refused the
   input: a decode with `strict` off reads past what the error names, and
   its report lists what that costs the image it returns, which can be nothing
@@ -304,201 +294,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The library now forbids `unsafe` code at compile time (#685).
-- `IncrementalDecoder::header` reads each box the metadata reports once, and
-  each later header shares the lists of those boxes and their payloads. Fed 4
-  KiB at a time, a last `xml ` box of length 0 of 16 MiB took 4.4 to 5.0 s
-  over 4097 calls and takes 6 to 14 ms, and a million 8-byte `xml ` boxes took
-  about 7 s over 2049 calls and take 37 to 75 ms, less than one read of the
-  file. A payload of up to 15 bytes is held in its entry and the longer ones
-  read together share one allocation, so the metadata holds up to about 3.2
-  bytes for each byte of metadata boxes (about 6.5 before; see the #783 entry
-  for the first `rreq`), and a header's lists about 3 for each byte of them
-  fed, whatever the pieces. The decode holds an ICC profile once (#769).
-- The first `rreq` is read once too, and a later header shares it. An
-  `rreq` of 65535 standard and 65535 vendor features with masks of no
-  bytes (1.18 MB) peaked at 8.0 bytes of heap for each byte of it and now
-  peaks at 4.1, what it holds, and a `header` call with nothing new fed,
-  which copied it in 4.9 ms, takes about 2 µs. Its entries hold at most
-  about 4.6 MiB, so the metadata holds up to about 3.2 bytes for each byte of
-  metadata boxes and about 4.6 MiB more for the first `rreq` (#783).
-- The `ftyp`, `pclr`, `cmap` and `cdef` boxes and the `uinf` UUIDs are read
-  once too, and a later header shares them. Each was read twice by a read of
-  the file, once for the checks and once for the metadata, and copied by each
-  `header` call. A 4 MiB `ftyp` peaked at 2.0 bytes of heap for each byte of
-  it and now peaks at 1.16, what it holds; a 65535-entry `cdef` 3.4 and now
-  1.8; a 1024 x 255 `pclr` 8.2 and now 4.3. A `header` call with nothing new
-  fed copied each again, 4.9 ms and 8.4 MB of heap for the `ftyp`, and now
-  allocates about 1 KiB. It still checks the boxes before the codestream,
-  which takes 0.5 ms for the `ftyp` or the `cdef` and 24 µs for the `pclr`,
-  where it took 4.9, 1.0 and 1.6 ms. A palette holds 4 bytes
-  for each entry of a column, at most about 1 MiB, so the metadata holds up
-  to about 3.2 bytes for each byte of metadata boxes, about 4.6 MiB more for
-  the first `rreq` and about 1 MiB more for a palette (#786).
-- While the codestream is fed, each `IncrementalDecoder::header` call shares
-  what the boxes before it built, where it built them again: on a file of
-  4.8 MB of header boxes with an 8 MiB tile-part fed 4 KiB at a time, a call
-  took 2.0 ms and allocated 6.5 MB, and 200 headers held 690 MB; now 0.34 ms
-  and 1.8 KB, and 2.5 MB. A call keeps no record of the boxes before the
-  codestream the metadata reports, and builds no name for a box it walks:
-  100000 empty `xml ` boxes there took 6.4 ms and 7.1 MB a call, and now take
-  0.89 ms and allocate nothing for them. Under `ColorOutput::Srgb`, the
-  decoder keeps what it read of an ICC profile and the transform it built,
-  so a later call builds neither again: it took 0.8 to 11 ms and 52 to 281
-  KB on the conformance files, and now 2 to 3 µs and about 2 KB (#786).
-- `IncrementalDecoder::header` records the header boxes before the
-  codestream once: the `bpcc`, `pclr`, `cmap` and `cdef` boxes in or after
-  `jp2h`, of every `jp2h`, and each `res ` in it. A later call checks them
-  and shares the records. 100000 `colr` boxes after the `jp2h`, or 100000
-  `jp2h` boxes, took 10.5 MB a call, and 100000 `bpcc` children 6.3 MB; each
-  now allocates under 1 KiB. The decoder holds a 24-byte record for each such
-  box, in blocks of 64: at most 3.2 bytes for each byte of them, plus 128
-  bytes (#789). A `colr` gets no record: it is held once, as its entry in the
-  metadata's list (#792).
-- A repeat `IncrementalDecoder::header` call on a JP2 file whose bytes fed
-  end before the codestream's `SOC` is whole gives the last call's answer
-  without walking the boxes before the codestream again. With 100000 `colr`
-  or `xml ` boxes there, such a call took 4.9 to 6.3 MB, and now under 1 KiB
-  (#792).
-- `IncrementalDecoder::header` walks the boxes before the codestream on each
-  call only until one finds the `jp2c` box. Those boxes are fixed from then
-  on, so a later call takes what that walk read of them, or the fault it
-  found there, and gives the same answer. With 2 million empty `free` boxes
-  there, a later call took 15.4 ms and now takes about 2.4 µs; with a `cmap`
-  too short for its palette and 100000 `xml ` boxes, a repeat call allocated
-  6.3 MB to give the error again, and now 328 bytes. The decoder holds 184
-  bytes more for it, the walks 8, and one more error message where the
-  palette, `cmap` or `cdef` is at fault. A call that ends in an error more
-  bytes cannot lift, other than a refusal of the options or a limit, before it
-  reads the metadata, lets go of the lists of the boxes before the codestream:
-  with 100000 `xml ` boxes there and a `colr` cut short after the codestream,
-  fed after a call on the bytes before it, the decoder kept 2.5 MB after the
-  error and now keeps 3.4 KB (#794).
-- `cargo test` on the unpacked package now runs the part of each mixed fixture
-  test that uses the files the package ships, and skips only the entries it
-  leaves out. A test that reads only left-out files still skips whole.
-- `docs/openjpeg-departures.md` records that a `PPM` segment that ends after a
-  whole `Nppm`, or partway through a packet header, breaks A.7.4 but is read
-  here and in OpenJPEG. A test pins it (#667).
-- `docs/openjpeg-departures.md` records that a resolution reduction is checked
-  against each component's levels after `COD` and `COC` are merged, so a file
-  whose `COD` has too few levels but whose `COC`s raise them decodes here, where
-  OpenJPEG refuses at the `COD`. A test pins it (#536).
-- `docs/openjpeg-departures.md` records that with `strict` off a tile with more
-  tile-parts than its `TNsot`, even after the `TPsot == TNsot` correction,
-  decodes from every part found, where OpenJPEG drops the extra part or refuses
-  the file. A test pins it (#634).
-- The hidden `rust_j2k::fuzz` hooks now need the private `__fuzz` feature, which
-  is unstable and has no semver promise. A build with default features no
-  longer exports them. They were never public API.
-- `Error::Marker` and `Error::Codestream` no longer overlap, and the
-  faults listed under Migrating from 0.5 move from `Codestream` to
-  `Marker`. Which fault a file reports is unchanged. A segment that runs
-  past the end of the input stays `Codestream` (or `Incomplete` in the main
-  header), and so does the cap of 65,536 main-header marker segments. A
-  `PPM` chunk that runs past the joined `PPM` payload is `Codestream` with
-  its own message, "a `PPM` packet-header chunk runs past the `PPM`
-  payload", where it read "truncated marker segment" (#564).
+- The hidden `rust_j2k::fuzz` hooks now need the private `__fuzz` feature,
+  which is unstable and has no semver promise. A build with default
+  features no longer exports them. They were never public API (#488).
+- HTJ2K decoding is about 1.5x to 2x faster on large files on one thread.
+  The output is unchanged (#412).
+- A JP2 file's boxes take less memory. Each box is read once, the boxes
+  after the codestream are held once, and a box the decoder neither reads
+  nor reports (an unknown box, a JPX box, an unknown `jp2h` child) takes no
+  record. A payload of up to 15 bytes is held in its entry, and longer ones
+  read together share one allocation. The metadata holds up to about 3.2
+  bytes for each byte of metadata boxes, plus about 4.6 MiB more for the
+  first `rreq` and about 1 MiB more for a palette. The decode holds an ICC
+  profile once, and no longer copies the profile of a `colr` box after the
+  codestream to check it. A small JP2 file padded with 2^21 empty `xml `
+  boxes (16.8 MB) peaks at 102 MB to decode, where 0.5.0 took 176 MB with
+  them after the codestream and 126 MB with them before it; with unknown
+  boxes in their place it allocates almost nothing for them, where 0.5.0
+  took 101 MB and 76 MB. `SECURITY.md` and `docs/resource-bounds.md` count
+  what remains (#678, #741, #769, #783, #786).
+- `read_header` checks a main header's `PPM` data where it is in the input,
+  without copying it: on 16.8 MB of `PPM` data it peaks at 31 KB, where it
+  took 168 MB (#788).
+- sRGB output plans its color channels in one pass over the `cdef`, where
+  it searched every channel for each color: 16384 color channels took
+  88 ms (#796).
+- `docs/openjpeg-departures.md` lists more departures, none of them a change
+  in what this release decodes: two OpenJPEG encoder bugs whose files are
+  refused; a `PPM` segment that ends after a whole `Nppm`, or partway
+  through a packet header, which breaks A.7.4 but is read here and in
+  OpenJPEG; a resolution reduction checked against each component's levels
+  after `COD` and `COC` are merged; with `strict` off, a tile with more
+  tile-parts than its `TNsot` decoded from every part found; and two
+  refusals OpenJPEG does not make, an unknown marker in the main header and
+  a color transform over mixed wavelets (#443, #536, #579, #634, #667).
 - The refusal of a Part 2 marker names `DCO`, `VMS`, `DFS`, `ADS` and `ATK`
   (0xFF70 to 0xFF73 and 0xFF79) as it does the others, where it called them
   unrecognized. The error variant is unchanged (`Unsupported`) (#579).
-- `docs/openjpeg-departures.md` records two refusals OpenJPEG does not make:
-  an unknown marker in the main header, and a color transform over mixed
-  wavelets (#579).
-- `IncrementalDecoder::refine` returns `Result<Refined>` in place of
-  `Result<Option<Image>>` (see Migrating from 0.5).
-  `Refined::Waiting` says why there is no image: `MoreBytes { until, .. }`,
-  `HeaderIncomplete { .. }`, `SampleLimit { limit, .. }`,
-  `WorkLimit { limit, .. }`, `BoundSpent { limit, .. }` and
-  `MissingTiles { limit, .. }` (each with its `LimitDetail`), or
-  `RepeatLimit { .. }`.
-  `BoundSpent` is a refine cut short by the code-block work earlier
-  refines spent, at a tile whose work fits the whole bound, so its
-  `retry_with` is `None`. Such a refine reads the packets of the
-  later tiles without decoding their code-blocks, to tell `BoundSpent`
-  from `WorkLimit`. An error it meets there ends that count, and the
-  refine waits on `BoundSpent`: the code-blocks it skipped can hold the
-  error `decode_with` gives first (#485). Where the count passes the whole
-  bound, the refine also waits on `BoundSpent`, whose `refused_at` gives
-  the tile the whole bound refuses: `decode_with` decodes the tiles counted
-  first and can fail in one of them (#487). A `WorkLimit` of the
-  code-block bound comes only where the refine decoded every tile before
-  the one refused, and carries the refusal a decode of the bytes fed
-  gives, hint included. Both enums and their struct variants are
-  `#[non_exhaustive]`, so a `match` needs a `_` arm and `..` in each
-  variant (#466, #487). `HeaderIncomplete` is a struct variant too, so
-  match it as `HeaderIncomplete { .. }` (#493).
-- The default sample limit grows with the input: it is the larger of 2^29
-  samples and 8 samples per byte of input. Up to 64 MiB of input nothing
-  changes. The sample limit no longer refuses a larger file that holds at least
-  one byte for every 8 samples: a lossless 23171 x 23171 file of 234 MB, refused
-  before, now decodes bit-exact against `opj_decompress` with a peak of 2.84
-  GiB. `SampleLimit::Raised(n)` on `DecodeOptions::sample_limit` is n times that
-  default, so past 64 MiB each factor allows more than before, and a refusal may
-  name a smaller factor. A 100 MB file may now ask for about 3 GiB of output,
-  and a decode of it may peak at about 4.1 GiB for a square tile and up to about
-  9.6 GiB for a tile one sample wide, input included. Padding counts as input,
-  so bound the size of the input you accept, measured in memory after any
-  decompression. `IncrementalDecoder::refine` now waits
-  (`Waiting::SampleLimit`) when the sample limit refuses, as it does for a work
-  bound, since more bytes raise the limit; `finish` reports the refusal (#437).
-- HTJ2K decoding is about 1.5x to 2x faster on large files on one thread.
-  The output is unchanged.
-- The code-blocks and precincts one tile may hold grow with the sample
-  limit: max(2^20, the samples it allows / 512) code-blocks and max(2^18,
-  those samples / 2048) precincts. At the defaults, up to 64 MiB of input
-  the caps stay 2^20 and 2^18; `SampleLimit::Raised` and `SampleLimit::AtMost`
-  on `sample_limit` move them at any size. `LimitKind::TileCodeBlocks` and
-  `LimitKind::TilePrecincts` are now adjustable: a refusal names a
-  `Raised` factor of `DecodeOptions::sample_limit` as its
-  `retry_with`, which `raised_for` sets, and under `SampleLimit::AtMost(n)`
-  the caps are set from `n` and a refusal names no retry. An
-  `IncrementalDecoder` waits on such a refusal (`Waiting::SampleLimit`)
-  rather than failing, unless under `AtMost`. `read_header_with` now counts
-  the tiles it would read under the main header and refuses a tile past a
-  cap that the decode refuses too, at any input size, where it used to
-  return the header; it reads a tile's tile-part header only for a tile
-  over a cap there. A 40000 x 40000 one-tile file in 32x32 code-blocks
-  padded to 210 MB, refused before
-  at every option, now decodes at the defaults, bit-exact against
-  `opj_decompress` (17.5 s and 7.65 GiB at full resolution, 0.43 s at
-  reduction 3). The bookkeeping of a tile at the caps is at most about a
-  third of the output the same limit allows. A tile whose geometry needs a
-  sample limit past what the target can address is `LimitKind::AddressSpace`,
-  not adjustable, and an `IncrementalDecoder` waits only on a refusal with a
-  `retry_with` (#476, #494).
-- `read_header_with` follows the tile-parts once, and no further than the
-  last tile over a cap under the main header, to find the first tile-part
-  of each such tile, where it used to follow them all once for each batch
-  of 1, 2, 4 and so on such tiles. On 65535 tiles of 255 tile-parts each
-  (235 MB), a window of 1530 tiles over a cap took 1.2 s and now takes
-  45 ms at most, 1.8 ms where the first tile-parts come first. It counts
-  those tiles in index order, so where its budget runs out no longer
-  depends on the order of the tile-parts, and it never refuses a file the
-  decode admits (#495).
-- A marker fault gets the same error variant in the main header and in a
-  tile-part header, and a file the standard forbids is no longer reported
-  as a feature not decoded. Each of these files was refused before and
-  still is, with a new variant; one file that decoded before is now
-  refused (#563):
-  - A Part 2 marker (`MCT`, `MCC`, `NLT`, `MCO`, `CBD`) or an unrecognized
-    marker in a tile-part header is `Error::Unsupported`, as in the main
-    header. It was `Error::Codestream`. A code read where a damaged length
-    led into the packet data is still `Error::Codestream`: a code is taken
-    for a marker only when the header's markers go on from it to `SOD`
-    within the tile-part.
-  - A reserved marker 0xFF30 to 0xFF3F in a tile-part header is
-    `Error::Unsupported`, on the same condition. It was
-    `Error::Codestream`. The main header still skips one.
-  - `PPT`, `SOP` or `EPH` in the main header is `Error::Codestream`, as
-    `PLT` there is. It was `Error::Unsupported`.
-  - A `PPT` marker in a codestream that has a `PPM` is `Error::Codestream`.
-    It was `Error::Unsupported`. A `PPT` that holds only its `Zppt` is
-    `Error::Marker` instead (see Fixed).
-  - A color transform over components 0 to 2 that do not share a wavelet is
-    `Error::Marker`, naming the tile where a tile's markers cause it. It was
-    `Error::Unsupported`.
-  - Bytes that are not a marker where a tile-part header needs one stay
-    `Error::Codestream`, with a message that says so.
 - The getters `message`, `kind`, `retry_with` and `refused_at` on the error
   types, `RefusedAt::tile`, `amount` and `unit`, `LimitKind::is_adjustable`,
   `Image::component`, `Component::sample`, `Refined::image` and the
@@ -512,7 +344,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     "the input is empty" too, where it read "the input is truncated: ...".
   - A code-block style that sets the reserved bit 0x80 without 0x40 reads
     "`COD` sets reserved code-block style bit 0x80 without 0x40" (or
-    `COC`), as `Error::Marker` (see Migrating from 0.5).
+    `COC`).
   - Counts agree in number ("1 tile-part", "1 byte", "6 bytes"), where they
     read "1 tile-parts" or "6 byte(s)", and a missing run of two tiles reads
     "tiles 4 and 5", where it read "tiles 4 to 5".
@@ -537,34 +369,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   complete too, with only the cut and the missing `EOC`, as no sample is
   lost. OpenJPEG decodes these files too. A tile that holds a sample at full
   resolution is still missing without a tile-part, at any reduction (#817).
-- `decode_with` and `IncrementalDecoder::refine` no longer copy the ICC
-  profile of a `colr` box after the codestream to check it. Which files are
-  accepted does not change (#741).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
   "resolution reduction 1 leaves no resolution of component 0: it has 1
   resolution level, so the largest reduction is 0" (#715, #823).
 - sRGB output no longer builds its 98 KB shaper table on the stack, which
   could overflow a thread with a small stack (#683).
-- A JP2 file padded with boxes holds less memory while its boxes are read.
-  The boxes after the codestream are held once instead of twice, and a box
-  the decoder neither reads nor reports (an unknown box, a JPX box, an
-  unknown `jp2h` child) no longer takes a record. 2^21 empty `xml ` boxes
-  after the codestream peaked at 166 MB and now peak at 117 MB; unknown boxes
-  before it went from 68 MB to 19 MB. `SECURITY.md` and
-  `docs/resource-bounds.md` now count what remains. The metadata holds up
-  to about 6.5 bytes for each byte of metadata boxes through the decode, and
-  the walk up to about 12 while the boxes are read (about 9 unless a `jp2c`
-  box longer than its codestream makes the boxes after it walked twice), as
-  a payload of a few bytes takes a whole heap block. They also state the
-  `IncrementalDecoder` bound as one decode's peak plus the packet walks it keeps
-  (at most twice the image's samples plus twice the walk of the largest tile
-  walked so far), plus up to twice the bytes fed (#678).
 - The published crate's own tests pass. A test that reads a fixture the
   package leaves out (the conformance corpus, the GDAL JP2 files, the OpenJPH
-  files and the benchmark inputs) now skips, and says so, in the
-  unpacked package, where there is no `.git`. In a git checkout it fails when a
-  fixture is missing, and when the marker file `tests/fixtures/REPO_ONLY` is.
+  files and the benchmark inputs) skips, and says so, in the unpacked
+  package, where there is no `.git`; a test that also uses shipped files
+  runs that part and skips only the entries left out. In a git checkout a
+  test fails when a fixture is missing, and when the marker file
+  `tests/fixtures/REPO_ONLY` is (#547, #664).
 - A `PPM` segment that ends inside a 4-byte `Nppm` field is refused as
   `Error::Marker`, as OpenJPEG refuses it. An `Nppm` field may not continue in
   the next `PPM`; only the `Ippm` bytes may. Such files decoded before (#596).
@@ -579,6 +396,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   last packet is refused with "the packed packet headers of tile N end
   before the last packet", not "the data of tile N ends before the last
   packet": the headers ran out, not the tile data (#596).
+- A `PPT` or `PPM` marker that holds only its `Zppt` or `Zppm` (`Lppt` or
+  `Lppm` 3) is refused as `Error::Marker`, since the segment is too short
+  for its fields, as OpenJPEG 2.5.0 refuses it. Such a `PPT` decoded before
+  when the codestream had no `PPM`, and such a `PPM` decoded before and hid
+  a `PPT` beside it (#564).
 - A JP2 file whose main header holds a reserved marker 0xFF30 to 0xFF3F
   has the boxes after its codestream read, as OpenJPEG reads them. The
   step to the codestream's end read a length after such a marker, which
@@ -640,64 +462,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   prefix, and then no longer matched `decode_with` or `finish` on more
   bytes. It now waits on it with the new `Waiting::Held`, and the new
   `header` holds it back and gives the header, or `None` for a box before
-  the codestream. The rule, which `docs/stability.md` states:
-  - An error of the tiles met once every tile-part fed has parsed waits: a
-    reduction past the tile's levels (`InvalidOptions`), a tile cap under
-    `AtMost` or past the address space (`Limit`), a damaged packet header,
-    or too many bit-planes. `decode_with` parses every tile-part before it
-    decodes a tile, so a later tile-part's fault comes first. In a
+  the codestream. `docs/stability.md` states the rule. In short:
+  - An error in a tile waits until the tile-parts close, as `decode_with`
+    parses every tile-part before it decodes a tile, so a later tile-part's
+    fault comes first: a reduction past the tile's levels
+    (`InvalidOptions`), a tile cap under `AtMost` or past the address space
+    (`Limit`), a damaged packet header, or too many bit-planes. In a
     codestream the error is given once the bytes fed reach the `EOC` after
     the last tile-part. A last tile-part whose `Psot` is 0 runs to the end
     of the input, so only `finish` reports the error.
   - In a JP2 file the decode checks the boxes after the codestream first,
     so every error from the tile-parts on, a fault of the tile-parts
-    included, waits while a box there can still turn at fault. None can
-    once the walk there meets a `jp2c` or an `XLBox` of 2^32 or more, or
-    ends on a box of length 0 of a type the decode does not check there
-    (such as `xml `), inside the header of one whose type so far starts no
-    type it checks, or on a `colr` of length 0 that the decode passes. Nor
-    can one where the last tile-part has `Psot` 0 or the tile-part chain is
-    broken on the bytes fed. From there a fault of the tile-parts is final,
-    and an error in a tile waits until the tile-parts close, as in a
-    codestream. Where the chain is broken and the `jp2c` box's length ends
-    the box within the bytes fed, `refine` gives an error in a tile at
-    once.
+    included, waits while a box there can still turn at fault.
   - A fault in a box the bytes fed end inside waits: a box cut short after
     the codestream, a box of length 0, which runs to the end of the input,
     or a box other than a `jp2c` after the signature, cut inside its
     `XLBox`. A fault of a whole box, or of a whole child of a `jp2h` of
     length 0 before the codestream, is final.
   - A refusal of the sRGB step waits while a box after the codestream can
-    still turn at fault, and `header` gives the header with the channels
-    as coded meanwhile. `refine` waits on one that more bytes lift as
-    `Waiting::SampleLimit`, and `header` gives it once no box after the
-    codestream can still be checked.
-  - `header` follows one rule more, in every file shape: while more bytes
-    could raise the sample cap (the default or a `Raised` limit on a 64-bit
-    target), it holds an error met through a cap or budget stop (a fault of
-    the tile-parts, a refusal of the reduction, or a refusal of a tile),
-    and gives it only where the count under the largest cap meets the same
-    stop, as for a tile past the address space. A size-limit refusal more
-    bytes lift, which `refine` waits on as `Waiting::SampleLimit`, is given
-    once the tile-parts close and no box after the codestream can still be
-    checked. A refusal of the image's samples comes as soon as the main
-    header is in.
+    still turn at fault.
 
-  A caller that stopped on such an error from `refine` now sees a wait. An
-  image can still follow a `Held`, for example where a later tile-part's
+  An image can still follow a `Held`, for example where a later tile-part's
   `POC` changes which packets are read. A refine that waits on an error in
   a tile does not build that tile. Errors of the image and the main header
-  stay final at once, except a refusal of the sRGB step (above).
-  `decode_with`, `read_header_with` and `finish` are unchanged, as is
-  anything with `strict` on (#605, #642, #645, #649, #651, #657, #725,
-  #735, #740, #745, #749).
-- A tile-part header is read no further than its `Psot`, where the
-  tile-part ends inside the input. With `strict` off, input cut inside a
-  header that runs past its `Psot` was refused as "truncated marker
-  segment", and a longer prefix then gave another error, so one error
-  turned into another as the input grew. Such a header is now refused once
-  the input holds the tile-part's `Psot` bytes, with `strict` on or off,
-  without reading the header on past it (#597).
+  stay final at once, except a refusal of the sRGB step. `decode_with`,
+  `read_header_with` and `finish` are unchanged, as is anything with
+  `strict` on (#605, #642, #645, #649, #651, #657, #725, #735, #740, #745,
+  #749).
 - With `strict` off, "tile T declares A tile-parts in one `SOT` and B in
   another" gives the counts the two `SOT`s state. It gave them raised by
   one where the `TPsot == TNsot` correction applies, which can rest on
@@ -721,11 +512,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   resolutions costs 32 steps of the packet work bound: a 1 MB file of
   65025 tiles and 16384 components is refused as `Error::Limit` in under
   half a second, where it would take minutes (#595).
-- A `PPT` or `PPM` marker that holds only its `Zppt` or `Zppm` (`Lppt` or
-  `Lppm` 3) is refused as `Error::Marker`, since the segment is too short
-  for its fields, as OpenJPEG 2.5.0 refuses it. Such a `PPT` decoded before
-  when the codestream had no `PPM`, and such a `PPM` decoded before and hid
-  a `PPT` beside it (#564).
 - With `strict` off, a decode whose last tile-part has `Psot` 0 reports
   `ReportEntry::MissingEoc` when the input ends less than two bytes after
   that tile-part's header. It was left out there. The two bytes at the end
@@ -760,16 +546,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   packet's notes of its segments are freed before the records Tier-1
   reads are built, and the records before the inverse wavelet. Decoded
   images do not change (#585).
-- `read_header_with` gives the decode's error for a file where the
-  tile-part header it reads to count a tile is at fault (a Part 2 marker
-  such as `MCC`, a reserved marker, or a tile `COC` that mixes the wavelets
-  under the color transform). It returned `Ok` when that tile was the
-  only one over a cap under the main header, while `decode_with` refuses
-  the file for the tile-parts. With `strict` off, a fault the input
-  ends inside is read as a cut, as the decode reads it, so
-  `IncrementalDecoder::header` gives the error once the decode would.
-  This holds for a fault in a tile-part not whole in the input
-  (cut, or with a `Psot` of 0) too (#578, #560).
 - With `strict` off, a fault in the header of a tile-part that runs to the
   end of the input, a last one with `Psot` 0 or one whose `Psot` runs past
   the end, is refused with the error a strict decode gives when the input
@@ -787,65 +563,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   inside the header of is reported as `ReportEntry::TruncatedTilePart`,
   with `declared` `None`. It was dropped with only `MissingEoc`, and that
   `MissingEoc` is no longer given when the input ends in `FF D9` (#574).
-- A tile over both the precinct and the code-block cap is still refused for
-  its precincts (`LimitKind::TilePrecincts`), but `retry_with` now names a
-  `Raised` factor that admits its code-blocks too, and the
-  message says the code-blocks are over. It named the factor for the
-  precincts alone, so a tile whose code-blocks need more took a second
-  refusal and retry. Where the code-blocks need a sample limit past what
-  the target can address, the tile is refused as `LimitKind::AddressSpace`
-  at once. A tile refusal that needs more than `Raised(u32::MAX)` allows
-  names `Unlimited`, where it named `Raised(u32::MAX)`, which
-  did not admit the tile. `read_header_with`, `decode_with` and
-  `IncrementalDecoder` name the same factor (#575).
 - The `LimitKind::PocVolumes` docs no longer name a case no caller sees
   (more packets than the decoder tracks): the kind is for more than 32
   `POC` volumes in a tile (#575).
-- With `strict` on, `read_header_with` gives the decode's error for a file
-  where a tile over a code-block or precinct cap under the main header has
-  no tile-part: the decode's error for the tile-parts, which is the first
-  fault its parse finds (a cut or bad `SOT`, or an illegal tile-part
-  header, say), or the missing tile. It gave `Error::Limit` for the cap,
-  while `decode_with` refuses the file for the tile-parts before it counts
-  any tile. To find the error it walks the tile-parts as the decode's
-  parse does, keeping up to 10 bytes a tile (14 on an input of 4 GiB or
-  more) in place of the decode's tile records, plus 4 more a tile (8) once
-  a later tile-part restates a tile's own coding, and the coding of each
-  tile that later tile-parts restate with headers that differ, up to about
-  13 times those tiles' bytes: on a 235 MB file of
-  16.7 million tile-parts that refusal takes 240 ms and 640 KiB, where the
-  decode's parse takes 1.7 s and 290 MiB (#498, #545).
-- With `strict` off, `read_header_with` gives the decode's error for the
-  tile-parts where it refuses a tile or stops at a budget and the
-  tile-parts hold a fault, as it does with `strict` on. It gave the tile's
-  `Error::Limit` or `Error::InvalidOptions`, while `decode_with` refuses
-  the file for the fault first. It now runs the same walk of the
-  tile-parts as with `strict` on (#545).
-- `read_header_with` refuses the tile the decode refuses where a tile-part
-  `COD` or `COC` takes a lower tile over a code-block or precinct cap. It
-  refused the first tile over a cap under the main header instead, so its
-  `Error::Limit` could name a higher tile, another kind and a smaller
-  `retry_with` than `decode_with`'s, and a retry sized from it was refused
-  again. Before it refuses a tile, it now counts each lower tile it would
-  read that the tile's own header could refuse, under that header, in index
-  order, as the decode does: each whose first tile-part carries a `COD` or
-  `COC` and whose size does not rule out a tile-part header taking it over
-  the caps, and under a resolution reduction each with a `COD` or `COC`
-  whatever its size, as one with fewer levels than the reduction takes is
-  refused too. With `strict` on it first looks up the tiles it would read
-  up to the tile over a cap, and gives the decode's error for the
-  tile-parts where one of them has none. As the strict decode parses every
-  tile-part before it counts any tile, whatever the selection, a refusal or
-  a stop at the count's budget now looks for the error of that parse too,
-  with `strict` on or off, and gives its fault where it finds one.
-  That reads the tile-part headers of those tiles in the same single walk;
-  a file with no tile over a cap under the main header is still read no
-  further than the first `SOT`. The decode can still refuse
-  first for what only decoding finds in a lower tile (its packets or
-  code-blocks), before a tile over a cap or one its own header gives too
-  few levels for, or, with `strict`
-  off, for the charge for the tiles read that have no tile-part; the
-  `read_header_with` docs list these cases (#501).
 - `DecodeOptions::raised_for` (`with_retry` in 0.5) no longer climbs a
   work bound one factor at a time. A refusal of the packet work or
   code-block work bound, including the charge for missing tiles, names the
@@ -857,12 +577,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Measured on a release build, a loop from the defaults, one thread:
   `cprl_tall_poc31` (needs 32) took 31 steps and 70 s and now takes 5 steps
   and 8.5 s; `pocvol_1024x512_1000_2` (strict off) was still refused after
-  46 steps and 120 s and now takes 5 steps and 8.0 s;
-  `pocspent_2tiles_60000_559` (strict off) took 25 steps and 9.8 s and now
-  takes 5 and 1.9 s; a 982-byte file of 64 tiles that each reach the bound
-  (strict off) took 16 steps and 35.8 s and now takes 5 and 11 s. No default
-  changes, and the hint only advises what to raise. A bound already under
-  `Raised(u32::MAX)` names `Unlimited`.
+  46 steps and 120 s and now takes 5 steps and 8.0 s; a 982-byte file of 64
+  tiles that each reach the bound (strict off) took 16 steps and 35.8 s and
+  now takes 5 and 11 s. No default changes, and the hint only advises what
+  to raise. A bound already under `Raised(u32::MAX)` names `Unlimited`
+  (#455, #462).
 - `IncrementalDecoder` holds the packet walks it keeps between calls to the
   larger of 1 MiB and 32 bytes per byte fed, as well as to twice the image
   and the largest walk. A file of 1228 bytes that declares a 16384 x 16384
@@ -879,18 +598,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   make such a walk waits (`Waiting::RepeatLimit`), and `finish` decodes the
   file. Two files of 525 KB made for it, fed in small pieces with a refine
   after each, took 8.4 and 7.3 times one decode; they now take 4.6 and 3.5
-  times. No
-  committed fixture gives another result (#416).
+  times. No committed fixture gives another result (#416).
 - The tile-part parse keeps a record only for each tile that has a
-  tile-part, and 2 bytes for each tile the SIZ grid declares. A file that
-  declares 65535 tiles and carries one tile-part allocated 53 MB, and as much
-  before a strict decode refused it; it now peaks at 132 KB either way,
-  however long the tile-part. A file of 65535 tiles, each in one tile-part,
-  peaks at 47 MB, down from 57 MB (#484).
-- After a change of the layer cap, `IncrementalDecoder` sizes the room for the
-  walks it keeps from the walks built under the new cap, as a decoder made
-  with it does. It used the largest walk of the old cap, so the room, and
-  which walks fit, could differ from a fresh decoder's (#519).
+  tile-part, and 2 bytes for each tile the `SIZ` grid declares. A file that
+  declares 65535 tiles and carries one tile-part allocated 53 MB, and as
+  much before a strict decode refused it; it now peaks at 132 KB either
+  way, however long the tile-part. A file of 65535 tiles, each in one
+  tile-part, peaks at 47 MB, down from 57 MB (#484).
 - A JP2 file's header is checked closer to OpenJPEG's order (see
   `docs/openjpeg-departures.md`), and a codestream and its JP2 wrapper give
   the same error for the same options, except under sRGB output and where
@@ -914,10 +628,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `InvalidOptions`. OpenJPEG refuses the reduction as it reads `COD`, and
     the selection when the decoded area is set, both before it checks the
     channels, which it does after decoding.
-  - An `IncrementalDecoder` reading a paletted file under the default sample
-    limit, with a reduction the file refuses, now refuses at once with
-    `InvalidOptions`. `refine` used to wait on the palette's sample limit
-    refusal, which more bytes would raise.
   - sRGB output is the one difference left: a raw codestream declares no
     color space, so it refuses sRGB output of three or more components
     before the reduction and the selection, while a JP2 file plans the sRGB
