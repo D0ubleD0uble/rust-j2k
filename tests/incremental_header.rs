@@ -439,7 +439,7 @@ fn each_header_of_a_tiled_file_over_a_cap_is_the_read_of_its_prefix() {
     assert!(
         matches!(
             read_header_with(bytes, &reduced),
-            Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 30")
+            Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 30: ")
         ),
         "the reduction refusal"
     );

@@ -114,7 +114,7 @@ pub(crate) fn check_reduction(
             let place = tile.map_or_else(String::new, |index| format!(" in tile {index}"));
             return Err(Error::invalid_options(format!(
                 "resolution reduction {reduction} leaves no resolution of component \
-                 {component}: it has {}, so the largest reduction is {}{place}",
+                 {component}{place}: it has {}, so the largest reduction is {}",
                 crate::error::count_of(resolutions, "resolution level", "resolution levels"),
                 resolutions - 1
             )));

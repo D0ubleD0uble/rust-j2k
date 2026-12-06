@@ -327,10 +327,10 @@ impl Error {
     /// [`Error::Codestream`], but a fault in a tile-part header that the
     /// input ends inside can be another variant.
     ///
-    /// A retry with `strict` off reads on past this point, so it can still
-    /// fail: on a fault later in the file that the strict decode stopped
-    /// before, or on a limit, as it decodes tiles and packets the strict
-    /// decode did not reach. The packet work bound, for one, charges each
+    /// A strict decode reads every tile-part before it decodes any, so a
+    /// retry with `strict` off can still fail: on damage anywhere in the
+    /// data, on a per-tile option error such as a reduction past a tile's
+    /// levels, or on a limit. The packet work bound, for one, charges each
     /// tile with no tile-part and each packet past the end of the data.
     ///
     /// ```

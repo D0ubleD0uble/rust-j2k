@@ -61,7 +61,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `PPT`, `SOP` or `EPH` in the main header, and a `PPT` in a codestream
     that has a `PPM`: `Error::Unsupported` to `Error::Codestream`;
   - a color transform over components 0 to 2 that do not share a wavelet:
-    `Error::Unsupported` to `Error::Marker`.
+    `Error::Unsupported` to `Error::Marker`;
   - a `COD` or `COC` code-block style that sets the reserved bit 0x80
     without 0x40: `Error::Unsupported` to `Error::Marker` (#823).
 - Some refusals move from `Error::Codestream` to `Error::Marker`, with the
@@ -507,7 +507,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Input that is not JPEG 2000 reads "the input is not a JPEG 2000
     codestream or JP2 file: it starts with neither the `SOC` marker nor the
     JP2 signature", and empty input reads "the input is empty" (still
-    `Error::Incomplete`).
+    `Error::Incomplete`). `IncrementalDecoder::finish` on empty input reads
+    "the input is empty" too, where it read "the input is truncated: ...".
   - A code-block style that sets the reserved bit 0x80 without 0x40 reads
     "`COD` sets reserved code-block style bit 0x80 without 0x40" (or
     `COC`), as `Error::Marker` (see Migrating from 0.5).

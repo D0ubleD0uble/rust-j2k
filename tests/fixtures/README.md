@@ -1032,7 +1032,7 @@ tall and within the caps, and tile 2 is over the code-block cap under the
 main header. Tile 0's tile-part has one byte after its packet in the first
 and no packet data in the second, with the bytes changed by hand. With
 `strict` on, `read_header_with` refuses tile 2 for its code-blocks while
-`decode_with` refuses the file for tile 0's data ("tile 0 has 1 byte(s)
+`decode_with` refuses the file for tile 0's data ("tile 0 has 1 byte
 left after the last packet", "the data of tile 0 ends before the last
 packet"), which only decoding finds. The `header` target accepts that pair
 and must not crash on either. `opj_decompress` 2.5.0 decodes the first and
@@ -1095,7 +1095,7 @@ is 100 wide, both within the caps, and tile 1 is 4200 wide. The main `COD`
 gives 4x4 code-blocks and no levels, which puts tile 1 over the code-block
 cap; its tile-part `COD` gives 64x64 code-blocks, within it. Each tile has
 one empty packet, and tile 2 has one byte after it. `read_header_with`
-reads it and `decode_with` refuses it for tile 2 ("tile 2 has 1 byte(s) left
+reads it and `decode_with` refuses it for tile 2 ("tile 2 has 1 byte left
 after the last packet"), which only decoding finds. A header that ignored
 tile 1's `COD` would refuse tile 1 for its code-blocks instead; the `header`
 target must catch that, because tile 1 decodes alone. Mutating
@@ -1188,7 +1188,7 @@ tiles of 8400 x 4096, so tile 0 is 512 tall and within the caps and tile 1
 is over the code-block cap. Tile 0's tile-part has one byte after its three
 empty packets, and tile 1's has its three empty packets. `read_header_with`
 refuses tile 1 for its code-blocks and `decode_with` refuses the file for
-tile 0's byte ("tile 0 has 1 byte(s) left after the last packet"). Under
+tile 0's byte ("tile 0 has 1 byte left after the last packet"). Under
 sRGB output every `Region::Tile` decode of this file refuses sub-sampled
 chroma on an area smaller than the image, so the `header` target must
 decode that tile alone as coded for the excuse to hold. `opj_decompress`

@@ -1204,7 +1204,7 @@ fn the_lowest_tile_a_tile_part_cod_takes_over_a_cap_is_refused() {
     let options = DecodeOptions::default().with_resolution_reduction(1);
     let header = read_header_with(&bytes, &options);
     assert!(
-        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 0")),
+        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 0: ")),
         "{header:?}"
     );
     assert_same_error(&bytes, &options);
@@ -1230,7 +1230,7 @@ fn the_lowest_tile_a_tile_part_cod_takes_over_a_cap_is_refused() {
             let options = options.clone().with_strict(strict);
             let header = read_header_with(&bytes, &options);
             assert!(
-                matches!(&header, Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 0")),
+                matches!(&header, Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 0: ")),
                 "{header:?}"
             );
             assert_same_error(&bytes, &options);
@@ -1672,7 +1672,7 @@ fn a_missing_tile_over_a_cap_comes_before_a_lower_tile_refused() {
     let lenient = reduced.clone().with_strict(false);
     let header = read_header_with(bytes, &lenient);
     assert!(
-        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 0")),
+        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 0: ")),
         "{header:?}"
     );
     assert_same_error(bytes, &lenient);
@@ -1689,7 +1689,7 @@ fn a_missing_tile_over_a_cap_comes_before_a_lower_tile_refused() {
     assert_same_error(&bytes, &reduced);
     let header = read_header_with(&bytes, &lenient);
     assert!(
-        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 0")),
+        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 0: ")),
         "{header:?}"
     );
     assert_same_error(&bytes, &lenient);
@@ -1718,7 +1718,7 @@ fn a_missing_tile_over_a_cap_after_one_admitted_comes_before_a_lower_tile_refuse
     let lenient = reduced.clone().with_strict(false);
     let header = read_header_with(bytes, &lenient);
     assert!(
-        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 0")),
+        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 0: ")),
         "{header:?}"
     );
     assert_same_error(bytes, &lenient);
@@ -1804,7 +1804,7 @@ fn a_missing_tile_comes_before_an_own_reduction_refusal() {
     let lenient = reduced.clone().with_strict(false);
     let header = read_header_with(bytes, &lenient);
     assert!(
-        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().ends_with("in tile 1")),
+        matches!(&header, Err(Error::InvalidOptions(d)) if d.message().contains(" in tile 1: ")),
         "{header:?}"
     );
     assert_same_error(bytes, &lenient);

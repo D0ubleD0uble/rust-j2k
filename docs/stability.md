@@ -76,8 +76,14 @@ hidden `__fuzz` feature is not covered (see "What is not covered").
 - **Which errors are strict-only.** `Error::is_strict_only` is true only
   for an error that a decode with `strict` off reads past and lists on its
   report, and never for an error a decode with `strict` off gives. Each kind
-  of fault is strict-only or not, and changing that for a kind is a breaking
-  change, as moving it to another variant is.
+  of fault is strict-only or not, and this follows the rule for which
+  variant a fault gives, exceptions included: changing it for a kind of
+  fault is a breaking change, but a fix under "Decoded output" that changes
+  whether a decode with `strict` off refuses a fault can change whether it
+  is strict-only in a patch release. The promise is about the kind of
+  fault, not the file: when a file has more than one fault, which one a
+  strict decode reports, and so whether its error is strict-only, can
+  change.
 - **Which `Waiting` or `ReportEntry` variant a case gives.** The same
   holds for these. Each kind of case maps to one `Waiting` variant and to one
   `ReportEntry` variant, and moving it to another is a breaking change. When

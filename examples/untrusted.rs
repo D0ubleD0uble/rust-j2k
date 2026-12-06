@@ -26,7 +26,8 @@
 //!    `with_strict(false)`. That decodes what the input holds and lists what
 //!    is missing on `Image::report`. It lets through only missing data and
 //!    bytes left after a tile's last packet; any other damage is still an
-//!    error, so a file that is also damaged further on fails again. This
+//!    error. A strict decode reads every tile-part before it decodes any,
+//!    so a file also damaged anywhere in its data fails again. This
 //!    step needs no flag: every limit still holds, counted on the data that
 //!    is there. A file cut before its main header ends is
 //!    `Error::Incomplete`, which strict off does not help.
@@ -169,7 +170,8 @@ fn run(args: &[OsString]) -> Result<bool, String> {
                 options = next;
                 raised = true;
             }
-            error if error.is_strict_only() => {
+            // `strict()` too, so the retry runs at most once.
+            error if error.is_strict_only() && options.strict() => {
                 say!("refused as damaged or cut short: {error}");
                 say!("decoding again with strict off");
                 options = options.with_strict(false);

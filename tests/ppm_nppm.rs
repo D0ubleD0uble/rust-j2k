@@ -466,8 +466,14 @@ fn check_same_as_conforming_at(
                 } else {
                     "Codestream"
                 };
+                // Empty input is said to be empty, not truncated.
+                let why = if length == 0 {
+                    "the input is empty"
+                } else {
+                    "the input is truncated"
+                };
                 assert!(
-                    got[4].starts_with(&format!("{kind}(\"the input is truncated")),
+                    got[4].starts_with(&format!("{kind}(\"{why}")),
                     "{at}: {got:?}"
                 );
             } else {

@@ -14,7 +14,10 @@
 //! other strict error fails there too. A decode with `strict` off reads on
 //! past a strict-only fault, so it may meet a fault the strict decode never
 //! reached: a limit, or another fault in the few files [`SECOND_FAULT`]
-//! names. It must never give a strict-only error.
+//! names. It must never give a strict-only error. A strict decode reads
+//! every tile-part before it decodes any, so that other fault can lie
+//! anywhere in the data, or be a per-tile option error; the last tests here
+//! pin one of each.
 
 #[path = "support/skip.rs"]
 mod skip;
@@ -719,4 +722,53 @@ fn every_prefix_of_a_few_files() {
     }
     let found = sweep(inputs);
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// A strict decode reads every tile-part before it decodes any, so the
+/// retry with `strict` off can fail on damage before the strict-only fault:
+/// `incremental/segsym_tiles_flipped.j2k` cut to 4140 bytes ends without
+/// `EOC`, and an earlier tile has a wrong segmentation symbol.
+#[test]
+fn a_retry_can_fail_on_damage_before_the_strict_only_fault() {
+    let bytes = fixture("incremental/segsym_tiles_flipped.j2k");
+    let cut = &bytes[..4140];
+    let strict_error = decode_with(cut, &strict()).map(|_| ()).unwrap_err();
+    assert!(strict_error.is_strict_only(), "{strict_error:?}");
+    assert_eq!(
+        strict_error.message(),
+        format!("missing `EOC` after the tile-part{HINT}")
+    );
+    let lenient_error = decode_with(cut, &lenient()).map(|_| ()).unwrap_err();
+    assert!(
+        matches!(&lenient_error, Error::Codestream(d) if d.message().contains("segmentation symbol")),
+        "{lenient_error:?}"
+    );
+    assert!(!lenient_error.is_strict_only());
+}
+
+/// The retry can fail on a per-tile option error: at reduction 1,
+/// `header/later_missing_over_cap.j2k` is refused with `strict` on for a
+/// tile with no tile-part, and with it off for tile 0, whose levels the
+/// reduction leaves no resolution of.
+#[test]
+fn a_retry_can_fail_on_a_reduction_past_a_tile_s_levels() {
+    let bytes = fixture("header/later_missing_over_cap.j2k");
+    let reduced = strict().with_resolution_reduction(1);
+    let strict_error = decode_with(&bytes, &reduced).map(|_| ()).unwrap_err();
+    assert!(strict_error.is_strict_only(), "{strict_error:?}");
+    assert!(
+        strict_error
+            .message()
+            .starts_with("the codestream carries no tile-part for tile "),
+        "{strict_error:?}"
+    );
+    let lenient_error = decode_with(&bytes, &reduced.with_strict(false))
+        .map(|_| ())
+        .unwrap_err();
+    assert!(
+        matches!(&lenient_error, Error::InvalidOptions(d)
+            if d.message().starts_with("resolution reduction 1 leaves no resolution of component 0 in tile 0: ")),
+        "{lenient_error:?}"
+    );
+    assert!(!lenient_error.is_strict_only());
 }
