@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Migrating from 0.5
 
+Breaks the build: `Refined`, `SampleLimit`, private `DecodeOptions` fields,
+`raised_for`, `Payload`, `MetadataList` and two `ReportEntry` fields. Changes
+behavior: a larger default limit, `refine` waits, moved variants, new refusals.
+
 - `IncrementalDecoder::refine` returns `Result<Refined>` in place of
   `Result<Option<Image>>`, so a `match` on `Ok(Some(image))` and `Ok(None)`
   no longer compiles (E0308). `Refined::Image(image)` is the old
@@ -89,7 +93,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   error `decode_with` gives for the file: the first fault of the
   tile-parts, or the lowest tile the decode refuses, with the same kind and
   `retry_with`. It reads tile-part headers only where a tile is over a cap
-  under the main header, and otherwise stops at the first `SOT`. Its
+  under the main header or the count reaches its budget, and otherwise
+  stops at the first `SOT`. Its
   rustdoc lists the cases where the decode can still fail first (#495,
   #498, #501, #545, #578).
 - Some refusals change variant. A match on the old variant needs the new
@@ -120,7 +125,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     checks find within the `Psot`, such as quantization steps that do not
     match the decomposition levels, or a later tile-part's `COD` or `QCD`
     that differs from the one in force, gave its own error before; the
-    `Psot` is now refused first (#597).
+    `Psot` is now refused first (#597);
+  - a `SOT` whose `Lsot` runs past the end of the input: `Error::Codestream`
+    ("truncated marker segment") to `Error::Marker` (see Fixed, #646);
+  - a main header cut after a Part 2 or unknown marker, before the first
+    `SOT`: `Error::Unsupported` to `Error::Incomplete` (#606);
+  - 5 to 7 bytes whose bytes from 4 on are a prefix of `jP  `, such as
+    "abcdj", from `decode_with` and `read_header_with`: `Error::Codestream`
+    to `Error::Incomplete` (see Fixed, #641).
 - Some refusals move from `Error::Codestream` to `Error::Marker`, with the
   same messages. `Marker` is now a marker segment that says something
   invalid: a field, a length that does not fit its fields, or a coding
@@ -225,18 +237,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   #771).
 - SECURITY.md's promise that a decode never panics or hangs now covers the
   `IncrementalDecoder` methods too, and says a security fix may lower a
-  default limit in a patch release (#515).
+  default limit in a patch release (#515). It and `docs/resource-bounds.md`
+  state the `IncrementalDecoder` memory bound as one decode's peak plus the
+  packet walks it keeps (at most twice the image's samples plus twice the
+  walk of the largest tile walked so far), plus up to twice the bytes fed,
+  where SECURITY.md said about three times one decode (#678).
 - `IncrementalDecoder::header` reads the header of the bytes fed so far
   (`Ok(None)` until the main header is whole), as `read_header_with` reads
   it with `strict` off, except that it holds back an error more bytes can
   replace (see Fixed), and leaves out a last box of length 0 after the
   codestream of a type the metadata reports (`xml `, `uuid`, `jp2i`,
-  `uinf`, `rreq`), as more bytes can still change it. Each call goes on
-  from what the earlier calls read: the main header, the JP2 boxes and the
-  walk of the tile-parts are read once and shared, so the calls after each
-  feed read the file about once in all, and a call with nothing new fed
-  takes microseconds. Its rustdoc gives the costs and what the decoder keeps
-  between calls. `IncrementalDecoder::bytes` borrows the bytes fed (#413,
+  `uinf`, `rreq`), as more bytes can still change it. Once a call finds
+  the `jp2c` box, each call goes on from what the earlier calls read, so in
+  most files the calls after each feed read the file about once in all, and
+  a call with nothing new fed is cheap. Its rustdoc gives the costs, the
+  exceptions and what the decoder keeps between calls.
+  `IncrementalDecoder::bytes` borrows the bytes fed (#413,
   #502, #556, #560, #590, #682, #707, #719, #747, #756, #758, #769, #783,
   #786, #788, #789, #792, #794).
 - `IncrementalDecoder::set_resolution_reduction`, `set_max_quality_layers`
@@ -314,8 +330,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   took 101 MB and 76 MB. `SECURITY.md` and `docs/resource-bounds.md` count
   what remains (#678, #741, #769, #783, #786).
 - `read_header` checks a main header's `PPM` data where it is in the input,
-  without copying it: on 16.8 MB of `PPM` data it peaks at 31 KB, where it
-  took 168 MB (#788).
+  without copying it: on 16.8 MB of `PPM` data in 4 million empty chunks it
+  peaks at 31 KB, where 0.5.0 took 168 MB (#788).
 - sRGB output plans its color channels in one pass over the `cdef`, where
   it searched every channel for each color: 16384 color channels took
   88 ms (#796).
@@ -452,11 +468,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   marker OpenJPEG reports the refused segment (#636).
 - A Part 2 or unknown marker in the main header is refused as
   `Error::Unsupported` only once the input holds the first `SOT` marker.
-  A main header cut before then is `Error::Incomplete`, and one whose walk
-  stops on a structural fault reports that fault: a damaged first `SOT`,
-  such as `0xFF12`, was refused as an unrecognized marker, and is now
-  refused as `Error::Codestream` for the `SOD` after it. A whole file whose
-  main header reaches `SOT` gives the same error as before (#606).
+  A main header cut before then is `Error::Incomplete`, where 0.5.0 refused
+  it as `Unsupported`, as more bytes can bring a fault reported first. A
+  whole file whose main header reaches `SOT` gives the same error as before
+  (#606).
 - With `strict` off, `IncrementalDecoder::refine` no longer stops for good
   on an error that more bytes can replace. It returned such an error on a
   prefix, and then no longer matched `decode_with` or `finish` on more
