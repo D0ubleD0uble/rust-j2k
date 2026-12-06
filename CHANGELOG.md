@@ -718,8 +718,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when the codestream had no `PPM`, and such a `PPM` decoded before and hid
   a `PPT` beside it (#564).
 - With `strict` off, a decode whose last tile-part has `Psot` 0 reports
-  `ReportEntry::MissingEoc` whenever the input does not end in `FF D9`. It
-  was left out when the input ended inside that tile-part's data (#588).
+  `ReportEntry::MissingEoc` when the input ends less than two bytes after
+  that tile-part's header. It was left out there (#588).
+- With `strict` off, the two bytes at the end of the input after a last
+  tile-part with `Psot` 0 are taken for its `EOC` whatever they hold, as a
+  strict decode and OpenJPEG take them, so they are not reported as
+  `ReportEntry::MissingEoc`. A file that decodes with `strict` on now gives
+  an empty report with it off: one with two other bytes in place of the
+  `EOC`, or a JP2 file whose codestream ends at its `jp2c` box's end
+  without an `EOC`, was reported with `MissingEoc`. Input cut inside that
+  tile-part's data shows as the packets the cut leaves out (#825).
 - With `strict` off, input cut inside the header of a last tile-part with
   `Psot` 0, where the bytes kept end in `FF D9`, no longer refuses its
   `PPM` for chunks left over, as for any other cut (#588).
