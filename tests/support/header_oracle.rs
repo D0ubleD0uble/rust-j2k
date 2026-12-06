@@ -306,7 +306,13 @@ pub fn check_call(
     // more bytes lift, given once the input closes, can still be lifted by
     // bytes after the `EOC` (about 128 MiB for the tile of #649), which is
     // past the fuzz input size limit.
-    if let Err(error) = &got {
+    // One exception: input of 4 bytes or fewer that opens neither `SOC` nor
+    // the signature box is refused as not JPEG 2000 before the type in bytes
+    // 4 to 8 can say that the whole input is a JP2 file with a damaged
+    // signature box.
+    let tail = data.get(4..data.len().min(8)).unwrap_or_default();
+    let before_the_type = fed <= 4 && !tail.is_empty() && b"jP  ".starts_with(tail);
+    if let (Err(error), false) = (&got, before_the_type) {
         let whole = checked(read_header_with(
             data,
             &decoder.options().clone().with_strict(false),

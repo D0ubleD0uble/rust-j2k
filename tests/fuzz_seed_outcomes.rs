@@ -865,7 +865,10 @@ fn the_inputs_at_each_work_cap_fit_it_and_one_more_row_does_not() {
 /// and `finish` (#803) read headers only, so they add no decode and no
 /// bound either, and the `header()` flip after a refusal and the thinned
 /// oracle calls are as cheap.
-const INCREMENTAL_HASH: u64 = 7274033090388002875;
+/// #826 changed it: a refine that refuses input as not JPEG 2000 within its
+/// first 4 bytes is not held to the whole input's error. That only skips a
+/// check; no decode and no bound is added.
+const INCREMENTAL_HASH: u64 = 4059483061655702809;
 
 /// `target`'s body from its `fuzz_target!` on, trimmed, without blank lines
 /// or comments.
