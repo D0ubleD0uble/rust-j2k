@@ -9,8 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Migrating from 0.5
 
 Breaks the build: `Refined`, `SampleLimit`, private `DecodeOptions` fields,
-`raised_for`, `Payload`, `MetadataList` and two `ReportEntry` fields. Changes
-behavior: a larger default limit, `refine` waits, moved variants, new refusals.
+`raised_for`, `Payload`, `MetadataList` and
+`ReportEntry::TruncatedTilePart::declared`. Changes behavior: a larger
+default limit, `refine` waits, moved variants, new refusals,
+`TilePartCountMismatch::declared` giving the stated count, and the
+`with_*_limit` builders storing `Raised(1)` as `Default`.
 
 - `IncrementalDecoder::refine` returns `Result<Refined>` in place of
   `Result<Option<Image>>`, so a `match` on `Ok(Some(image))` and `Ok(None)`
@@ -94,9 +97,8 @@ behavior: a larger default limit, `refine` waits, moved variants, new refusals.
   tile-parts, or the lowest tile the decode refuses, with the same kind and
   `retry_with`. It reads tile-part headers only where a tile is over a cap
   under the main header or the count reaches its budget, and otherwise
-  stops at the first `SOT`. Its
-  rustdoc lists the cases where the decode can still fail first (#495,
-  #498, #501, #545, #578).
+  stops at the first `SOT`. Its rustdoc lists the cases where the decode
+  can still fail first (#495, #498, #501, #545, #578).
 - Some refusals change variant. A match on the old variant needs the new
   one:
   - a Part 2 marker (`MCT`, `MCC`, `NLT`, `MCO`, `CBD`), an unrecognized
