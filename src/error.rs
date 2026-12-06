@@ -170,12 +170,17 @@ pub enum Error {
     /// If no more bytes are coming, the file is truncated. A box or segment
     /// length that is damaged so that it reaches past the end of the input
     /// looks the same as a cut, so it is this variant too. So is input under
-    /// 8 bytes that still opens `SOC` or the JP2 signature box, or that has
-    /// 5 to 7 bytes whose bytes from 4 on may still give the signature box's
-    /// type, which makes the input a JP2 file whatever its first 4 bytes.
-    /// Input that can no longer become JPEG 2000 is [`Error::Codestream`],
-    /// however short: for example `a`, `GIF8` or `hello`, which open with
-    /// neither `SOC` nor the signature box and have no `jP  ` in bytes 4 to 8.
+    /// 8 bytes that still opens `SOC` or the JP2 signature box, or whose
+    /// bytes from 4 on may still give the signature box's type, which makes
+    /// the input a JP2 file whatever its first 4 bytes. Input that can no
+    /// longer become JPEG 2000 is [`Error::Codestream`]: for example `hello`,
+    /// which opens with neither `SOC` nor, in bytes 4 to 8, `jP  `. So is
+    /// input of 1 to 4 bytes that opens neither `SOC` nor the signature box,
+    /// such as `a` or `GIF8`, from [`decode_with`](crate::decode_with) and
+    /// [`read_header_with`](crate::read_header_with), which know no more
+    /// bytes are coming; an [`IncrementalDecoder`](crate::IncrementalDecoder)
+    /// waits on it, as a longer input can still be a JP2 file with a damaged
+    /// signature box.
     ///
     /// ```
     /// use rust_j2k::{DecodeOptions, Error, decode_with, read_header};

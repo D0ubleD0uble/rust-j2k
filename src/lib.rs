@@ -316,8 +316,10 @@ mod readme_examples {}
 /// `SOC` marker (`FF 4F`) is a codestream. Otherwise, input whose bytes 4..8
 /// are `jP  ` (the signature box's type) is a JP2 file, and anything else goes
 /// to the codestream parser, which rejects it for its missing `SOC`. Input
-/// too short to tell, a prefix of `SOC` or of the signature box, or 5 to 7
-/// bytes whose bytes from 4 on may still be `jP  `, is [`Error::Incomplete`]. A JP2 file decodes its codestream (the
+/// too short to tell, under 8 bytes whose bytes from 4 on may still be
+/// `jP  `, is [`Error::Incomplete`], except that input of 1 to 4 bytes that
+/// opens neither `SOC` nor the signature box is the codestream parser's
+/// error, as a longer input is. A JP2 file decodes its codestream (the
 /// first `jp2c` box) and reports the file's header on [`Image::jp2`], which
 /// is `None` for a raw codestream.
 ///
@@ -665,7 +667,9 @@ pub fn read_header(bytes: &[u8]) -> Result<Header> {
 /// assert!(read_header_with(b"not a codestream", &options).is_err());
 /// ```
 pub fn read_header_with(bytes: &[u8], options: &DecodeOptions) -> Result<Header> {
-    let header = pipeline::header::read_header(bytes, options);
+    let header = pipeline::checks::check_options(options)
+        .and_then(|()| pipeline::checks::check_not_a_short_non_jpeg_2000(bytes))
+        .and_then(|()| pipeline::header::read_header(bytes, options));
     debug_assert!(options.strict || !header.as_ref().is_err_and(Error::is_strict_only));
     header
 }
@@ -1994,7 +1998,9 @@ impl DecodeOptions {
 /// bytes are not an error; input cut before the main header is whole is still
 /// [`Error::Incomplete`].
 pub fn decode_with(bytes: &[u8], options: &DecodeOptions) -> Result<Image> {
-    let decoded = pipeline::decode::decode_metered(bytes, options, None);
+    let decoded = pipeline::checks::check_options(options)
+        .and_then(|()| pipeline::checks::check_not_a_short_non_jpeg_2000(bytes))
+        .and_then(|()| pipeline::decode::decode_metered(bytes, options, None));
     // Only a strict decode refuses where a decode with `strict` off reads on.
     debug_assert!(options.strict || !decoded.as_ref().is_err_and(Error::is_strict_only));
     decoded

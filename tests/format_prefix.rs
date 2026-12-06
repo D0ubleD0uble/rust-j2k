@@ -5,10 +5,7 @@
 //! A JP2 file is input that carries the signature box's type (`jP  `) in
 //! bytes 4 to 8, whatever bytes 0 to 4 hold, so a damaged signature box is
 //! reported as one. Until 8 bytes are in, or a byte from 4 on differs from
-//! that type, input that does not open with `SOC` may still be one. Input of
-//! 4 bytes or fewer that opens neither `SOC` nor the signature box is refused
-//! at once as not JPEG 2000: its first bytes cannot say it is a JP2 file with
-//! a damaged signature box.
+//! that type, input that does not open with `SOC` may still be one.
 
 use std::path::PathBuf;
 
@@ -102,17 +99,33 @@ fn assert_waits(bytes: &[u8], what: &str) {
     }
 }
 
-/// What every refusal of input that is not JPEG 2000 says, as `Debug` text.
+/// What the one-shot calls say of input that is not JPEG 2000, as `Debug`
+/// text.
 const NOT_JPEG_2000: &str = "Codestream(\"the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the `SOC` marker nor the JP2 signature\")";
 
-/// `bytes` are refused at once as not JPEG 2000, by every call.
-fn assert_not_jpeg_2000(bytes: &[u8], what: &str) {
+/// `bytes` are 1 to 4 bytes that start neither `SOC` nor the signature box.
+/// The incremental decoder waits on them, since more bytes can still make a
+/// JP2 file with a damaged signature box, and refuses that with the error
+/// the whole file gives. `finish` and the one-shot calls know no more bytes
+/// are coming, and refuse them as not JPEG 2000.
+fn assert_waits_but_refused_when_complete(bytes: &[u8], what: &str) {
     for options in [DecodeOptions::default(), lenient()] {
         let at = format!("{what} {bytes:02X?}, strict {}", options.strict());
         let calls = calls(bytes, &options);
+        assert!(
+            matches!(
+                calls.refine,
+                Ok(Refined::Waiting(Waiting::HeaderIncomplete { .. }))
+            ),
+            "{at}: refine gives {:?}",
+            calls.refine
+        );
+        assert!(
+            matches!(calls.header, Ok(false)),
+            "{at}: {:?}",
+            calls.header
+        );
         let expected = Err(NOT_JPEG_2000.to_owned());
-        assert_eq!(shown(calls.refine), expected, "{at}: refine");
-        assert_eq!(shown(calls.header), expected, "{at}: header");
         assert_eq!(calls.finish, expected, "{at}: finish");
         assert_eq!(calls.read_header, expected, "{at}: read_header_with");
         assert_eq!(calls.decode, expected, "{at}: decode_with");
@@ -153,11 +166,9 @@ fn a_file_cut_in_its_first_12_bytes_waits() {
     }
 }
 
-/// Input of 5 to 7 bytes whose first bytes differ from the signature box but
-/// whose bytes 4 to 8 may still give its type waits, and the error a refine
-/// then gives is the whole file's: here, the file's damaged signature box.
-/// Input of 1 to 4 bytes that opens neither start is not JPEG 2000, and
-/// empty input waits.
+/// Input whose first bytes differ from the signature box but whose bytes 4
+/// to 8 may still give its type waits, and the error a refine then gives is
+/// the whole file's: here, the file's damaged signature box.
 #[test]
 fn a_damaged_signature_box_waits_until_its_type_is_in() {
     let mut whole = fixture("jp2_signed16.jp2");
@@ -169,8 +180,9 @@ fn a_damaged_signature_box_waits_until_its_type_is_in() {
         "{error:?}"
     );
     assert_waits(&[], "damaged signature");
+    // The first 4 bytes, where the damage is: the decoder waits for the type.
     for length in 1..=4 {
-        assert_not_jpeg_2000(&whole[..length], "damaged signature");
+        assert_waits_but_refused_when_complete(&whole[..length], "damaged signature");
     }
     for length in 5..8 {
         assert_waits(&whole[..length], "damaged signature");
@@ -178,10 +190,8 @@ fn a_damaged_signature_box_waits_until_its_type_is_in() {
     for length in 8..=12 {
         assert_refused(&whole[..length], &whole, "damaged signature");
     }
-    // Fed a byte at a time, with a refine after each, the damaged first byte
-    // is refused as not JPEG 2000 as soon as it is in, since it can start
-    // neither `SOC` nor the signature box.
-    let error: Result<(), String> = Err(NOT_JPEG_2000.to_owned());
+    // Fed a byte at a time, with a refine after each, the first error a
+    // refine gives is the whole file's.
     for options in [DecodeOptions::default(), lenient()] {
         let mut decoder = IncrementalDecoder::new(options).unwrap();
         let mut failed = None;
@@ -211,8 +221,9 @@ fn junk_is_refused_once_it_can_no_longer_be_either() {
     for bytes in waits {
         assert_waits(bytes, "short");
     }
-    let refused: [&[u8]; 13] = [
-        // Short input that cannot open `SOC` or the signature box.
+    // Short input that is no prefix of either start: the decoder waits, the
+    // calls on complete input refuse it as not JPEG 2000.
+    let short: [&[u8]; 8] = [
         b"a",
         b"GIF",
         b"GIF8",
@@ -221,6 +232,11 @@ fn junk_is_refused_once_it_can_no_longer_be_either() {
         &[0xFF, 0x00],
         &[0xFF, 0x4E],
         &[0x00, 0x00, 0x00, 0x0D],
+    ];
+    for bytes in short {
+        assert_waits_but_refused_when_complete(bytes, "short");
+    }
+    let refused: [&[u8]; 5] = [
         &[0x41, 0x00, 0x00, 0x0C, b'j', 0x00],
         &[0xFF, 0x00, 0x00, 0x00, 0x00],
         &[0x00, 0x00, 0x00, 0x0D, b'j', b'P', b' ', b'!'],
@@ -232,8 +248,32 @@ fn junk_is_refused_once_it_can_no_longer_be_either() {
         // The error holds on any longer input.
         let longer = [bytes, &[0u8; 64][..]].concat();
         assert_refused(bytes, &longer, "junk");
-        if bytes.len() <= 4 {
-            assert_not_jpeg_2000(bytes, "junk");
-        }
+    }
+}
+
+/// A refine on `41 00 00 0C` waits, and `finish` says it is not JPEG 2000;
+/// fed on with `jP  ` and the rest of a JP2 file, the refine gives the
+/// signature box error that `decode_with` gives on the whole input, as the
+/// `IncrementalDecoder` promises of every refine error.
+#[test]
+fn a_refine_that_waited_on_a_damaged_start_gives_the_whole_files_error() {
+    let mut whole = fixture("jp2_signed16.jp2");
+    whole[0] = 0x41;
+    let expected = shown(decode_with(&whole, &lenient()));
+    assert!(
+        matches!(&expected, Err(e) if e.starts_with("FileFormat(")),
+        "{expected:?}"
+    );
+    for options in [DecodeOptions::default(), lenient()] {
+        let mut decoder = IncrementalDecoder::new(options).unwrap();
+        decoder.feed(&whole[..4]);
+        assert!(matches!(
+            decoder.refine(),
+            Ok(Refined::Waiting(Waiting::HeaderIncomplete { .. }))
+        ));
+        assert_eq!(shown(decoder.finish()), Err(NOT_JPEG_2000.to_owned()));
+        decoder.feed(&whole[4..]);
+        assert_eq!(shown(decoder.refine()), expected);
+        assert_eq!(shown(decoder.finish()), expected);
     }
 }

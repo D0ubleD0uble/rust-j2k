@@ -17,29 +17,28 @@ pub(super) fn pick<T: Clone>(all: Vec<T>, order: &[usize]) -> Vec<T> {
 
 /// Refuse with [`Error::Incomplete`] input that is not read as a JP2 file
 /// and already differs from `SOC`, but is too short to say it is not a JP2
-/// file. That is input of 5 to 7 bytes whose bytes from 4 on start the
-/// signature box's type: input that carries that type in bytes 4 to 8 is read
+/// file. Input that carries the signature box's type in bytes 4 to 8 is read
 /// as a JP2 file whatever its first four bytes ([`jp2::looks_like_jp2`]), so
-/// more bytes could turn an error about a missing `SOC` into a fault of the
-/// signature box. A prefix of the signature box itself is read as a JP2 file
-/// before this runs and waits there. Input that `SOC` still starts (`FF`, `FF 4F`) is left to the
-/// codestream parser, which waits on it too, and empty input is
-/// [`Error::Incomplete`] as well. Input that neither `SOC` nor the signature
-/// box can start is [`Error::Codestream`], however short: it is not JPEG 2000.
+/// input under 8 bytes whose bytes from 4 on start that type may yet be one.
+/// Were it taken for a codestream with no `SOC`, more bytes could turn that
+/// error into a fault of the signature box. Input that `SOC` still starts
+/// (`FF`) is left to the codestream parser, which waits on it too, and
+/// empty input is [`Error::Incomplete`] as well. Input that neither `SOC`
+/// nor the signature box can start is [`Error::Codestream`]: it is not
+/// JPEG 2000.
 pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
     if bytes.is_empty() {
         return Err(Error::incomplete("the input is empty"));
     }
-    let is_soc_prefix = bytes
+    let kind = &jp2::SIGNATURE[4..8];
+    let not_soc = bytes
         .iter()
         .zip([0xFF, 0x4F])
-        .all(|(&byte, soc)| byte == soc);
-    if is_soc_prefix {
+        .any(|(&byte, soc)| byte != soc);
+    if !not_soc {
         return Ok(());
     }
-    let kind = &jp2::SIGNATURE[4..8];
-    let in_type = (5..8).contains(&bytes.len()) && kind.starts_with(&bytes[4..]);
-    if in_type {
+    if bytes.len() < 8 && kind.starts_with(bytes.get(4..).unwrap_or_default()) {
         return Err(Error::incomplete(
             "the input ends before its first 8 bytes, which tell a codestream from a JP2 file",
         ));
@@ -48,6 +47,29 @@ pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
         "the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the `SOC` \
          marker nor the JP2 signature",
     ))
+}
+
+/// Refuse as not JPEG 2000 input of 1 to 4 bytes that is a prefix of neither
+/// `SOC` nor the JP2 signature box, with the error a longer such input gives.
+/// Only the calls on complete input make this check ([`crate::decode_with`],
+/// [`crate::read_header_with`] and so `finish`): they know no more bytes are
+/// coming. An [`IncrementalDecoder`](crate::IncrementalDecoder) waits instead,
+/// since a longer input can still be a JP2 file with a damaged signature box,
+/// which it must refuse with that box's error.
+pub(crate) fn check_not_a_short_non_jpeg_2000(bytes: &[u8]) -> Result<()> {
+    let prefix_of = |start: &[u8]| start.starts_with(bytes);
+    let soc = [0xFF, 0x4F];
+    if (1..=4).contains(&bytes.len())
+        && !bytes.starts_with(&soc)
+        && !prefix_of(&soc)
+        && !prefix_of(&jp2::SIGNATURE)
+    {
+        return Err(Error::codestream(
+            "the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the \
+             `SOC` marker nor the JP2 signature",
+        ));
+    }
+    Ok(())
 }
 
 /// Options that contradict each other, whatever the input.

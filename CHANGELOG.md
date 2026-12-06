@@ -529,14 +529,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Input of 1 to 4 bytes that opens neither a codestream (`FF 4F`) nor the JP2
-  signature box, such as "a" or "GIF8", is refused as not JPEG 2000
-  (`Error::Codestream`, the error a longer such input gives), where it was
-  `Error::Incomplete`, so a download that was never JPEG 2000 stops at once.
-  Every prefix of a codestream or JP2 start is still `Incomplete`, and the
-  incremental decoder still waits on it. A JP2 file whose first four bytes
-  are damaged is now refused as not JPEG 2000 when only those bytes are in;
-  with its type (bytes 4 to 8) in, it still gets the signature box error.
+- `decode_with` and `read_header_with` (and so `decode`, `read_header` and
+  `IncrementalDecoder::finish`) refuse input of 1 to 4 bytes that opens
+  neither a codestream (`FF 4F`) nor the JP2 signature box, such as "a" or
+  "GIF8", as not JPEG 2000 (`Error::Codestream`, the error a longer such
+  input gives), where they gave `Error::Incomplete`. Every prefix of a
+  codestream or JP2 start is still `Incomplete`. `IncrementalDecoder::refine`
+  and `header` still wait on such input, since a longer one can be a JP2 file
+  with a damaged signature box, which they refuse with that box's error.
 - A tile that holds no sample of any component needs no tile-part. A
   codestream that leaves such tiles out decodes with `strict` on, and with
   it off the report no longer names them in `MissingTiles` or calls the

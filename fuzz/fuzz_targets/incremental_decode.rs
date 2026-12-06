@@ -495,9 +495,7 @@ fuzz_target!(|input: &[u8]| {
     // (or, under 8 bytes, it starts the signature box); a prefix too short
     // to tell waits. Anything else is a codestream, checked at every
     // prefix. In a JP2 file the error is checked where it came within the
-    // 12-byte signature box (but not within its first 4 bytes: input that
-    // opens neither `SOC` nor the signature box is refused there as not JPEG
-    // 2000, before the type in bytes 4 to 8 can say it is a JP2 file), and once the bytes fed held the `jp2c` box's
+    // 12-byte signature box, and once the bytes fed held the `jp2c` box's
     // header: between them the walk of the boxes before the codestream gives
     // an error that more boxes can replace, which is not what this target
     // checks.
@@ -506,12 +504,7 @@ fuzz_target!(|input: &[u8]| {
             Some(kind) => kind == &JP2_SIGNATURE[4..],
             None => !data.is_empty() && JP2_SIGNATURE.starts_with(data),
         };
-    let tail = data.get(4..data.len().min(8)).unwrap_or_default();
-    let before_the_type = failed_at <= 4 && !tail.is_empty() && JP2_SIGNATURE[4..].starts_with(tail);
-    let settled = !before_the_type
-        && (!jp2
-            || failed_at < 12
-            || jp2c_end(data).is_some_and(|end| end <= failed_at));
+    let settled = !jp2 || failed_at < 12 || jp2c_end(data).is_some_and(|end| end <= failed_at);
     if let (Some(error), true) = (&failed, settled) {
         if !packets.allows(1) {
             return;
