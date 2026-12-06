@@ -15,6 +15,13 @@ use std::path::{Path, PathBuf};
 
 use rust_j2k::{DecodeOptions, Error, decode, decode_with, read_header};
 
+/// The JP2 signature box (I.5.1).
+const SIGNATURE: [u8; 12] = [0, 0, 0, 12, b'j', b'P', b' ', b' ', 0x0D, 0x0A, 0x87, 0x0A];
+
+/// The `Display` text of input that is not JPEG 2000.
+const NOT_JPEG_2000: &str = "codestream: the input is not a JPEG 2000 codestream or JP2 file: it \
+                             starts with neither the `SOC` marker nor the JP2 signature";
+
 /// `result` with its error as its `Display` text, the variant's prefix and
 /// the message, so that it compares: `Error` has no `PartialEq`.
 fn shown<T>(result: Result<T, Error>) -> Result<T, String> {
@@ -278,16 +285,15 @@ fn every_cut_inside_the_main_header_is_incomplete() {
 /// from 4 on start the JP2 signature box's type, may still become JPEG 2000,
 /// so they are `Incomplete`: bytes 4 to 8 that hold that type make the input
 /// a JP2 file, whatever bytes 0 to 4 hold. A short input that can no longer
-/// become either is `Codestream`, as text is.
+/// become either is `Codestream`, as text is: under 5 bytes, one that does not
+/// open `SOC` or the signature box cannot be told from other data.
 #[test]
 fn input_shorter_than_a_magic_is_incomplete_while_it_could_still_match() {
-    let incomplete: [&[u8]; 7] = [
+    let incomplete: [&[u8]; 5] = [
         &[],
         &[0xFF],
         &[0x00],
         &[0, 0, 0, 12, b'j', b'P', b' '],
-        &[0x41],
-        &[0xFF, 0x4E],
         &[0x00, 0x01, 0x02, 0x03, b'j'],
     ];
     for prefix in incomplete {
@@ -302,7 +308,12 @@ fn input_shorter_than_a_magic_is_incomplete_while_it_could_still_match() {
             );
         }
     }
-    let not_jpeg_2000: [&[u8]; 4] = [
+    let not_jpeg_2000: [&[u8]; 9] = [
+        b"a",
+        b"GIF",
+        b"GIF8",
+        &[0x41],
+        &[0xFF, 0x4E],
         &[0x41, 0, 0, 0, b'j', b'Q'],
         &[0xFF, 0x4E, 0, 0, 0],
         &[0x00, 0x01, 0x02, 0x03, b'j', b'P', b' ', b'!'],
@@ -468,9 +479,10 @@ fn damaged_boxes() -> Vec<(&'static str, Vec<u8>, String, usize)> {
 /// Damaging a complete box header or field before the codestream gives the
 /// same error as before `Incomplete` reached the box layer, from
 /// `read_header`, a strict decode and a partial one. So does every prefix
-/// that holds the damage; a shorter one is `Incomplete`, also under 8 bytes
+/// that hold the damage; a shorter one is `Incomplete`, also from 5 to 7 bytes
 /// that are not the start of the signature, as bytes 4 to 8 may yet give the
-/// signature box's type, which makes the input a JP2 file.
+/// signature box's type, which makes the input a JP2 file. A prefix of 4 bytes
+/// or fewer that is not the start of the signature is not JPEG 2000.
 #[test]
 fn a_damaged_box_before_the_codestream_keeps_its_error() {
     for (what, bytes, error, holds) in damaged_boxes() {
@@ -483,6 +495,12 @@ fn a_damaged_box_before_the_codestream_keeps_its_error() {
             ] {
                 if length >= holds {
                     assert_eq!(shown(result), Err(error.clone()), "{what}, cut at {length}");
+                } else if (1..=4).contains(&length) && !SIGNATURE.starts_with(prefix) {
+                    assert_eq!(
+                        shown(result),
+                        Err(NOT_JPEG_2000.to_owned()),
+                        "{what}, cut at {length}"
+                    );
                 } else {
                     assert!(
                         matches!(result, Err(Error::Incomplete(_))),
@@ -518,9 +536,8 @@ fn edited(whole: &[u8], edits: &[(usize, u8)]) -> Vec<u8> {
 fn damaged() -> Vec<(&'static str, Vec<u8>, usize)> {
     let whole = latlon();
     vec![
-        // Bytes 4 on could still give the JP2 signature box's type, and so
-        // a JP2 file, until byte 4 is not `j`.
-        ("SOC is not SOC", edited(&whole, &[(1, 0x4E)]), 5),
+        // `FF 4E` can start neither `SOC` nor the signature box.
+        ("SOC is not SOC", edited(&whole, &[(1, 0x4E)]), 2),
         ("Lsiz below 2", edited(&whole, &[(5, 1)]), 6),
         // The walk loses sync after the short SIZ, but the SIZ is judged
         // first, as OpenJPEG 2.5.0 does ("Error with SIZ marker size").

@@ -93,7 +93,8 @@ fn a_missing_tile_comes_before_a_tile_its_own_header_refuses() {
         &include_bytes!("fixtures/header/own_cap_then_missing.j2k")[..],
         "the seed is this shape"
     );
-    let missing = "the codestream carries no tile-part for tile 2; with `strict` off this is not refused";
+    let missing =
+        "the codestream carries no tile-part for tile 2; with `strict` off this is not refused";
     for region in [Region::Whole, Region::Tile(1)] {
         let options = DecodeOptions::default().with_region(region);
         let header = read_header_with(&bytes, &options);

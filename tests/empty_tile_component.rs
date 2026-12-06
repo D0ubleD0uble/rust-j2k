@@ -644,7 +644,8 @@ fn a_tile_with_samples_only_at_full_resolution_is_still_missing() {
 #[test]
 fn a_tile_with_a_sample_of_one_component_is_still_missing() {
     let bytes = without_tile(&read("x_l0_lrcp.j2k"), 3);
-    let message = "the codestream carries no tile-part for tile 3; with `strict` off this is not refused";
+    let message =
+        "the codestream carries no tile-part for tile 3; with `strict` off this is not refused";
     let strict = DecodeOptions::default();
     let refused = decode_with(&bytes, &strict).map(|_| ());
     assert!(
