@@ -1500,7 +1500,7 @@ fn walk_tiles<'a>(
         // with `strict` off is then empty. Only input that leaves no room for
         // them (fewer than two bytes after the header, which strict refuses
         // above) is reported as without an `EOC`. A cut in the tile-part's
-        // data shows as the packets it leaves out.
+        // data shows as the packets it leaves out of what the decode reads.
         if sot.psot == 0 {
             if !strict && data_end + 2 > bytes.len() {
                 entries.push(ReportEntry::MissingEoc);

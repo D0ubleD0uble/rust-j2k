@@ -292,8 +292,10 @@ pub enum ReportEntry {
     /// whatever they hold, as a strict decode and OpenJPEG take them. This
     /// entry is then given only when the input ends inside that tile-part's
     /// header and not in `FF D9`, or less than two bytes after the header. A
-    /// cut inside its data shows as the packets the cut leaves out. When a
-    /// tile-part's `Psot` runs past the end of the input, it is always given.
+    /// cut inside its data shows as the packets the cut leaves out of what
+    /// the decode reads; packets only in resolutions a reduction drops are
+    /// not listed. When a tile-part's `Psot` runs past the end of the input,
+    /// it is always given.
     #[non_exhaustive]
     MissingEoc,
 }
