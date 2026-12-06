@@ -1494,11 +1494,15 @@ fn walk_tiles<'a>(
         }
 
         // A Psot = 0 tile-part is the last one: the walk ends there, whatever
-        // the two bytes after its data are. Not strict, input that does not
-        // end in an `EOC` is reported as without one, as when the input ends
-        // inside the tile-part's header.
+        // the two bytes after its data are. They are taken for its `EOC`
+        // unchecked, strict or not, as OpenJPEG takes them, so they are not
+        // reported: a strict decode accepts them, and the report of a decode
+        // with `strict` off is then empty. Only input that leaves no room for
+        // them (fewer than two bytes after the header, which strict refuses
+        // above) is reported as without an `EOC`. A cut in the tile-part's
+        // data shows as the packets it leaves out of what the decode reads.
         if sot.psot == 0 {
-            if !strict && !bytes.ends_with(&marker::EOC.to_be_bytes()) {
+            if !strict && data_end + 2 > bytes.len() {
                 entries.push(ReportEntry::MissingEoc);
             }
             // The tile-part is the last one, so chunks of `PPM` left over
