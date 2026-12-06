@@ -316,10 +316,14 @@ impl Error {
     /// Whether only [`strict`](crate::DecodeOptions::strict) mode refused
     /// the input here. What the error names is something a decode with
     /// `strict` off reads past and lists on
-    /// [`Image::report`](crate::Image::report): data that ends early, a tile
+    /// [`Image::report`](crate::Image::report) where it costs the image it
+    /// decodes: data that ends early, a tile
     /// with no tile-part, a tile-part count that disagrees with the parts
     /// found, packets the `POC` volumes leave out, or bytes left after a
     /// tile's last packet. The message then ends with a hint that says so.
+    /// The report says what the damage costs the image the decode returns,
+    /// which can be nothing when the damage lies only in data the options
+    /// skip, such as the packets of resolutions a reduction drops.
     ///
     /// It is false for every error that a decode with `strict` off can give
     /// as well: any [`Error::Limit`] or [`Error::Incomplete`], damage or an
