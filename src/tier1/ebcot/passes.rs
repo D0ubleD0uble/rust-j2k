@@ -1316,9 +1316,9 @@ pub fn decode_block<S: AsRef<[u8]>>(
             if style & PTERM != 0 && !cut && !mq.ends_predictably() {
                 return Err(Error::codestream(format!(
                     "code-block style declares predictable termination, but a codeword segment \
-                     leaves {} of its {} byte(s) unconsumed; the coded data is corrupt",
+                     leaves {} of its {} unconsumed; the coded data is corrupt",
                     mq.unconsumed(),
-                    bytes.len(),
+                    crate::error::count_of(bytes.len(), "byte", "bytes"),
                 )));
             }
         }

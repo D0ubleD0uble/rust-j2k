@@ -5,6 +5,8 @@
 use core::fmt;
 use core::ops::Range;
 
+use crate::error::count_of;
+
 /// What a decode left out, and how far the data reached.
 ///
 /// A strict decode (the default) returns an image only when nothing is
@@ -300,8 +302,9 @@ impl fmt::Display for ReportEntry {
             }
             ReportEntry::MissingTiles { tiles } => write!(
                 f,
-                "tiles {} to {} are missing; their samples are 0",
+                "tiles {} {} {} are missing; their samples are 0",
                 tiles.start,
+                if tiles.len() == 2 { "and" } else { "to" },
                 tiles.end.saturating_sub(1)
             ),
             ReportEntry::MissingPackets {
@@ -311,7 +314,11 @@ impl fmt::Display for ReportEntry {
             } => {
                 write!(
                     f,
-                    "tile {tile} has packets missing; {complete_layers} layer(s) are whole"
+                    "tile {tile} has packets missing; {} whole",
+                    match complete_layers {
+                        1 => "1 layer is".to_owned(),
+                        n => format!("{n} layers are"),
+                    }
                 )?;
                 match complete_reduction {
                     Some(r) => write!(f, ", and every packet is there at reduction {r}"),
@@ -338,12 +345,17 @@ impl fmt::Display for ReportEntry {
                 found,
                 corrected,
             } => {
-                write!(f, "tile {tile} declares {declared} tile-part(s)")?;
+                write!(
+                    f,
+                    "tile {tile} declares {}",
+                    count_of(declared, "tile-part", "tile-parts")
+                )?;
                 if *corrected {
                     let raised = u32::from(*declared) + 1;
                     write!(f, ", {raised} with the `TPsot == TNsot` correction,")?;
                 }
-                write!(f, " and {found} were found")
+                let were = if *found == 1 { "was" } else { "were" };
+                write!(f, " and {found} {were} found")
             }
             ReportEntry::LeftoverBytes {
                 tile,
@@ -358,11 +370,94 @@ impl fmt::Display for ReportEntry {
                 };
                 write!(
                     f,
-                    "tile {tile} has {bytes} byte(s) of {place} left from tile-part \
-                     {tile_part} on, not read; its samples may be wrong"
+                    "tile {tile} has {} of {place} left from tile-part {tile_part} on, not \
+                     read; its samples may be wrong",
+                    count_of(bytes, "byte", "bytes")
                 )
             }
             ReportEntry::MissingEoc => write!(f, "the codestream ends without its `EOC` marker"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReportEntry;
+
+    /// The entries' text agrees in number with its counts.
+    #[test]
+    fn entry_text_counts_in_the_right_number() {
+        for (entry, text) in [
+            (
+                ReportEntry::MissingTiles { tiles: 4..5 },
+                "tile 4 is missing; its samples are 0",
+            ),
+            (
+                ReportEntry::MissingTiles { tiles: 4..6 },
+                "tiles 4 and 5 are missing; their samples are 0",
+            ),
+            (
+                ReportEntry::MissingTiles { tiles: 4..9 },
+                "tiles 4 to 8 are missing; their samples are 0",
+            ),
+            (
+                ReportEntry::MissingPackets {
+                    tile: 0,
+                    complete_layers: 1,
+                    complete_reduction: None,
+                },
+                "tile 0 has packets missing; 1 layer is whole, and no reduction has every packet",
+            ),
+            (
+                ReportEntry::MissingPackets {
+                    tile: 0,
+                    complete_layers: 0,
+                    complete_reduction: Some(2),
+                },
+                "tile 0 has packets missing; 0 layers are whole, and every packet is there at \
+                 reduction 2",
+            ),
+            (
+                ReportEntry::TilePartCountMismatch {
+                    tile: 1,
+                    declared: 1,
+                    found: 2,
+                    corrected: false,
+                },
+                "tile 1 declares 1 tile-part and 2 were found",
+            ),
+            (
+                ReportEntry::TilePartCountMismatch {
+                    tile: 1,
+                    declared: 2,
+                    found: 1,
+                    corrected: true,
+                },
+                "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, and 1 \
+                 was found",
+            ),
+            (
+                ReportEntry::LeftoverBytes {
+                    tile: 0,
+                    tile_part: 0,
+                    bytes: 1,
+                    in_packed_headers: false,
+                },
+                "tile 0 has 1 byte of tile data left from tile-part 0 on, not read; its samples \
+                 may be wrong",
+            ),
+            (
+                ReportEntry::LeftoverBytes {
+                    tile: 0,
+                    tile_part: 0,
+                    bytes: 6,
+                    in_packed_headers: true,
+                },
+                "tile 0 has 6 bytes of packed packet header left from tile-part 0 on, not read; \
+                 its samples may be wrong",
+            ),
+        ] {
+            assert_eq!(entry.to_string(), text);
         }
     }
 }

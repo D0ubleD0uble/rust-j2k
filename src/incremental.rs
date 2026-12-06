@@ -763,6 +763,7 @@ impl IncrementalDecoder {
         };
         let ledger = Ledger::over(spent, fed as u64);
         let decoded = decode_metered(&self.bytes, &self.lenient, Some(&ledger));
+        debug_assert!(!decoded.as_ref().is_err_and(Error::is_strict_only));
         let refusal = ledger.work_refused();
         let held = ledger.held();
         #[cfg(test)]

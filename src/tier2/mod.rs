@@ -34,6 +34,7 @@ pub mod tagtree;
 use crate::codestream::markers::Rect;
 use crate::codestream::markers::marker;
 use crate::codestream::{MainHeader, Tile};
+use crate::error::count_of;
 use crate::{Error, Result};
 use bio::BitReader;
 use spans::UnreadSpans;
@@ -817,19 +818,21 @@ fn walk_packets<'a>(
     // here as leftover bytes (this doubles as the parse self-check).
     if streams.body_pos != data.len() {
         return Err(Error::codestream(format!(
-            "tile {} has {} byte(s) left after the last packet",
+            "tile {} has {} left after the last packet",
             tile.index,
-            data.len() - streams.body_pos
-        )));
+            count_of(data.len() - streams.body_pos, "byte", "bytes")
+        ))
+        .strict_only());
     }
     // The packed headers must be exhausted too: a leftover header byte is the
     // same kind of misread, caught on the header stream instead of the body.
     if packed && streams.header_pos != streams.header.len() {
         return Err(Error::codestream(format!(
-            "tile {} has {} byte(s) of packed packet headers left after the last packet",
+            "tile {} has {} of packed packet headers left after the last packet",
             tile.index,
-            streams.header.len() - streams.header_pos
-        )));
+            count_of(streams.header.len() - streams.header_pos, "byte", "bytes")
+        ))
+        .strict_only());
     }
 
     Ok(CodedData { components })
@@ -2021,11 +2024,12 @@ fn parse_packet(
 ) -> Result<Packet> {
     meter.spend(1, WorkRefusal::PacketWalk)?;
     let partial = log.is_some();
-    if partial
-        && delimiters.sop
+    // An `SOP` segment the data ends inside: the data ending, which only a
+    // strict walk refuses.
+    let sop_cut = delimiters.sop
         && peek_marker(streams.data, streams.body_pos) == Some(marker::SOP)
-        && streams.body_pos + 6 > streams.data.len()
-    {
+        && streams.body_pos + 6 > streams.data.len();
+    if partial && sop_cut {
         return Ok(Packet::Ended);
     }
     // SOP precedes the packet in the *body* stream when COD allows it — but only
@@ -2037,7 +2041,8 @@ fn parse_packet(
     // the next byte's most significant bit to zero, so that byte is at most
     // `0x7F` and never `0x91`. See [`bio`].
     if delimiters.sop && peek_marker(streams.data, streams.body_pos) == Some(marker::SOP) {
-        streams.body_pos = read_sop(streams.data, streams.body_pos, packet_index)?;
+        streams.body_pos = read_sop(streams.data, streams.body_pos, packet_index)
+            .map_err(|error| error.strict_only_if(sop_cut))?;
     }
 
     // Inline, the header starts where the body cursor now sits (past any SOP);
@@ -2059,7 +2064,8 @@ fn parse_packet(
             format!("the packed packet headers of tile {tile} end before the last packet")
         } else {
             format!("the data of tile {tile} ends before the last packet")
-        }));
+        })
+        .strict_only());
     }
 
     let mut bio = BitReader::new(&streams.header[streams.header_pos..]);
@@ -2113,7 +2119,8 @@ fn parse_packet(
                 undo(log, states);
                 Ok(Packet::Ended)
             }
-            _ => Err(error),
+            // Strict, the same fault is refused, and only strict refuses it.
+            _ => Err(error.strict_only_if(!partial && bio.overran())),
         };
     }
 
@@ -2138,8 +2145,8 @@ fn parse_packet(
         return Err(packed_overrun());
     }
     streams.header_pos += bio.bytes_consumed();
+    let eph_cut = delimiters.eph && streams.header_pos + 2 > streams.header.len();
     if let Some(log) = log.as_deref() {
-        let eph_cut = delimiters.eph && streams.header_pos + 2 > streams.header.len();
         if header_overran || eph_cut {
             undo(log, states);
             return Ok(Packet::Ended);
@@ -2147,9 +2154,12 @@ fn parse_packet(
     }
     if delimiters.eph {
         if peek_marker(streams.header, streams.header_pos) != Some(marker::EPH) {
+            // Strict, a header that overran or an `EPH` the data ends inside
+            // ends here, where a walk with `strict` off stops.
             return Err(Error::codestream(
                 "`COD` signals `EPH` but the packet header is not followed by one",
-            ));
+            )
+            .strict_only_if(header_overran || eph_cut));
         }
         streams.header_pos += 2;
     }
@@ -2181,7 +2191,8 @@ fn parse_packet(
                 return Err(Error::codestream(format!(
                     "a packet body segment overruns the data of tile {}",
                     streams.tile
-                )));
+                ))
+                .strict_only());
             }
         };
         if keep {

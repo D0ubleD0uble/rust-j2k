@@ -338,7 +338,8 @@ pub(crate) fn check_poc_coverage(
         Err(Error::codestream(format!(
             "the `POC` volumes of tile {tile} leave out its packets of component \
              {comp}, resolution {res}, from layer {reached} of {layers}"
-        )))
+        ))
+        .strict_only())
     })
 }
 

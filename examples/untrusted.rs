@@ -21,14 +21,15 @@
 //!    damaged file ask for an absurd size, so a refusal alone is no reason
 //!    to raise a limit: pass `--allow-raise` only for a file you trust, or
 //!    when you can afford the decode it asks for.
-//! 3. On `Error::Codestream`, which is how a file cut after its main header
-//!    shows, decode again with `with_strict(false)`. That decodes what the
-//!    input holds and lists what is missing on `Image::report`. It lets
-//!    through only missing data and bytes left after a tile's last packet;
-//!    any other damage is still an error, so a file that is damaged rather
-//!    than short fails again. This step needs no flag: every limit still
-//!    holds, counted on the data that is there. A file cut before its main
-//!    header ends is `Error::Incomplete`, which strict off does not help.
+//! 3. On an error that `Error::is_strict_only` says only strict mode gave,
+//!    such as for a file cut after its main header, decode again with
+//!    `with_strict(false)`. That decodes what the input holds and lists what
+//!    is missing on `Image::report`. It lets through only missing data and
+//!    bytes left after a tile's last packet; any other damage is still an
+//!    error, so a file that is also damaged further on fails again. This
+//!    step needs no flag: every limit still holds, counted on the data that
+//!    is there. A file cut before its main header ends is
+//!    `Error::Incomplete`, which strict off does not help.
 //!
 //! Every other error is printed and ends the run. The exit status is 0 for
 //! a complete image, 2 for an image with data missing, and 1 for an error.
@@ -168,8 +169,8 @@ fn run(args: &[OsString]) -> Result<bool, String> {
                 options = next;
                 raised = true;
             }
-            Error::Codestream(detail) if options.strict() => {
-                say!("refused as damaged or cut short: {detail}");
+            error if error.is_strict_only() => {
+                say!("refused as damaged or cut short: {error}");
                 say!("decoding again with strict off");
                 options = options.with_strict(false);
             }

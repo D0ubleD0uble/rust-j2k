@@ -569,7 +569,7 @@ fn each_header_with_the_fault_walk_kept_is_the_read_of_its_prefix() {
         );
         parts.push((0, 2, 2, Vec::new()));
         let want = if mismatch {
-            "Err(Codestream(\"tile 5 declares 1 tile-parts in one `SOT` and 2 in another"
+            "Err(Codestream(\"tile 5 declares 1 tile-part in one `SOT` and 2 in another"
         } else {
             "Err(Limit("
         };
@@ -760,7 +760,7 @@ fn each_header_with_the_fault_walk_kept_is_the_read_of_its_prefix() {
                 // Before tile 0's third tile-part is in, the counts stand.
                 assert!(
                     seen.iter()
-                        .any(|s| s.contains("declares 1 tile-parts in one"))
+                        .any(|s| s.contains("declares 1 tile-part in one"))
                 );
             }
         }

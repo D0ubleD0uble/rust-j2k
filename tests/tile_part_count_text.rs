@@ -70,15 +70,14 @@ fn a_tile_held_to_the_corrected_count_says_so() {
     let error = strict_error(&bytes);
     assert!(
         error.ends_with(
-            "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, but carries 2"
+            "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, but carries 2\
+             ; with `strict` off this is reported, not refused"
         ),
         "{error}"
     );
     assert_eq!(
         lenient_entries(&bytes),
-        [
-            "tile 1 declares 2 tile-part(s), 3 with the `TPsot == TNsot` correction, and 2 were found"
-        ]
+        ["tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, and 2 were found"]
     );
 }
 
@@ -88,12 +87,12 @@ fn a_tile_without_the_correction_gives_the_stated_count() {
     let bytes = file(&[(0, 0, 2), (0, 1, 2), (1, 0, 3), (1, 1, 3)]);
     let error = strict_error(&bytes);
     assert!(
-        error.ends_with("tile 1 declares 3 tile-parts but carries 2"),
+        error.ends_with("tile 1 declares 3 tile-parts but carries 2; with `strict` off this is reported, not refused"),
         "{error}"
     );
     assert_eq!(
         lenient_entries(&bytes),
-        ["tile 1 declares 3 tile-part(s) and 2 were found"]
+        ["tile 1 declares 3 tile-parts and 2 were found"]
     );
 }
 
@@ -105,15 +104,14 @@ fn a_part_past_the_corrected_count_says_so() {
     let error = strict_error(&bytes);
     assert!(
         error.ends_with(
-            "tile 0 tile-part 2 of a declared 1 tile-parts, 2 with the `TPsot == TNsot` correction"
+            "tile 0 tile-part 2 of a declared 1 tile-part, 2 with the `TPsot == TNsot` correction\
+             ; with `strict` off this is reported, not refused"
         ),
         "{error}"
     );
     assert_eq!(
         lenient_entries(&bytes),
-        [
-            "tile 0 declares 1 tile-part(s), 2 with the `TPsot == TNsot` correction, and 3 were found"
-        ]
+        ["tile 0 declares 1 tile-part, 2 with the `TPsot == TNsot` correction, and 3 were found"]
     );
 }
 

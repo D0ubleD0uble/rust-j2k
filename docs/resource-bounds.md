@@ -1483,9 +1483,9 @@ So raising the limit can change the outcome of a decode without any
 `Error::Limit` having asked for it. At the default,
 `tests/fixtures/psot0/jp2_t2_sweep_cprl_poc.jp2` and
 `tests/fixtures/work_bound/jp2_t2skip_512_20000.jp2` give
-`Codestream: tile 0 has 6 byte(s) left after the last packet`, and with `strict`
-off, a report with a `LeftoverBytes` entry. Under `WorkLimit::Raised(2)` both
-decode completely, with an empty report. OpenJPEG reads every such tile-part to
+``Codestream: tile 0 has 6 bytes left after the last packet; with `strict` off
+this is reported, not refused``, and with `strict` off, a report with a
+`LeftoverBytes` entry. Under `WorkLimit::Raised(2)` both decode completely, with an empty report. OpenJPEG reads every such tile-part to
 the end of the file and ignores the bytes left after the last packet, whatever
 its walk costs ([`Psot = 0` at the end of
 `jp2c`](openjpeg-departures.md#psot--0-at-the-end-of-jp2c)), and decodes the

@@ -66,9 +66,7 @@ fn pinned(bytes: &[u8]) {
     assert_eq!(image.components[0].samples, oracle());
     assert_eq!(
         entries(&image.report.entries),
-        [
-            "tile 0 declares 1 tile-part(s), 2 with the `TPsot == TNsot` correction, and 3 were found"
-        ]
+        ["tile 0 declares 1 tile-part, 2 with the `TPsot == TNsot` correction, and 3 were found"]
     );
     match decode_with(bytes, &options(true)) {
         Err(Error::Codestream(m)) => assert!(m.message().ends_with(REFUSED), "{m}"),
@@ -76,8 +74,7 @@ fn pinned(bytes: &[u8]) {
     }
 }
 
-const REFUSED: &str =
-    "tile 0 tile-part 2 of a declared 1 tile-parts, 2 with the `TPsot == TNsot` correction";
+const REFUSED: &str = "tile 0 tile-part 2 of a declared 1 tile-part, 2 with the `TPsot == TNsot` correction; with `strict` off this is reported, not refused";
 
 /// The unedited files decode to the oracle's image, so the edits below are
 /// the only difference.

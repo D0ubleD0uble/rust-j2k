@@ -779,7 +779,7 @@ fn a_tile_behind_a_cut_sot_gets_the_decode_error() {
     let bytes = include_bytes!("fixtures/header/rescue_cut_sot.j2k");
     let header = read_header_with(bytes, &DecodeOptions::default());
     assert!(
-        matches!(&header, Err(Error::Codestream(detail)) if detail.message() == "truncated marker segment"),
+        matches!(&header, Err(Error::Codestream(detail)) if detail.message() == "truncated marker segment; with `strict` off this is reported, not refused"),
         "{header:?}"
     );
     assert_same_error(bytes, &DecodeOptions::default());
@@ -1319,9 +1319,12 @@ fn what_only_decoding_finds_in_a_lower_tile_comes_first_in_the_decode() {
     for (bytes, fault) in [
         (
             &bytes[..],
-            "tile 0 has 1 byte(s) left after the last packet",
+            "tile 0 has 1 byte left after the last packet; with `strict` off this is reported, not refused",
         ),
-        (&short[..], "the data of tile 0 ends before the last packet"),
+        (
+            &short[..],
+            "the data of tile 0 ends before the last packet; with `strict` off this is reported, not refused",
+        ),
     ] {
         let header = read_header_with(bytes, &DecodeOptions::default());
         assert!(
@@ -1661,7 +1664,7 @@ fn a_missing_tile_over_a_cap_comes_before_a_lower_tile_refused() {
     let header = read_header_with(bytes, &reduced);
     assert!(
         matches!(&header, Err(Error::Codestream(d))
-            if d.message() == "the codestream carries no tile-part for tile 1"),
+            if d.message() == "the codestream carries no tile-part for tile 1; with `strict` off this is reported, not refused"),
         "{header:?}"
     );
     assert_same_error(bytes, &reduced);
@@ -1680,7 +1683,7 @@ fn a_missing_tile_over_a_cap_comes_before_a_lower_tile_refused() {
     let header = read_header_with(&bytes, &reduced);
     assert!(
         matches!(&header, Err(Error::Codestream(d))
-            if d.message() == "the codestream carries no tile-part for tile 1"),
+            if d.message() == "the codestream carries no tile-part for tile 1; with `strict` off this is reported, not refused"),
         "{header:?}"
     );
     assert_same_error(&bytes, &reduced);
@@ -1707,7 +1710,7 @@ fn a_missing_tile_over_a_cap_after_one_admitted_comes_before_a_lower_tile_refuse
     let header = read_header_with(bytes, &reduced);
     assert!(
         matches!(&header, Err(Error::Codestream(d))
-            if d.message() == "the codestream carries no tile-part for tile 2"),
+            if d.message() == "the codestream carries no tile-part for tile 2; with `strict` off this is reported, not refused"),
         "{header:?}"
     );
     assert_same_error(bytes, &reduced);
@@ -1792,7 +1795,7 @@ fn a_missing_tile_comes_before_an_own_reduction_refusal() {
         let header = read_header_with(bytes, options);
         assert!(
             matches!(&header, Err(Error::Codestream(d))
-                if d.message() == "the codestream carries no tile-part for tile 2"),
+                if d.message() == "the codestream carries no tile-part for tile 2; with `strict` off this is reported, not refused"),
             "{header:?}"
         );
         assert_same_error(bytes, options);
@@ -1859,7 +1862,9 @@ fn a_missing_tile_comes_before_a_lower_refusal_or_a_budget_stop() {
         let bytes = narrow_and_square(4096, 60, refuse, &[missing]);
         let options = DecodeOptions::default().with_resolution_reduction(reduction);
         let header = read_header_with(&bytes, &options);
-        let expected = format!("the codestream carries no tile-part for tile {missing}");
+        let expected = format!(
+            "the codestream carries no tile-part for tile {missing}; with `strict` off this is reported, not refused"
+        );
         assert!(
             matches!(&header, Err(Error::Codestream(d)) if d.message() == expected),
             "{refuse:?} {missing} r{reduction}: {header:?}"

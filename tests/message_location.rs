@@ -45,7 +45,7 @@ fn a_psot_past_the_end_names_its_tile_and_part() {
     set_psot(&mut data, TILE_8_PART_2, 1000);
     assert_eq!(
         codestream_error(&data),
-        "tile 8 tile-part 2 declares `Psot` 1000, but only 169 bytes are left in the codestream"
+        "tile 8 tile-part 2 declares `Psot` 1000, but only 169 bytes are left in the codestream; with `strict` off this is reported, not refused"
     );
 }
 
@@ -71,7 +71,7 @@ fn bytes_left_after_the_last_packet_name_their_tile() {
     set_psot(&mut data, TILE_4_PART_2, stated + 3);
     assert_eq!(
         codestream_error(&data),
-        "tile 4 has 3 byte(s) left after the last packet"
+        "tile 4 has 3 bytes left after the last packet; with `strict` off this is reported, not refused"
     );
 }
 
@@ -84,6 +84,6 @@ fn a_tile_cut_short_names_its_tile() {
     set_psot(&mut data, TILE_8_PART_2, stated - 40);
     assert_eq!(
         codestream_error(&data),
-        "a packet body segment overruns the data of tile 8"
+        "a packet body segment overruns the data of tile 8; with `strict` off this is reported, not refused"
     );
 }

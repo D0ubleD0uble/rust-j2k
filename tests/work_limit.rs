@@ -828,7 +828,7 @@ fn a_tile_cap_refusal_retries_by_the_sample_limit_and_ends() {
         ),
         "the retry raises the sample limit and nothing else"
     );
-    let end = "the data of tile 0 ends before the last packet";
+    let end = "the data of tile 0 ends before the last packet; with `strict` off this is reported, not refused";
     assert!(
         matches!(decode_with(&bytes, &next), Err(Error::Codestream(m)) if m.message() == end),
         "one rung passes the cap"

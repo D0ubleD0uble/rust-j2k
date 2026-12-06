@@ -737,12 +737,16 @@ pub(crate) mod tests {
         };
         assert_eq!(
             message(None),
-            format!("resolution reduction 2 leaves no resolution of component {last} (it has 2)")
+            format!(
+                "resolution reduction 2 leaves no resolution of component {last}: it has 2 \
+                 resolution levels, so the largest reduction is 1"
+            )
         );
         assert_eq!(
             message(Some(7)),
             format!(
-                "resolution reduction 2 leaves no resolution of component {last} (it has 2) in tile 7"
+                "resolution reduction 2 leaves no resolution of component {last}: it has 2 resolution \
+                 levels, so the largest reduction is 1 in tile 7"
             )
         );
         // A component with a single resolution reads correctly too.
@@ -752,7 +756,10 @@ pub(crate) mod tests {
                 Err(Error::InvalidOptions(m)) => m.message().to_owned(),
                 other => panic!("{other:?}"),
             },
-            format!("resolution reduction 1 leaves no resolution of component {last} (it has 1)")
+            format!(
+                "resolution reduction 1 leaves no resolution of component {last}: it has 1 \
+                 resolution level, so the largest reduction is 0"
+            )
         );
     }
 

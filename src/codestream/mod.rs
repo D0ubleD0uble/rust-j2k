@@ -21,6 +21,7 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
+use crate::error::count_of;
 use crate::report::ReportEntry;
 use crate::{Error, Result};
 use markers::{
@@ -259,9 +260,8 @@ pub(crate) fn tile_bytes(cs: &Codestream<'_>) -> u64 {
 
 /// Parse a raw codestream (must start with SOC, end with EOC).
 ///
-/// Rejects anything outside the decoded feature set, such as a mixed-mode
-/// HTJ2K code-block style, Part 2 extensions or unknown markers, with
-/// [`Error::Unsupported`]. A JP2 file is
+/// Rejects anything outside the decoded feature set, such as Part 2
+/// extensions or unknown markers, with [`Error::Unsupported`]. A JP2 file is
 /// unwrapped before it gets here (see `crate::jp2`).
 ///
 /// [`Error::Unsupported`]: crate::Error::Unsupported
@@ -692,8 +692,9 @@ fn check_sot_length(bytes: &[u8], offset: usize) -> Result<()> {
         Some(0 | 1) => Err(Error::marker("marker segment length below 2")),
         Some(2..=9) => Err(Error::marker("truncated marker segment")),
         Some(lsot) => Err(Error::marker(format!(
-            "`SOT` segment has {} unexpected trailing byte(s)",
-            lsot - 10
+            "`SOT` segment has {} unexpected trailing {}",
+            lsot - 10,
+            if lsot == 11 { "byte" } else { "bytes" }
         ))),
     }
 }
@@ -1237,19 +1238,25 @@ fn walk_tiles<'a>(
     loop {
         check_sot_length(bytes, part_offset)?;
         // Not strict: input that ends inside the `SOT` marker segment ends the
-        // codestream there. `SOT` is always 12 bytes (Lsot = 10).
-        if !strict && bytes.len().saturating_sub(part_offset) < 12 {
+        // codestream there. `SOT` is always 12 bytes (Lsot = 10). Strict, the
+        // read below refuses it, and only strict does.
+        let sot_cut = bytes.len().saturating_sub(part_offset) < 12;
+        if !strict && sot_cut {
             entries.push(ReportEntry::MissingEoc);
             ended_early = true;
             break;
         }
         let mut cur = Cursor::at(bytes, part_offset);
-        // `parse_main_header` stopped on the first SOT and the loop below only
-        // continues when it has just read one, so this is always present.
-        if cur.u16()? != marker::SOT {
-            return Err(Error::codestream("tile-part does not start with `SOT`"));
-        }
-        let sot = decode_sot(segment(&mut cur)?)?;
+        let mut read_sot = || {
+            // `parse_main_header` stopped on the first SOT and the loop below
+            // only continues when it has just read one, so this is always
+            // present.
+            if cur.u16()? != marker::SOT {
+                return Err(Error::codestream("tile-part does not start with `SOT`"));
+            }
+            decode_sot(segment(&mut cur)?)
+        };
+        let sot = read_sot().map_err(|error| error.strict_only_if(sot_cut))?;
 
         let index = usize::from(sot.tile_index);
         let slot = slots.get_mut(index).ok_or_else(|| {
@@ -1299,7 +1306,8 @@ fn walk_tiles<'a>(
                     "tile {index} tile-part {} of a declared {}",
                     sot.tile_part_index,
                     stated_count(stated, count_correction),
-                )));
+                ))
+                .strict_only());
             }
             match tile.declared_parts {
                 Some(declared) if declared != stated => {
@@ -1346,7 +1354,11 @@ fn walk_tiles<'a>(
                 ended_early = true;
                 break;
             }
-            Err(error) => return Err(error),
+            // Strict, such a fault is refused, and only strict refuses it.
+            Err(error) => {
+                let cut = fault_may_be_cut(bytes, part_offset, sot.psot, site);
+                return Err(error.strict_only_if(cut));
+            }
         };
         if first_part {
             if check_headers {
@@ -1423,7 +1435,8 @@ fn walk_tiles<'a>(
                         "tile {} tile-part {} has `Psot` 0 and fewer than two bytes after its \
                          header",
                         sot.tile_index, sot.tile_part_index
-                    )));
+                    ))
+                    .strict_only());
                 }
             }
         } else {
@@ -1453,7 +1466,8 @@ fn walk_tiles<'a>(
                         sot.tile_part_index,
                         sot.psot,
                         bytes.len() - part_offset
-                    )));
+                    ))
+                    .strict_only());
                 }
             };
             // `read_part_header` read the header within `end`.
@@ -1518,7 +1532,7 @@ fn walk_tiles<'a>(
                 break;
             }
             None => {
-                return Err(Error::codestream("missing `EOC` after the tile-part"));
+                return Err(Error::codestream("missing `EOC` after the tile-part").strict_only());
             }
         }
     }
@@ -1528,8 +1542,9 @@ fn walk_tiles<'a>(
     // a codestream that ends early may not reach the last of them.
     if ppm_seq != ppm.len() && !(ended_early && ppm_seq < ppm.len()) {
         return Err(Error::codestream(format!(
-            "`PPM` carries {} packet-header chunk(s) but the codestream has {ppm_seq} tile-part(s)",
-            ppm.len(),
+            "`PPM` carries {} but the codestream has {}",
+            count_of(ppm.len(), "packet-header chunk", "packet-header chunks"),
+            count_of(ppm_seq, "tile-part", "tile-parts"),
         )));
     }
 
@@ -1554,7 +1569,8 @@ fn walk_tiles<'a>(
             if strict {
                 return Err(Error::codestream(format!(
                     "the codestream carries no tile-part for tile {index}"
-                )));
+                ))
+                .strict_only());
             }
             let index = index as u32;
             missing = Some(missing.map_or((index, index + 1), |(first, _)| (first, index + 1)));
@@ -1571,7 +1587,8 @@ fn walk_tiles<'a>(
                         declared,
                         count_correction,
                         tile.parts.len(),
-                    )));
+                    ))
+                    .strict_only());
                 }
                 // The count the `SOT`s state: every count held includes the
                 // correction once it is on.
@@ -1636,10 +1653,11 @@ fn walk_tiles<'a>(
 /// so, as `ReportEntry::TilePartCountMismatch` does.
 fn stated_count(held: u16, correction: u16) -> String {
     let stated = held - correction;
+    let stated = count_of(stated, "tile-part", "tile-parts");
     if correction == 0 {
-        format!("{stated} tile-parts")
+        stated
     } else {
-        format!("{stated} tile-parts, {held} with the `TPsot == TNsot` correction")
+        format!("{stated}, {held} with the `TPsot == TNsot` correction")
     }
 }
 
@@ -1657,8 +1675,10 @@ fn count_mismatch_message(index: usize, held: u16, correction: u16, carried: usi
 /// `corrected` adds that the correction holds the tile to one more of each,
 /// which the text may say only when the whole input is in hand (`strict` on).
 fn two_counts_message(index: usize, later: u16, earlier: u16, corrected: bool) -> String {
-    let mut text =
-        format!("tile {index} declares {later} tile-parts in one `SOT` and {earlier} in another");
+    let mut text = format!(
+        "tile {index} declares {} in one `SOT` and {earlier} in another",
+        count_of(later, "tile-part", "tile-parts")
+    );
     if corrected {
         text.push_str(&format!(
             ", {} and {} with the `TPsot == TNsot` correction",
@@ -2970,7 +2990,7 @@ fn validate_geometry(siz: &Siz) -> Result<()> {
     // no image, so it is a malformed field, not an undecoded feature.
     if siz.x_offset >= siz.x_size || siz.y_offset >= siz.y_size {
         return Err(Error::marker(format!(
-            "image offset ({}, {}) is not inside the image {}x{}",
+            "image offset ({}, {}) is not inside the reference grid {}x{}",
             siz.x_offset, siz.y_offset, siz.x_size, siz.y_size
         )));
     }
@@ -3586,16 +3606,17 @@ fn decode_cpf(mut b: Cursor<'_>) -> Result<Cpf> {
 /// Part 1 block, which tier-2 tells apart. A.4 allows the Part 1 blocks
 /// there neither bypass nor termination on each pass, so a MIXED style with
 /// either bit is malformed. `0x80` without `0x40` is a Part 1 style with a
-/// reserved bit set, and is refused as outside the decoded subset. Because it
+/// reserved bit set, and is refused as a malformed field. Because it
 /// runs per segment, a cut header that already holds such a COD or COC is
 /// refused, not reported as incomplete.
 fn check_block_coder(coding: &Coding, origin: &str) -> Result<()> {
     use markers::code_block_style::{HT, HT_MIXED, LAZY, TERMALL};
     let style = coding.code_block_style;
+    // ISO/IEC 15444-15 A.4 gives the mixed-mode bit a meaning only beside
+    // the HT bit.
     if style & (HT | HT_MIXED) == HT_MIXED {
-        return Err(Error::unsupported(format!(
-            "{origin} code-block style ({}) is outside the decoded subset",
-            markers::code_block_style::describe(HT_MIXED),
+        return Err(Error::marker(format!(
+            "{origin} sets reserved code-block style bit {HT_MIXED:#04X} without {HT:#04X}"
         )));
     }
     let terminating = style & (LAZY | TERMALL);
@@ -3828,8 +3849,8 @@ fn check_ppm(bytes: &[u8], mut markers: Vec<(u8, std::ops::Range<usize>)>) -> Re
             let next = ends.partition_point(|&(end, _)| end <= at);
             if let Some(&(end, zppm)) = ends.get(next).filter(|&&(end, _)| end < at + 4) {
                 return Err(Error::marker(format!(
-                    "`PPM` with `Zppm` {zppm} ends {} byte(s) into an `Nppm` field; an `Nppm` field may not continue in the next `PPM`",
-                    end - at
+                    "`PPM` with `Zppm` {zppm} ends {} into an `Nppm` field; an `Nppm` field may not continue in the next `PPM`",
+                    count_of(end - at, "byte", "bytes")
                 )));
             }
         }
@@ -4026,8 +4047,13 @@ impl<'a> Cursor<'a> {
     fn expect_consumed(&self, marker: &str) -> Result<()> {
         if self.remaining() != 0 {
             return Err(Error::marker(format!(
-                "{marker} segment has {} unexpected trailing byte(s)",
-                self.remaining()
+                "{marker} segment has {} unexpected trailing {}",
+                self.remaining(),
+                if self.remaining() == 1 {
+                    "byte"
+                } else {
+                    "bytes"
+                }
             )));
         }
         Ok(())

@@ -316,7 +316,11 @@ fn input_shorter_than_a_magic_is_incomplete_while_it_could_still_match() {
         ] {
             assert_eq!(
                 shown(result),
-                Err("codestream: does not start with the `SOC` marker".into()),
+                Err(
+                    "codestream: the input is not a JPEG 2000 codestream or JP2 file: it starts \
+                     with neither the `SOC` marker nor the JP2 signature"
+                        .into()
+                ),
                 "{bytes:02X?}"
             );
         }
@@ -328,10 +332,7 @@ fn input_shorter_than_a_magic_is_incomplete_while_it_could_still_match() {
 fn incomplete_before_the_main_header_says_where_the_input_ends() {
     let file = signed16();
     let cases: [(usize, &str); 7] = [
-        (
-            0,
-            "the input ends before the codestream's `SOC` marker is whole",
-        ),
+        (0, "the input is empty"),
         (5, "the input ends inside the JP2 signature box"),
         (12, "the input ends after the JP2 signature box"),
         (
@@ -574,10 +575,10 @@ fn refused() -> Vec<(&'static str, Vec<u8>, usize, fn(&Error) -> bool)> {
     // at 59.
     vec![
         (
-            "the HTJ2K mixed-mode bit without the HT bit in COD",
+            "the reserved HTJ2K mixed-mode bit without the HT bit in COD",
             edited(&whole, &[(57, 0x80)]),
             59,
-            |e| matches!(e, Error::Unsupported(m) if m.message().contains("code-block style (HTJ2K mixed-mode")),
+            |e| matches!(e, Error::Marker(m) if m.message() == "`COD` sets reserved code-block style bit 0x80 without 0x40"),
         ),
         (
             "a MIXED code-block style with bypass in COD",

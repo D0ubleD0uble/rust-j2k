@@ -665,7 +665,9 @@ pub fn read_header(bytes: &[u8]) -> Result<Header> {
 /// assert!(read_header_with(b"not a codestream", &options).is_err());
 /// ```
 pub fn read_header_with(bytes: &[u8], options: &DecodeOptions) -> Result<Header> {
-    pipeline::header::read_header(bytes, options)
+    let header = pipeline::header::read_header(bytes, options);
+    debug_assert!(options.strict || !header.as_ref().is_err_and(Error::is_strict_only));
+    header
 }
 
 /// What color space a JP2 file's color channels come out in: the
@@ -1992,7 +1994,10 @@ impl DecodeOptions {
 /// bytes are not an error; input cut before the main header is whole is still
 /// [`Error::Incomplete`].
 pub fn decode_with(bytes: &[u8], options: &DecodeOptions) -> Result<Image> {
-    pipeline::decode::decode_metered(bytes, options, None)
+    let decoded = pipeline::decode::decode_metered(bytes, options, None);
+    // Only a strict decode refuses where a decode with `strict` off reads on.
+    debug_assert!(options.strict || !decoded.as_ref().is_err_and(Error::is_strict_only));
+    decoded
 }
 
 // The Tier-1 work-bound tests still name `tile_bytes` at the root.

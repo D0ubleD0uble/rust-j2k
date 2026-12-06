@@ -122,7 +122,7 @@ fn the_declared_count_is_advisory_with_strict_off() {
     ));
     assert_eq!(
         entry.to_string(),
-        "tile 0 declares 16 tile-part(s), 17 with the `TPsot == TNsot` correction, and 256 \
+        "tile 0 declares 16 tile-parts, 17 with the `TPsot == TNsot` correction, and 256 \
          were found"
     );
 }

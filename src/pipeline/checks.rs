@@ -22,21 +22,31 @@ pub(super) fn pick<T: Clone>(all: Vec<T>, order: &[usize]) -> Vec<T> {
 /// input under 8 bytes whose bytes from 4 on start that type may yet be one.
 /// Were it taken for a codestream with no `SOC`, more bytes could turn that
 /// error into a fault of the signature box. Input that `SOC` still starts
-/// (empty, or `FF`) is left to the codestream parser, which waits on it too.
+/// (`FF`) is left to the codestream parser, which waits on it too, and
+/// empty input is [`Error::Incomplete`] as well. Input that neither `SOC`
+/// nor the signature box can start is [`Error::Codestream`]: it is not
+/// JPEG 2000.
 pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
+    if bytes.is_empty() {
+        return Err(Error::incomplete("the input is empty"));
+    }
     let kind = &jp2::SIGNATURE[4..8];
     let not_soc = bytes
         .iter()
         .zip([0xFF, 0x4F])
         .any(|(&byte, soc)| byte != soc);
-    let may_be_jp2 =
-        not_soc && bytes.len() < 8 && kind.starts_with(bytes.get(4..).unwrap_or_default());
-    if may_be_jp2 {
+    if !not_soc {
+        return Ok(());
+    }
+    if bytes.len() < 8 && kind.starts_with(bytes.get(4..).unwrap_or_default()) {
         return Err(Error::incomplete(
             "the input ends before its first 8 bytes, which tell a codestream from a JP2 file",
         ));
     }
-    Ok(())
+    Err(Error::codestream(
+        "the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the `SOC` \
+         marker nor the JP2 signature",
+    ))
 }
 
 /// Options that contradict each other, whatever the input.
@@ -104,7 +114,9 @@ pub(crate) fn check_reduction(
             let place = tile.map_or_else(String::new, |index| format!(" in tile {index}"));
             return Err(Error::invalid_options(format!(
                 "resolution reduction {reduction} leaves no resolution of component \
-                 {component} (it has {resolutions}){place}"
+                 {component}: it has {}, so the largest reduction is {}{place}",
+                crate::error::count_of(resolutions, "resolution level", "resolution levels"),
+                resolutions - 1
             )));
         }
     }

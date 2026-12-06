@@ -31,8 +31,8 @@ use std::collections::hash_map::Entry;
 use super::{
     Cursor, Error, FaultSite, Overrides, ParsedHeader, Restated, Result, both_packed_headers,
     check_first_tile_part, check_poc_budget, check_restatement, check_sot_length,
-    count_is_one_short, count_mismatch_message, decode_sot, fault_may_be_cut, marker, part_end,
-    read_part_header, read_tile_part_header, read_u16, segment, sot_at, stated_count,
+    count_is_one_short, count_mismatch_message, count_of, decode_sot, fault_may_be_cut, marker,
+    part_end, read_part_header, read_tile_part_header, read_u16, segment, sot_at, stated_count,
     two_counts_message,
 };
 
@@ -326,7 +326,8 @@ impl Walk {
         loop {
             *undo = None;
             check_sot_length(bytes, *part_offset)?;
-            if !strict && bytes.len().saturating_sub(*part_offset) < 12 {
+            let sot_cut = bytes.len().saturating_sub(*part_offset) < 12;
+            if !strict && sot_cut {
                 ended_early = true;
                 break;
             }
@@ -336,10 +337,13 @@ impl Walk {
                 Some((sot, pos)) => (sot, Cursor::at(bytes, pos)),
                 None => {
                     let mut cur = Cursor::at(bytes, *part_offset);
-                    if cur.u16()? != marker::SOT {
-                        return Err(Error::codestream("tile-part does not start with `SOT`"));
-                    }
-                    let sot = decode_sot(segment(&mut cur)?)?;
+                    let mut read_sot = || {
+                        if cur.u16()? != marker::SOT {
+                            return Err(Error::codestream("tile-part does not start with `SOT`"));
+                        }
+                        decode_sot(segment(&mut cur)?)
+                    };
+                    let sot = read_sot().map_err(|error| error.strict_only_if(sot_cut))?;
                     (sot, cur)
                 }
             };
@@ -371,7 +375,8 @@ impl Walk {
                         "tile {index} tile-part {} of a declared {}",
                         sot.tile_part_index,
                         stated_count(stated, *count_correction),
-                    )));
+                    ))
+                    .strict_only());
                 }
                 match tile.declared {
                     0 => tile.declared = stated,
@@ -412,7 +417,10 @@ impl Walk {
                     ended_early = true;
                     break;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    let cut = fault_may_be_cut(bytes, *part_offset, sot.psot, site);
+                    return Err(error.strict_only_if(cut));
+                }
             };
             let mut packed_headers = false;
             if let Some((tile_header, packed)) = read {
@@ -526,7 +534,8 @@ impl Walk {
                             "tile {} tile-part {} has `Psot` 0 and fewer than two bytes after its \
                              header",
                             sot.tile_index, sot.tile_part_index
-                        )));
+                        ))
+                        .strict_only());
                     }
                 }
             } else {
@@ -544,7 +553,8 @@ impl Walk {
                             sot.tile_part_index,
                             sot.psot,
                             bytes.len() - *part_offset
-                        )));
+                        ))
+                        .strict_only());
                     }
                 };
                 // `read_part_header` read the header within `end`.
@@ -591,16 +601,18 @@ impl Walk {
                     break;
                 }
                 None => {
-                    return Err(Error::codestream("missing `EOC` after the tile-part"));
+                    return Err(
+                        Error::codestream("missing `EOC` after the tile-part").strict_only()
+                    );
                 }
             }
         }
 
         if *ppm_seq != ppm.len() && !(ended_early && *ppm_seq < ppm.len()) {
             return Err(Error::codestream(format!(
-                "`PPM` carries {} packet-header chunk(s) but the codestream has {} tile-part(s)",
-                ppm.len(),
-                ppm_seq,
+                "`PPM` carries {} but the codestream has {}",
+                count_of(ppm.len(), "packet-header chunk", "packet-header chunks"),
+                count_of(*ppm_seq, "tile-part", "tile-parts"),
             )));
         }
         let empty = main.siz.empty_tiles();
@@ -610,7 +622,8 @@ impl Walk {
                 if strict && !empty.holds_no_sample(index as u32) {
                     return Err(Error::codestream(format!(
                         "the codestream carries no tile-part for tile {index}"
-                    )));
+                    ))
+                    .strict_only());
                 }
                 continue;
             }
@@ -620,7 +633,8 @@ impl Walk {
                     tile.declared,
                     *count_correction,
                     usize::from(tile.parts),
-                )));
+                ))
+                .strict_only());
             }
         }
         Ok(closed)

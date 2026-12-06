@@ -66,7 +66,10 @@ fn limit_at(bytes: &[u8], options: &DecodeOptions) -> LimitDetail {
 /// that says what is missing.
 fn partial_image(bytes: &[u8]) -> Image {
     let strict = decode_with(bytes, &DecodeOptions::default());
-    assert!(matches!(strict, Err(Error::Codestream(_))), "{strict:?}");
+    assert!(
+        matches!(&strict, Err(error @ Error::Codestream(_)) if error.is_strict_only()),
+        "{strict:?}"
+    );
     let lenient = DecodeOptions::default().with_strict(false);
     let image = decode_with(bytes, &lenient).unwrap();
     assert!(!image.report.entries.is_empty());

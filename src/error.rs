@@ -311,7 +311,115 @@ impl Error {
             Error::Limit(d) => d.message(),
         }
     }
+
+    /// Whether only [`strict`](crate::DecodeOptions::strict) mode refused
+    /// the input here. What the error names is something a decode with
+    /// `strict` off reads past and lists on
+    /// [`Image::report`](crate::Image::report): data that ends early, a tile
+    /// with no tile-part, a tile-part count that disagrees with the parts
+    /// found, packets the `POC` volumes leave out, or bytes left after a
+    /// tile's last packet. The message then ends with a hint that says so.
+    ///
+    /// It is false for every error that a decode with `strict` off can give
+    /// as well: any [`Error::Limit`] or [`Error::Incomplete`], damage or an
+    /// unsupported feature that the input holds in full, and any error from
+    /// a decode with `strict` off. A strict-only error is usually
+    /// [`Error::Codestream`], but a fault in a tile-part header that the
+    /// input ends inside can be another variant.
+    ///
+    /// A retry with `strict` off reads on past this point, so it can still
+    /// fail: on a fault later in the file that the strict decode stopped
+    /// before, or on a limit, as it decodes tiles and packets the strict
+    /// decode did not reach. The packet work bound, for one, charges each
+    /// tile with no tile-part and each packet past the end of the data.
+    ///
+    /// ```
+    /// use rust_j2k::{DecodeOptions, decode_with};
+    ///
+    /// # let bytes = include_bytes!(concat!(
+    /// #     env!("CARGO_MANIFEST_DIR"),
+    /// #     "/tests/fixtures/jpeg2000_regular_latlon.j2k"
+    /// # )).to_vec();
+    /// # /*
+    /// let bytes = std::fs::read("image.j2k")?;
+    /// # */
+    /// // The file is cut short, which a strict decode refuses.
+    /// let cut = &bytes[..bytes.len() - 20];
+    /// let options = DecodeOptions::default();
+    /// let image = match decode_with(cut, &options) {
+    ///     Ok(image) => image,
+    ///     // Only strict mode refused it: decode what is there.
+    ///     Err(error) if error.is_strict_only() => decode_with(cut, &options.with_strict(false))?,
+    ///     Err(error) => return Err(error.into()),
+    /// };
+    /// // The report says what is missing.
+    /// assert!(!image.report.is_complete());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn is_strict_only(&self) -> bool {
+        match self {
+            Error::Codestream(d)
+            | Error::Incomplete(d)
+            | Error::Marker(d)
+            | Error::FileFormat(d)
+            | Error::Unsupported(d)
+            | Error::InvalidOptions(d)
+            | Error::Inconsistent(d) => d.strict_only,
+            Error::Limit(_) => false,
+        }
+    }
+
+    /// This error, marked as one only `strict` mode gives (see
+    /// [`is_strict_only`](Self::is_strict_only)), with [`STRICT_ONLY_HINT`]
+    /// added to its message. Call it only where a decode with `strict` off
+    /// lists a [`ReportEntry`](crate::ReportEntry) and reads on instead. An
+    /// [`Error::Limit`], which has no mark, is returned as it is.
+    pub(crate) fn strict_only(self) -> Error {
+        fn mark(mut d: ErrorDetail) -> ErrorDetail {
+            if !d.strict_only {
+                d.strict_only = true;
+                d.message.push_str(STRICT_ONLY_HINT);
+            }
+            d
+        }
+        debug_assert!(
+            !matches!(self, Error::Incomplete(_) | Error::Inconsistent(_)),
+            "{self:?}"
+        );
+        match self {
+            Error::Codestream(d) => Error::Codestream(mark(d)),
+            Error::Incomplete(d) => Error::Incomplete(mark(d)),
+            Error::Marker(d) => Error::Marker(mark(d)),
+            Error::FileFormat(d) => Error::FileFormat(mark(d)),
+            Error::Unsupported(d) => Error::Unsupported(mark(d)),
+            Error::InvalidOptions(d) => Error::InvalidOptions(mark(d)),
+            Error::Inconsistent(d) => Error::Inconsistent(mark(d)),
+            Error::Limit(d) => Error::Limit(d),
+        }
+    }
+
+    /// [`strict_only`](Self::strict_only) where `only_strict` holds, and
+    /// this error as it is otherwise.
+    pub(crate) fn strict_only_if(self, only_strict: bool) -> Error {
+        if only_strict {
+            self.strict_only()
+        } else {
+            self
+        }
+    }
 }
+
+/// `n` and the noun for it, `one` for 1 and `many` for any other count, for
+/// a message: "1 byte", "5 bytes", "0 layers".
+pub(crate) fn count_of(n: impl fmt::Display, one: &str, many: &str) -> String {
+    let n = n.to_string();
+    let noun = if n == "1" { one } else { many };
+    format!("{n} {noun}")
+}
+
+/// The end of the message of an error only `strict` mode gives.
+pub(crate) const STRICT_ONLY_HINT: &str = "; with `strict` off this is reported, not refused";
 
 impl std::error::Error for Error {}
 
@@ -448,12 +556,16 @@ fn names_its_data(kind: LimitKind, retry_with: Option<&Raise>, message: &str) ->
 #[non_exhaustive]
 pub struct ErrorDetail {
     message: String,
+    /// Whether only `strict` mode gives this error
+    /// ([`Error::is_strict_only`]).
+    strict_only: bool,
 }
 
 impl ErrorDetail {
     fn new(message: impl Into<String>) -> Self {
         ErrorDetail {
             message: message.into(),
+            strict_only: false,
         }
     }
 
@@ -801,7 +913,8 @@ mod tests {
     fn debug_shows_the_variant_the_data_and_the_message() {
         assert_eq!(
             format!("{:?}", crate::decode(b"hello").unwrap_err()),
-            "Codestream(\"does not start with the `SOC` marker\")"
+            "Codestream(\"the input is not a JPEG 2000 codestream or JP2 file: it starts with \
+             neither the `SOC` marker nor the JP2 signature\")"
         );
         let limit = Error::limit_fixed(LimitKind::BitPlanes, "31 bit-planes");
         assert_eq!(
