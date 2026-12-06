@@ -259,6 +259,7 @@ pub fn check(
         && !soc.starts_with(prefix)
         && !signature.starts_with(prefix)
         && matches!(got, Ok(None))
+        && want.contains("not a JPEG 2000")
     {
         return want;
     }

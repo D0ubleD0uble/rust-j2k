@@ -295,9 +295,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it was `None`. Its amount and unit are the count that is past the address
   space (#613, #625).
 - `Error::is_strict_only` says whether only `strict` mode refused the
-  input: a decode with `strict` off reads past what the error names and
-  lists it on the report. The message of such an error ends with a hint that
-  says so. The README and the `untrusted` example use it to decide when to
+  input: a decode with `strict` off reads past what the error names, and
+  its report lists what that costs the image it returns, which can be nothing
+  (a reduction can drop the damaged packets). The message of such an error
+  ends with a hint that says so. The README and the `untrusted` example use it to decide when to
   decode again with `strict` off (#823).
 
 ### Changed
@@ -596,8 +597,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `SOT` marker segment whose `Lsot` is not 10 is refused as soon as the
   input holds `Lsot`, with `strict` on and off, with the `Error::Marker`
   the whole segment gives: a length below 2, a body too short for the
-  fields, or "`SOT` segment has N unexpected trailing bytes" ("byte" for 1). With
-  `strict` off, input that ended inside a longer `SOT`, past its first 12
+  fields, or "`SOT` segment has N unexpected trailing bytes" ("byte" for
+  1). With `strict` off, input that ended inside a longer `SOT`, past its first 12
   bytes, was refused as `Error::Codestream` ("truncated marker segment"),
   which more bytes turn into the `Marker` error, so
   `IncrementalDecoder::refine` could stop on an error the whole file does

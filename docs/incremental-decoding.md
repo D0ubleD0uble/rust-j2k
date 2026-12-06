@@ -19,7 +19,7 @@ does again on each refine.
   | `Waiting` | Why the refine has no image |
   | --- | --- |
   | `MoreBytes { until, .. }` | It did not decode: the bytes fed have not doubled since the last try, or none are fed. `until` is a total of bytes fed, not the bytes still to come: a refine decodes once that many are fed, if not before. |
-  | `HeaderIncomplete { .. }` | `decode_with` gives `Error::Incomplete`: the main header is cut short. |
+  | `HeaderIncomplete { .. }` | `decode_with` gives `Error::Incomplete`: the main header is cut short (or, on 1 to 4 bytes that start no JPEG 2000 file, the not-JPEG-2000 `Codestream` error). |
   | `SampleLimit { limit, .. }` | The default or a `Raised` sample limit refused the image, or a tile of more code-blocks or precincts than it allows a tile, with a `retry_with`. A refusal with none (under `AtMost`, or past the address space) is an error, not a wait, except a tile's before the input closes (`Held`). In either case, a later tile's cap refusal met while a refine counts the code-block work ends the count as `BoundSpent` instead. |
   | `WorkLimit { limit, .. }` | The bytes fed cost more than the packet or code-block work bound allows; a decode of them on its own is refused too, with the same detail. |
   | `BoundSpent { limit, .. }` | The earlier refines spent the code-block bound the refines share, so the refine stopped decoding at a tile, the cut, whose work fits the whole bound. Decode the bytes fed now or start a new decoder. That decode can be refused for work or fail: where the whole bound refuses a later tile, the detail's `refused_at` gives it and its work, and that decode is refused there or fails first in a tile the refine did not decode. |
@@ -567,7 +567,9 @@ refused once its `jp2c` box header is in), and `bytes` borrows the bytes fed.
   what `decode_with` gives on those bytes. Where a refine waits on
   `MoreBytes`, `BoundSpent` or `RepeatLimit`, that can be an image. Where
   it waits on `HeaderIncomplete`, `SampleLimit`, `WorkLimit` or
-  `MissingTiles`, it is the same refusal, as an error. `finish` decodes
+  `MissingTiles`, it is the same refusal, as an error (for `HeaderIncomplete`,
+  `Incomplete`, or, on 1 to 4 bytes that start no JPEG 2000 file, the
+  not-JPEG-2000 `Codestream` error). `finish` decodes
   under the caller's `strict`, so on a stream that is stalled or cut short
   it returns an error, not an image. A caller who has fed the whole file gets
   the image under the new options from `finish`.

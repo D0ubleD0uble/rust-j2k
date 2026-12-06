@@ -43,10 +43,15 @@ pub(super) fn check_format_known(bytes: &[u8]) -> Result<()> {
             "the input ends before its first 8 bytes, which tell a codestream from a JP2 file",
         ));
     }
-    Err(Error::codestream(
+    Err(not_jpeg_2000())
+}
+
+/// The refusal of input that is not JPEG 2000.
+fn not_jpeg_2000() -> Error {
+    Error::codestream(
         "the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the `SOC` \
          marker nor the JP2 signature",
-    ))
+    )
 }
 
 /// Refuse as not JPEG 2000 input of 1 to 4 bytes that is a prefix of neither
@@ -64,10 +69,7 @@ pub(crate) fn check_not_a_short_non_jpeg_2000(bytes: &[u8]) -> Result<()> {
         && !prefix_of(&soc)
         && !prefix_of(&jp2::SIGNATURE)
     {
-        return Err(Error::codestream(
-            "the input is not a JPEG 2000 codestream or JP2 file: it starts with neither the \
-             `SOC` marker nor the JP2 signature",
-        ));
+        return Err(not_jpeg_2000());
     }
     Ok(())
 }
