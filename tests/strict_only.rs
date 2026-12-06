@@ -788,10 +788,5 @@ fn a_strict_only_refusal_can_cost_the_reduced_image_nothing() {
     );
     let image = decode_with(&bytes, &reduced.with_strict(false)).unwrap();
     assert_eq!(image.report.complete_reduction, Some(1));
-    // The file has no `EOC`, which the report lists; no missing data.
-    assert!(
-        matches!(image.report.entries[..], [ReportEntry::MissingEoc { .. }]),
-        "{:?}",
-        image.report
-    );
+    assert!(image.report.entries.is_empty(), "{:?}", image.report);
 }

@@ -331,7 +331,7 @@ fuzz_target!(|input: &[u8]| {
             if !packets.allows(1) {
                 return;
             }
-            let one_shot = checked(decode_with(&data[..fed], &lenient));
+            let one_shot = checked(decode_prefix(&data[..fed], &lenient));
             let shape = one_shot.as_ref().map(|_| ()).map_err(Error::clone);
             // An error on an input that has not closed may be a
             // wait.
@@ -588,6 +588,24 @@ fn jp2c_end(data: &[u8]) -> Option<usize> {
             return None;
         }
         at = at.checked_add(usize::try_from(size).ok()?)?;
+    }
+}
+
+/// `decode_with` on `bytes`, except that input of 1 to 4 bytes that starts
+/// neither `SOC` nor the signature box, which `decode_with` refuses as not
+/// JPEG 2000 because it knows no more bytes are coming, gives the error of
+/// empty input, `Incomplete`: a refine waits on it, as a longer input can be
+/// a JP2 file with a damaged signature box.
+fn decode_prefix(bytes: &[u8], options: &DecodeOptions) -> Result<Image, Error> {
+    let decoded = decode_with(bytes, options);
+    match &decoded {
+        Err(Error::Codestream(m))
+            if (1..=4).contains(&bytes.len())
+                && m.message().starts_with("the input is not a JPEG 2000") =>
+        {
+            decode_with(&[], options)
+        }
+        _ => decoded,
     }
 }
 

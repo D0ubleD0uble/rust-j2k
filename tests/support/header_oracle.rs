@@ -248,6 +248,20 @@ pub fn check(
     if format!("{got:?}") == want {
         return want;
     }
+    // 1 to 4 bytes that start neither `SOC` nor the signature box: a header
+    // read on complete input refuses them as not JPEG 2000, but the
+    // incremental decoder waits, as a longer input can be a JP2 file with a
+    // damaged signature box.
+    let soc = [0xFF, 0x4F];
+    let signature = [0, 0, 0, 12, b'j', b'P', b' ', b' '];
+    if (1..=4).contains(&prefix.len())
+        && !prefix.starts_with(&soc)
+        && !soc.starts_with(prefix)
+        && !signature.starts_with(prefix)
+        && matches!(got, Ok(None))
+    {
+        return want;
+    }
     let refused = matches!(
         read_header_with(prefix, &lenient),
         Err(error) if !matches!(error, Error::Incomplete(_))
