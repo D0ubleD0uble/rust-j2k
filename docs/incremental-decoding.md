@@ -234,8 +234,8 @@ wait the same way:
 - A fault in a box the bytes fed end inside. After the codestream,
   `decode_with` refuses a box OpenJPEG reads that runs past the end of the
   input ("box `colr` after the codestream is 15 bytes but only 8 remain in
-  the file"), and more bytes complete it. A box of length 0 runs to the end of the
-  input, so its contents grow with it: a `colr` of length 0 after the
+  the file"), and more bytes complete it. A box of length 0 runs to the end
+  of the input, so its contents grow with it: a `colr` of length 0 after the
   codestream is too short on a prefix and whole on the file, and a `jp2h`
   or `ftyp` of length 0 before the codestream can be at fault on a prefix
   and whole on a longer one, where the file has no `jp2c`, or whole on a
