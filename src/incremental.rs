@@ -1050,7 +1050,8 @@ pub enum Waiting {
         until: usize,
     },
     /// The main header is not whole yet: the bytes fed end before the first
-    /// `SOT` marker, or, in a JP2 file, inside the boxes before it.
+    /// `SOT` marker, or, in a JP2 file, inside the boxes before it, or they
+    /// are 1 to 4 bytes that start no JPEG 2000 file.
     /// [`header`](IncrementalDecoder::header) returns `Ok(None)` for the
     /// same bytes, and also for a held fault of a box before a JP2 file's
     /// codestream, which `refine` gives as [`Held`](Waiting::Held).
