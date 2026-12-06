@@ -85,8 +85,8 @@ fn options(strict: bool) -> DecodeOptions {
 /// The files, each with the strict-off error of every prefix from the
 /// first refused on, and the strict-on error of the whole file.
 fn cases() -> Vec<(&'static str, Vec<u8>, &'static str, &'static str)> {
-    let stated = "Codestream(\"tile 0 declares 1 tile-parts in one `SOT` and 3 in another\")";
-    let raised = "Codestream(\"tile 0 declares 1 tile-parts in one `SOT` and 3 in another, 2 and 4 with the `TPsot == TNsot` correction\")";
+    let stated = "Codestream(\"tile 0 declares 1 tile-part in one `SOT` and 3 in another\")";
+    let raised = "Codestream(\"tile 0 declares 1 tile-part in one `SOT` and 3 in another, 2 and 4 with the `TPsot == TNsot` correction\")";
     vec![
         ("case 356", CASE_356.to_vec(), stated, raised),
         ("raised", built(4, 2), stated, raised),
@@ -95,7 +95,7 @@ fn cases() -> Vec<(&'static str, Vec<u8>, &'static str, &'static str)> {
             "not raised",
             built(4, 3),
             stated,
-            "Codestream(\"tile 0 tile-part 1 of a declared 1 tile-parts\")",
+            "Codestream(\"tile 0 tile-part 1 of a declared 1 tile-part; with `strict` off this is reported, not refused\")",
         ),
     ]
 }

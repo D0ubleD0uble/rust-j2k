@@ -292,10 +292,12 @@ fn from_own_header(decode: &rust_j2k::Error) -> bool {
 }
 
 /// The tile a reduction refusal of a tile's own header names: "resolution
-/// reduction R leaves no resolution ... in tile T".
+/// reduction R leaves no resolution of component C in tile T: it has ...".
+/// `check_reduction`'s tests in `src/pipeline/decode.rs` pin that shape.
 fn reduced_tile(message: &str) -> Option<u32> {
     let (_, tile) = message
         .strip_prefix("resolution reduction ")?
-        .rsplit_once(" in tile ")?;
+        .split_once(" in tile ")?;
+    let (tile, _) = tile.split_once(':')?;
     tile.parse().ok()
 }

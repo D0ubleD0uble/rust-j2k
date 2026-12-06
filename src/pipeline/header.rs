@@ -2774,7 +2774,7 @@ mod tests {
         let reduced = lenient.clone().with_resolution_reduction(1);
         let refused = read_header(&own_no_levels, &reduced);
         assert!(
-            matches!(&refused, Err(Error::InvalidOptions(message)) if message.to_string().ends_with("in tile 1")),
+            matches!(&refused, Err(Error::InvalidOptions(message)) if message.to_string().contains(" in tile 1: ")),
             "{refused:?}"
         );
         assert!(read_header(&own_no_levels, &lenient).is_ok());

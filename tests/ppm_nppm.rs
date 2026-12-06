@@ -196,8 +196,9 @@ fn check_refused_both(name: &str, codestream: &[u8], want: &str) {
 }
 
 fn split_error(zppm: u8, into: usize) -> String {
+    let bytes = if into == 1 { "byte" } else { "bytes" };
     format!(
-        "Marker(\"`PPM` with `Zppm` {zppm} ends {into} byte(s) into an `Nppm` field; an `Nppm` field may not continue in the next `PPM`\")"
+        "Marker(\"`PPM` with `Zppm` {zppm} ends {into} {bytes} into an `Nppm` field; an `Nppm` field may not continue in the next `PPM`\")"
     )
 }
 
@@ -375,7 +376,7 @@ fn a_ppm_whose_nppms_are_all_zero_is_read_on_every_prefix() {
         }
         assert_eq!(
             outcome(decode_with(&bytes, &options(true))),
-            "Codestream(\"the packed packet headers of tile 0 end before the last packet\")",
+            "Codestream(\"the packed packet headers of tile 0 end before the last packet; with `strict` off this is reported, not refused\")",
             "{name}"
         );
         assert_eq!(
@@ -465,8 +466,14 @@ fn check_same_as_conforming_at(
                 } else {
                     "Codestream"
                 };
+                // Empty input is said to be empty, not truncated.
+                let why = if length == 0 {
+                    "the input is empty"
+                } else {
+                    "the input is truncated"
+                };
                 assert!(
-                    got[4].starts_with(&format!("{kind}(\"the input is truncated")),
+                    got[4].starts_with(&format!("{kind}(\"{why}")),
                     "{at}: {got:?}"
                 );
             } else {

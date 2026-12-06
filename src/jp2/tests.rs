@@ -925,11 +925,7 @@ fn a_cut_box_is_judged_on_its_type() {
 #[test]
 fn a_file_cut_before_its_codestream_is_incomplete() {
     let rows: Vec<(&str, Vec<u8>, &str)> = vec![
-        (
-            "empty input",
-            Vec::new(),
-            "before the codestream's `SOC` marker",
-        ),
+        ("empty input", Vec::new(), "the input is empty"),
         (
             "one signature byte",
             SIGNATURE[..1].to_vec(),

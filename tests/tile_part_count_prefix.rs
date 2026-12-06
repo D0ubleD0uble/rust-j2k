@@ -78,12 +78,18 @@ fn counts(entries: &[ReportEntry]) -> Vec<Count> {
             } => {
                 let shown = if corrected {
                     format!(
-                        "tile {tile} declares {declared} tile-part(s), {} with the `TPsot == \
-                         TNsot` correction, and {found} were found",
-                        declared + 1
+                        "tile {tile} declares {}, {} with the `TPsot == TNsot` correction, and \
+                         {}",
+                        parts(declared),
+                        declared + 1,
+                        were_found(found)
                     )
                 } else {
-                    format!("tile {tile} declares {declared} tile-part(s) and {found} were found")
+                    format!(
+                        "tile {tile} declares {} and {}",
+                        parts(declared),
+                        were_found(found)
+                    )
                 };
                 assert_eq!(entry.to_string(), shown);
                 Some((tile, declared, found, corrected))
@@ -216,15 +222,31 @@ fn strict_refuses_with_the_stated_count() {
     for (bytes, text) in [
         (
             corrected_file(),
-            "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, but carries 2",
+            "tile 1 declares 2 tile-parts, 3 with the `TPsot == TNsot` correction, but carries 2; with `strict` off this is reported, not refused",
         ),
         (
             uncorrected_file(),
-            "tile 1 declares 3 tile-parts but carries 2",
+            "tile 1 declares 3 tile-parts but carries 2; with `strict` off this is reported, not refused",
         ),
     ] {
         let error = decode_with(&bytes, &options(true)).unwrap_err();
         assert!(matches!(error, Error::Codestream(_)), "{error:?}");
         assert!(error.to_string().ends_with(text), "{error}");
+    }
+}
+
+/// `n` tile-parts, as a report entry counts them.
+fn parts(n: u16) -> String {
+    match n {
+        1 => "1 tile-part".to_owned(),
+        n => format!("{n} tile-parts"),
+    }
+}
+
+/// That `n` tile-parts were found, as a report entry says it.
+fn were_found(n: u16) -> String {
+    match n {
+        1 => "1 was found".to_owned(),
+        n => format!("{n} were found"),
     }
 }

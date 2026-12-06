@@ -44,8 +44,9 @@ A change to any of these that breaks a caller needs a new minor version.
   `LimitDetail::kind`, `retry_with` and `refused_at`,
   `LimitKind::is_adjustable`, `RefusedAt::tile`, `amount` and `unit`,
   `Palette::columns`, `entry_count` and `entry`,
-  `Ratio::grid_points_per_meter`, `UuidInfo::location_str`, and
-  `message` on `Error`, `ErrorDetail` and `LimitDetail`. Every other
+  `Ratio::grid_points_per_meter`, `UuidInfo::location_str`,
+  `Error::is_strict_only`, and `message` on `Error`, `ErrorDetail` and
+  `LimitDetail`. Every other
   public method is covered too.
 - The settings of `DecodeOptions::default()` other than the limits: full
   resolution, every quality layer, the whole image, the components as the
@@ -72,6 +73,17 @@ hidden `__fuzz` feature is not covered (see "What is not covered").
   the file: when a file has more than one fault, or a fix finds a fault that
   was missed before, the error that file gives can change, variant included
   (see "Which fault wins" below).
+- **Which errors are strict-only.** `Error::is_strict_only` is true only
+  for an error that a decode with `strict` off reads past and lists on its
+  report, and never for an error a decode with `strict` off gives. Each kind
+  of fault is strict-only or not, and this follows the rule for which
+  variant a fault gives, exceptions included: changing it for a kind of
+  fault is a breaking change, but a fix under "Decoded output" that changes
+  whether a decode with `strict` off refuses a fault can change whether it
+  is strict-only in a patch release. The promise is about the kind of
+  fault, not the file: when a file has more than one fault, which one a
+  strict decode reports, and so whether its error is strict-only, can
+  change.
 - **Which `Waiting` or `ReportEntry` variant a case gives.** The same
   holds for these. Each kind of case maps to one `Waiting` variant and to one
   `ReportEntry` variant, and moving it to another is a breaking change. When

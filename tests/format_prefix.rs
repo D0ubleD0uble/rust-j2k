@@ -58,7 +58,8 @@ fn calls(bytes: &[u8], options: &DecodeOptions) -> Calls {
 }
 
 /// `bytes` wait: the decoder's refine and header read wait on the header,
-/// the one-shot calls are `Incomplete`, and `finish` reports a truncation.
+/// the one-shot calls are `Incomplete`, and `finish` reports a truncation,
+/// or empty input.
 fn assert_waits(bytes: &[u8], what: &str) {
     for options in [DecodeOptions::default(), lenient()] {
         let strict = options.strict();
@@ -84,8 +85,14 @@ fn assert_waits(bytes: &[u8], what: &str) {
                 "{at}: {call} gives {result:?}"
             );
         }
+        // Empty input is said to be empty, not truncated.
+        let truncated = if bytes.is_empty() {
+            "the input is empty"
+        } else {
+            "the input is truncated"
+        };
         assert!(
-            matches!(&calls.finish, Err(e) if e.contains("the input is truncated")),
+            matches!(&calls.finish, Err(e) if e.contains(truncated)),
             "{at}: finish gives {:?}",
             calls.finish
         );

@@ -163,8 +163,10 @@ fn short(lsot: u16) -> Vec<u8> {
 
 /// Each file, the offset of its odd `SOT`, and the error it gives.
 fn files() -> Vec<(&'static str, Vec<u8>, usize, String)> {
-    let trailing =
-        |n: u32| format!("Marker(\"`SOT` segment has {n} unexpected trailing byte(s)\")");
+    let trailing = |n: u32| match n {
+        1 => "Marker(\"`SOT` segment has 1 unexpected trailing byte\")".to_owned(),
+        n => format!("Marker(\"`SOT` segment has {n} unexpected trailing bytes\")"),
+    };
     vec![
         ("first", long_first(), 65, trailing(1)),
         ("later", long_later(), 80, trailing(1)),
@@ -321,7 +323,9 @@ fn an_odd_lsot_is_refused_once_the_input_holds_it() {
                 if strict {
                     assert_eq!(
                         error_of(&cut).as_deref(),
-                        Some("Codestream(\"truncated marker segment\")"),
+                        Some(
+                            "Codestream(\"truncated marker segment; with `strict` off this is reported, not refused\")"
+                        ),
                         "{context}"
                     );
                 } else {
@@ -343,7 +347,7 @@ fn a_sot_longer_than_the_file_is_refused() {
             let options = DecodeOptions::default().with_strict(strict);
             assert_eq!(
                 error_of(&decode_with(&bytes, &options)).as_deref(),
-                Some("Marker(\"`SOT` segment has 65525 unexpected trailing byte(s)\")"),
+                Some("Marker(\"`SOT` segment has 65525 unexpected trailing bytes\")"),
                 "strict {strict}"
             );
         }

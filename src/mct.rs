@@ -160,9 +160,9 @@ pub fn applies(signaled: bool, components: usize) -> bool {
 pub fn check_geometry(components: &[crate::codestream::markers::SizComponent]) -> Result<()> {
     let [c0, c1, c2, ..] = components else {
         return Err(Error::marker(format!(
-            "`COD` signals the color transform but `SIZ` declares {} component(s); \
+            "`COD` signals the color transform but `SIZ` declares {}; \
              it is defined over the first three",
-            components.len()
+            crate::error::count_of(components.len(), "component", "components")
         )));
     };
     for (index, comp) in [c1, c2].into_iter().enumerate() {

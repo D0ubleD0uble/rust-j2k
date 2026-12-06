@@ -238,7 +238,10 @@ fn under(limit: SampleLimit) -> DecodeOptions {
 #[test]
 fn a_cut_tile_part_comes_before_the_tile_cap() {
     let bytes = cut_after_sot();
-    let cut = Err("Codestream(\"truncated marker segment\")".to_string());
+    let cut = Err(
+        "Codestream(\"truncated marker segment; with `strict` off this is reported, not refused\")"
+            .to_string(),
+    );
     for limit in [SampleLimit::Default, SampleLimit::Unlimited] {
         assert_eq!(
             keyed(decode_with(&bytes, &under(limit.clone()))),

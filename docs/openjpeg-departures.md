@@ -782,7 +782,9 @@ behind `strict = false`, with an entry in the report, not into the strict
 default. The exception (#269): a lenient reading can stay in the strict
 default when the existing checks (the full packet walk, coverage, leftover
 bytes) would still catch a wrong guess. So such a file is read with
-`strict = false`.
+`strict = false`. `Error::is_strict_only` says when an error is one of these,
+which `strict = false` reports rather than refuses, and the error's message
+then ends with "with `strict` off this is reported, not refused".
 
 ## Packets a POC sequence leaves out
 
@@ -893,7 +895,7 @@ were measured on `quirk_tpsot_tnsot_lossless` with its counts edited.
 With `strict` off, a count is advisory, and a tile whose parts differ from
 its count gets a `ReportEntry::TilePartCountMismatch`. Its `declared` is the
 count the tile's `SOT`s state, and `corrected` says the correction holds the
-tile to one part more ("tile 1 declares 2 tile-part(s), 3 with the `TPsot ==
+tile to one part more ("tile 1 declares 2 tile-parts, 3 with the `TPsot ==
 TNsot` correction, and 2 were found"). On a prefix, the correction applies
 once the prefix holds the whole `SOT` it rests on, which may lie past the
 tile the entry is for (`tests/tile_part_count_prefix.rs`).
@@ -1051,9 +1053,9 @@ standard does not make the extra parts something to drop or refuse. With
 `strict` off, a tile that has more parts than its `TNsot`, even after the
 `TPsot == TNsot` correction ([above](#tpsot--tnsot)) has raised the count by
 one, decodes from every part found and gets a `TilePartCountMismatch` ("tile 0
-declares 1 tile-part(s), 2 with the `TPsot == TNsot` correction, and 3 were
+declares 1 tile-part, 2 with the `TPsot == TNsot` correction, and 3 were
 found"). With `strict` on it is refused ("tile 0 tile-part 2 of a declared 1
-tile-parts, 2 with the `TPsot == TNsot` correction").
+tile-part, 2 with the `TPsot == TNsot` correction").
 
 OpenJPEG 2.5.0 warns "Non conformant codestream TPsot==TNsot." and then does
 one of two things, the same with and without `-allow-partial`, depending on

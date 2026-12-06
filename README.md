@@ -304,6 +304,24 @@ packet are let through; any other damage is still an error. `Image::report`
 says what was missing, and its `complete_reduction` is the finest resolution
 the data already gives in full.
 
+`Error::is_strict_only` tells you when only `strict` refused a file; its
+message then ends with "with `strict` off this is reported, not refused".
+A strict decode reads every tile-part before it decodes any, so decoding again
+with `strict` off can still fail: on damage anywhere in the data, on a per-tile
+option error such as a reduction past a tile's levels, or on a limit:
+
+```rust
+use rust_j2k::{DecodeOptions, Error, Image, decode_with};
+
+fn decode_what_is_there(bytes: &[u8]) -> Result<Image, Error> {
+    let options = DecodeOptions::default();
+    match decode_with(bytes, &options) {
+        Err(error) if error.is_strict_only() => decode_with(bytes, &options.with_strict(false)),
+        result => result,
+    }
+}
+```
+
 For a file that arrives in pieces, such as a download, use
 `IncrementalDecoder`. Feed it each piece and call `refine`. From time to time
 it returns an image of what has come in so far (`Refined::Image`); otherwise

@@ -763,6 +763,7 @@ impl IncrementalDecoder {
         };
         let ledger = Ledger::over(spent, fed as u64);
         let decoded = decode_metered(&self.bytes, &self.lenient, Some(&ledger));
+        debug_assert!(!decoded.as_ref().is_err_and(Error::is_strict_only));
         let refusal = ledger.work_refused();
         let held = ledger.held();
         #[cfg(test)]
@@ -852,7 +853,11 @@ impl IncrementalDecoder {
                         jp2::parse(&self.bytes, &self.options.packet_work_limit),
                         Err(Error::Incomplete(_))
                     );
-                let why = format!("the input is truncated: {why}");
+                let why = if self.bytes.is_empty() {
+                    why.message().to_owned()
+                } else {
+                    format!("the input is truncated: {why}")
+                };
                 Err(if in_boxes {
                     Error::file_format(why)
                 } else {

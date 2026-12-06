@@ -699,7 +699,11 @@ fn finish_refuses_a_header_cut_short() {
         }
         match (decoder.finish(), box_layer) {
             (Err(Error::Codestream(m)), false) | (Err(Error::FileFormat(m)), true) => {
-                assert!(m.message().starts_with("the input is truncated: "), "{m}");
+                if cut == 0 {
+                    assert_eq!(m.message(), "the input is empty");
+                } else {
+                    assert!(m.message().starts_with("the input is truncated: "), "{m}");
+                }
             }
             other => panic!("{cut} bytes: {other:?}"),
         }
@@ -2281,5 +2285,16 @@ fn a_change_of_reduction_at_the_packet_bound_is_refused_as_the_one_shot_decode()
         let work = incremental_repeat_work(&decoder);
         assert_eq!(work.not_kept, 1, "{from} to {to}");
         assert_eq!(work.refused, None, "{from} to {to}");
+    }
+}
+
+/// `finish` on empty input says so once, not "the input is truncated: the
+/// input is empty".
+#[test]
+fn finish_on_empty_input_says_it_is_empty() {
+    let decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
+    match decoder.finish() {
+        Err(Error::Codestream(d)) => assert_eq!(d.message(), "the input is empty"),
+        other => panic!("{other:?}"),
     }
 }

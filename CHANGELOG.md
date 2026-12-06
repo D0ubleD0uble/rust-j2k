@@ -61,7 +61,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `PPT`, `SOP` or `EPH` in the main header, and a `PPT` in a codestream
     that has a `PPM`: `Error::Unsupported` to `Error::Codestream`;
   - a color transform over components 0 to 2 that do not share a wavelet:
-    `Error::Unsupported` to `Error::Marker`.
+    `Error::Unsupported` to `Error::Marker`;
+  - a `COD` or `COC` code-block style that sets the reserved bit 0x80
+    without 0x40: `Error::Unsupported` to `Error::Marker` (#823).
 - Some refusals move from `Error::Codestream` to `Error::Marker`, with the
   same messages. `Marker` is now a marker segment that says something
   invalid: a field, a length that does not fit its fields, or a coding
@@ -292,6 +294,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `refused_at` too, as every tile cap refusal does on a 32-bit target, where
   it was `None`. Its amount and unit are the count that is past the address
   space (#613, #625).
+- `Error::is_strict_only` says whether only `strict` mode refused the
+  input: a decode with `strict` off reads past what the error names and
+  lists it on the report. The message of such an error ends with a hint that
+  says so. The README and the `untrusted` example use it to decide when to
+  decode again with `strict` off (#823).
 
 ### Changed
 
@@ -496,6 +503,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Image::component`, `Component::sample`, `Refined::image` and the
   `MetadataList` getters are `#[must_use]`, so a call whose result is
   dropped warns (#819).
+- Error and report messages are clearer (#823):
+  - Input that is not JPEG 2000 reads "the input is not a JPEG 2000
+    codestream or JP2 file: it starts with neither the `SOC` marker nor the
+    JP2 signature", and empty input reads "the input is empty" (still
+    `Error::Incomplete`). `IncrementalDecoder::finish` on empty input reads
+    "the input is empty" too, where it read "the input is truncated: ...".
+  - A code-block style that sets the reserved bit 0x80 without 0x40 reads
+    "`COD` sets reserved code-block style bit 0x80 without 0x40" (or
+    `COC`), as `Error::Marker` (see Migrating from 0.5).
+  - Counts agree in number ("1 tile-part", "1 byte", "6 bytes"), where they
+    read "1 tile-parts" or "6 byte(s)", and a missing run of two tiles reads
+    "tiles 4 and 5", where it read "tiles 4 to 5".
+  - A resolution reduction past a component's levels names its count of
+    resolution levels and the largest reduction it allows.
+  - An image offset outside the image says it is not inside the "reference
+    grid".
+  - An error that only `strict` mode gives ends with "; with `strict` off
+    this is reported, not refused" (see Added).
 - The docs give each public function and `IncrementalDecoder` method that
   returns a `Result` an "Errors" section, say that a decode runs on the
   calling thread with no I/O and how to call it from async code, say how to
@@ -516,8 +541,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   accepted does not change (#741).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
-  "resolution reduction 1 leaves no resolution of component 0 (it has 1)"
-  (#715).
+  "resolution reduction 1 leaves no resolution of component 0: it has 1
+  resolution level, so the largest reduction is 0" (#715, #823).
 - sRGB output no longer builds its 98 KB shaper table on the stack, which
   could overflow a thread with a small stack (#683).
 - A JP2 file padded with boxes holds less memory while its boxes are read.
