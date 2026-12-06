@@ -530,14 +530,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `decode_with` and `read_header_with` (and so `decode`, `read_header` and
-  `IncrementalDecoder::finish`) refuse input of 1 to 4 bytes that opens
-  neither a codestream (`FF 4F`) nor the JP2 signature box, such as "a" or
-  "GIF8", as not JPEG 2000 (`Error::Codestream`, the error a longer such
-  input gives), where they gave `Error::Incomplete`. Every prefix of a
-  codestream or JP2 start is still `Incomplete`. `IncrementalDecoder::refine`
-  and `header` still wait on such input, since a longer one can be a JP2 file
-  with a damaged signature box, which they refuse with that box's error.
 - A tile that holds no sample of any component needs no tile-part. A
   codestream that leaves such tiles out decodes with `strict` on, and with
   it off the report no longer names them in `MissingTiles` or calls the
@@ -600,22 +592,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fields, or "`SOT` segment has N unexpected trailing bytes" ("byte" for
   1). With `strict` off, input that ended inside a longer `SOT`, past its
   first 12 bytes, was refused as `Error::Codestream` ("truncated marker
-  segment"),
-  which more bytes turn into the `Marker` error, so
+  segment"), which more bytes turn into the `Marker` error, so
   `IncrementalDecoder::refine` could stop on an error the whole file does
   not give. An `Lsot` that runs past the end of the file, even one that
   ends in an `EOC`, gave that `Codestream` error and now gives the
   `Marker` one. A cut before `Lsot`, or inside a `SOT` of `Lsot` 10, still
   ends the codestream with `strict` off. OpenJPEG 2.5.0 refuses any `SOT`
   whose `Lsot` is not 10 (#646).
-- Input under 8 bytes that does not open with `SOC` is `Error::Incomplete`
-  while its bytes from 4 on may still give the JP2 signature box's type
-  (`jP  `), as such input is read as a JP2 file whatever its first 4
-  bytes. A 1-byte `41`, or `FF 4E`, was refused for its missing `SOC`, and
-  `IncrementalDecoder::refine` kept that error where the whole file gave
-  the signature box's `FileFormat` error. `refine` and `header` now wait
-  on such input; input whose bytes from 4 on already differ from `jP  `,
-  such as `hello`, is still refused at once (#641).
+- Input under 8 bytes that does not open with `SOC` is read as the start of
+  a JP2 file, as a longer such input is, whatever its first 4 bytes. 0.5.0
+  refused it at once as missing `SOC`, so `IncrementalDecoder::refine` kept
+  that error where the whole file gave the signature box's `FileFormat`
+  error. Now:
+  - `refine` and `header` wait on it while its bytes from 4 on may still
+    give the signature box's type (`jP  `); input whose bytes from 4 on
+    already differ from `jP  `, such as `hello`, is still refused at once.
+  - `decode_with` and `read_header_with` (and so `decode` and
+    `read_header`) give `Error::Incomplete` for 5 to 7 bytes whose bytes
+    from 4 on are a prefix of `jP  `, such as "abcdj", where 0.5.0 gave
+    `Error::Codestream`. `IncrementalDecoder::finish` still gives
+    `Codestream` there.
+  - 1 to 4 bytes that start neither `SOC` nor the signature box, such as
+    "a" or "GIF8", are `Error::Codestream` from every call but `refine` and
+    `header`, as in 0.5.0 (#641).
 - A marker segment in the main header that is refused, such as a `SIZ`
   with a zero sub-sampling factor, gives its own error when a structural
   fault follows it in the main header: a length below 2, a byte that is
