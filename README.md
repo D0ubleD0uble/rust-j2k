@@ -309,9 +309,10 @@ message then ends with "with `strict` off this is not refused". The report
 says what the damage costs the image the decode returns, which can be nothing
 when the damage lies only in data the options skip, such as the resolutions a
 reduction drops.
-A strict decode reads every tile-part before it decodes any, so decoding again
-with `strict` off can still fail: on damage anywhere in the data, on a per-tile
-option error such as a reduction past a tile's levels, or on a limit:
+A strict decode reads every tile-part before it decodes any, and stops at the
+first strict-only fault, so decoding again with `strict` off can still fail: on
+damage anywhere in the data, on a fault later in the chain of tile-parts, on a
+per-tile option error such as a reduction past a tile's levels, or on a limit:
 
 ```rust
 use rust_j2k::{DecodeOptions, Error, Image, decode_with};

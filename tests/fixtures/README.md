@@ -1158,7 +1158,9 @@ be. With `strict` off, `read_header_with` and `decode_with` refuse the
 chain. With `strict` on both refuse tile 0's second tile-part, which a
 strict walk finds first.
 `a_strict_only_fault_can_come_before_the_tile_parts_fault` in
-`tests/header_tile_parts_fault.rs` pins these results. `opj_decompress`
+`tests/header_tile_parts_fault.rs` and
+`a_retry_can_fail_on_a_later_fault_in_the_tile_part_chain` in
+`tests/strict_only.rs` pin these results. `opj_decompress`
 2.5.0 fails to decode tile 2 of 2, with `-allow-partial` too. It has no
 license restriction.
 

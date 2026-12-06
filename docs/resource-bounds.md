@@ -1632,6 +1632,70 @@ with none under `WorkLimit::Unlimited`. `finish` is one more decode under its
 own bounds. See
 [incremental-decoding.md](incremental-decoding.md#work-and-memory).
 
+### Measured figures of the incremental decoder
+
+The rustdoc of `IncrementalDecoder`, `IncrementalDecoder::header` and
+`IncrementalDecoder::refine` states the bounds. These are the measurements
+behind them, with the setup each was measured on. Each is given in full in
+the section it links to; they are gathered here so the rustdoc can link to
+one place.
+
+- **Walks kept for a short file.** A file of 1228 bytes that declares a
+  16384 x 16384 image, in 64 tiles of 4 x 4 code-blocks with every packet
+  empty, holds no walk between calls: each tile's walk is about 10 MiB, past
+  the 1 MiB the bytes give
+  ([incremental-decoding.md](incremental-decoding.md#work-and-memory)).
+- **What `header` keeps for the tiles.** About 140 bytes for each tile
+  counted under its own header, and up to 9 bytes for each other tile
+  ([Code-blocks and precincts per tile](#code-blocks-and-precincts-per-tile)).
+- **The kept parse of the main header.** About 80 bytes for each component
+  plus the steps and precinct sizes of its overrides: 8.7 MB for 16384
+  components each with a `COC` of 33 precinct sizes, a 97-step `QCC` and an
+  `RGN`. A later call with nothing new fed on a main header of 16.8 MB of
+  `PPM` data allocates 25 bytes in about 2 µs, measured in a release build
+  with a counting allocator (the table in
+  [Code-blocks and precincts per tile](#code-blocks-and-precincts-per-tile)).
+- **The boxes before the codestream.** A later call takes about 2.4 µs with
+  2 million empty `free` boxes before the codestream. With 100000 `xml `
+  boxes and a `cmap` too short for its 1024-entry palette, a repeat call fed
+  8 to 70 bytes into the `jp2c` box gives the error again and allocates 328
+  bytes (`tests/header_box_fault_repeat_alloc.rs`). A call goes over the kept
+  records of the header boxes at about 0.5 ns each: 50 µs for 100000 `bpcc`
+  children of a `jp2h`. Measured on a JP2 file of one 4 x 4 tile, cut 3
+  bytes before its end, at a 1-minute load of about 1 (the table in
+  [JP2 box records](#jp2-box-records)).
+- **The output channels.** With 16384 output channels a header holds 320
+  KiB, and a call allocates 655 KB with raw channels. With a `cdef` of 16384
+  entries a call allocates at most 2.47 MB under `Srgb` with all labeled
+  color (2.21 MB when only 3 are), and 1.59 MB under the default `AsCoded`.
+  Under `Srgb` with a `cdef` that labels all 16384 channels as color, each
+  call takes about 1.4 ms (0.8 ms under `AsCoded`). A palette's 255 columns
+  take 6.5 KB ([JP2 box records](#jp2-box-records)).
+- **Boxes after the codestream.** Fed 4 KiB at a time, a last `xml ` box of
+  length 0 of 16 MiB takes 6 to 14 ms over 4097 calls, one to a few reads of
+  the file, most of it the calls' own cost of about 2 µs each. A million
+  8-byte `xml ` boxes take 37 to 75 ms over 2049 calls, under one read of the
+  file (`tests/incremental_header_cost.rs`, at 1-minute loads of 3 to 9). The
+  same million boxes keep 25.8 MB in the lists, 3.1 bytes for each byte of
+  them, and a million 9-byte boxes 2.7, fed 4 KiB or one box at a time
+  (counted by a test allocator, release build, at a 1-minute load of about
+  9). A call with nothing new fed peaks at 56 bytes allocated, and the
+  header it returns holds 44 bytes of its own for the lists
+  (`tests/incremental_header_list_alloc.rs`; see
+  [incremental-decoding.md](incremental-decoding.md#what-the-decoder-keeps)).
+- **The kept tile-part walk.** On a window of 1530 tiles of the 235 MB file
+  of 16.7 million tile-parts in
+  [Code-blocks and precincts per tile](#code-blocks-and-precincts-per-tile),
+  calls after each 256 KiB fed take 66 ms in all. With tile 0 refused and
+  read alone (`Region::Tile(0)`), calls after each 1 MiB fed take 170 ms,
+  and 1.8 ms with tile 1's own header at fault as well
+  (`tests/incremental_header_cost.rs`).
+- **A refine on a large main header.** On a main header of 16.8 MB of `PPM`
+  data (4.19 million empty records), a refine that decodes takes about 64
+  ms and allocates about 64 KB (31 KB peak). One that only waits for the
+  bytes to double allocates nothing and takes under 1 µs
+  ([incremental-decoding.md](incremental-decoding.md#work-and-memory)).
+
 ## Bounds removed by a cheaper parse
 
 ### Tile header cost

@@ -60,35 +60,35 @@ use crate::{LimitKind, Raise};
 /// gives at most about `log2(n)` images, so a large image fed in small
 /// pieces costs up to that many reconstructions.
 ///
-/// Between calls the decoder keeps the bytes fed and the tiles' packet
-/// walks. The walks kept hold at most twice the image's samples plus twice
-/// the walk of the largest tile walked so far. They also hold at most the
-/// larger of 1 MiB and 32 bytes per byte fed, so a short file that declares a
-/// large image holds little between calls: a file of 1228 bytes that declares a
-/// 16384 x 16384 image holds no walk. A tile whose walk would pass either bound
-/// is walked from the start by each refine instead, until more bytes make room
-/// for it. Those walks, and a walk started again when a later tile-part changes
-/// a tile's order of packets, spend at most five times the packet bound of one
+/// Between calls the decoder keeps the bytes fed and the tiles' packet walks.
+/// The walks kept hold at most twice the image's samples plus twice the walk of
+/// the largest tile walked so far. They also hold at most the larger of 1 MiB
+/// and 32 bytes per byte fed, so a short file that declares a large image holds
+/// little between calls. A tile whose walk would pass either bound is walked
+/// from the start by each refine instead, until more bytes make room for it.
+/// Those walks, and a walk started again when a later tile-part changes a
+/// tile's order of packets, spend at most five times the packet bound of one
 /// decode of the bytes fed over all the refines together: once they pass four,
 /// a refine that would walk such a tile again returns [`Waiting::RepeatLimit`],
 /// and `finish` decodes the file. On top of these bounds the decoder keeps a
 /// table of 24 bytes for each tile index up to the highest it has seen, which
 /// comes to about 1.5 MiB for the 65535 tiles a file can have (up to twice that
 /// in capacity as the table grows). What [`header`](Self::header) keeps between
-/// its calls comes to about 140 bytes for each tile counted under its own
-/// header and up to 9 bytes for each other tile, plus the parse of the main
-/// header once it is whole (16 bytes for each `PPM` segment and none of the
-/// `PPM` data; 8.7 MB at most), and while the main header is cut short, what
-/// its segments read so far set (about 13 MB at most).
-/// Each refine also holds what [`decode_with`] holds for the
-/// same bytes, so the decoder holds at most one decode's peak plus the walks
-/// kept (twice the image's samples plus twice the walk of the largest tile
-/// walked so far; a change of the region or the reduction keeps that walk),
-/// plus up to twice the bytes fed, as their `Vec` may hold twice their length
-/// in capacity. After the options change, these bounds hold from the first
-/// refine that decodes under the new options. A refine refused before that,
-/// partway through the tiles, can leave the walks of later tiles above the new
-/// room, but not above the larger of 1 MiB and 32 bytes per byte fed.
+/// its calls comes to a record for each tile counted under its own header and
+/// up to 9 bytes for each other tile, plus the parse of the main header once it
+/// is whole (a record for each component and its overrides, 16 bytes for each
+/// `PPM` segment and none of the `PPM` data), and while the main header is cut
+/// short, what its segments read so far set (about 13 MB at most). [Resource
+/// bounds][measured] gives measured figures for these. Each refine also holds
+/// what [`decode_with`] holds for the same bytes, so the decoder holds at most
+/// one decode's peak plus the walks kept (twice the image's samples plus twice
+/// the walk of the largest tile walked so far; a change of the region or the
+/// reduction keeps that walk), plus up to twice the bytes fed, as their `Vec`
+/// may hold twice their length in capacity. After the options change, these
+/// bounds hold from the first refine that decodes under the new options. A
+/// refine refused before that, partway through the tiles, can leave the walks
+/// of later tiles above the new room, but not above the larger of 1 MiB and 32
+/// bytes per byte fed.
 ///
 /// The reduction, the layer cap and the region can change between refines,
 /// with [`set_resolution_reduction`](Self::set_resolution_reduction),
@@ -196,6 +196,8 @@ use crate::{LimitKind, Raise};
 /// walks of tiles not kept.
 ///
 /// The decoder is [`Send`] and [`Sync`].
+///
+/// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
 pub struct IncrementalDecoder {
     /// The options `finish` decodes under.
     options: DecodeOptions,
@@ -449,105 +451,88 @@ impl IncrementalDecoder {
     /// Once the main header is whole, the decoder keeps its parse for as long
     /// as it lives, and each later call shares it: nothing of the main header
     /// is parsed, hashed or copied again, so with nothing new fed a call on a
-    /// main header of 16.8 MB of `PPM` data allocates 25 bytes in about 2 µs.
-    /// The parse holds about 80 bytes for each component, plus the steps and
-    /// precinct sizes of its overrides (8.7 MB for 16384 components each with
-    /// a `COC` of 33 precinct sizes, a 97-step `QCC` and an `RGN`), and 16
-    /// bytes for each `PPM` segment, but none of the `PPM` data, which is read
-    /// where it is in the bytes fed. A main header refused once read whole
-    /// is kept as its error, which each later call gives again. In a JP2
-    /// file the boxes before the codestream are walked by each call until one
-    /// finds the `jp2c` box, and by none after it: those boxes are fixed once
-    /// the box is found, so a later call takes what that walk read, or the
-    /// fault it found there, which it gives again. The `ftyp`
-    /// codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads
-    /// and the boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and
-    /// its UUIDs, the first `rreq`) are read once, by the first call that
-    /// finds the `jp2c` box, and each later header shares their lists
+    /// main header of megabytes of `PPM` data allocates a few bytes. The parse
+    /// holds a record for each component, plus the steps and precinct sizes of
+    /// its overrides, and 16 bytes for each `PPM` segment, but none of the
+    /// `PPM` data, which is read where it is in the bytes fed. A main header
+    /// refused once read whole is kept as its error, which each later call
+    /// gives again. In a JP2 file the boxes before the codestream are walked by
+    /// each call until one finds the `jp2c` box, and by none after it: those
+    /// boxes are fixed once the box is found, so a later call takes what that
+    /// walk read, or the fault it found there, which it gives again. The `ftyp`
+    /// codes, the `pclr`, `cmap` and `cdef` tables, the `colr` payloads and the
+    /// boxes the metadata reports (`xml `, `uuid`, `jp2i`, `uinf` and its
+    /// UUIDs, the first `rreq`) are read once, by the first call that finds the
+    /// `jp2c` box, and each later header shares their lists
     /// ([`MetadataList`](crate::MetadataList)), tables and payloads
     /// ([`Payload`](crate::Payload)). Under
     /// [`ColorOutput::Srgb`](crate::ColorOutput::Srgb), what the plan read of
     /// an ICC profile and the transform it built are kept too. After the first
     /// call that finds the `jp2c` box, a call walks none of the boxes before
-    /// it: with 2 million empty `free` boxes there, a later call takes about
-    /// 2.4 µs, and with 100000 `xml ` boxes and a `cmap` too short for its
-    /// palette, it gives the error again and allocates 328 bytes. It goes
-    /// over the records of the header boxes kept below, about 0.5 ns each
-    /// (50 µs for 100000 `bpcc` children of a `jp2h`). The first
-    /// call that finds the `jp2c` box and passes its checks keeps a 24-byte
-    /// record for each header box (`bpcc`, `pclr`, `cmap`, `cdef`) in or
-    /// after `jp2h`, and for each `res ` in it, which later calls share; a
-    /// `colr` is held once, in the metadata's list, and a child of another
-    /// type gets nothing. What a header builds for each call is
-    /// what depends on the options: entries for each output channel in
-    /// `components`, `channels` and `channel_mapping`, which the header holds,
-    /// 20 to 26 bytes a channel. There are at most 16384 output channels, one
-    /// for each component without a palette: such a header holds 320 KiB, and
-    /// a call allocates 655 KB with raw channels. With a `cdef` of 16384
-    /// entries a call allocates at most 2.47 MB, under `Srgb` with all
-    /// labeled color (2.21 MB when only 3 are); 1.59 MB under the default
-    /// `AsCoded`. Under `Srgb` with a `cdef` that labels all 16384 channels
-    /// as color, each call takes about 1.4 ms (0.8 ms under `AsCoded`), as the
-    /// plan reads the `cdef` once for the color numbers. A palette's 255
-    /// columns take 6.5 KB. The walk that finds where the codestream ends and
-    /// the walk of the boxes after it go on from where the last call left
-    /// them, and the header boxes after the codestream (`colr`, `jp2h` and the
-    /// like) are read once, as the walk reaches them. A last box of length 0
-    /// there runs to the end of the bytes fed: a `jp2h` is read on from its
-    /// last whole child, a `colr`, `pclr`, `cmap` or `cdef` that passed is not
-    /// read again, and any other is checked on at most its first 258 bytes.
-    /// Such a box of a type the metadata reports (`xml `, `uuid`, `jp2i`,
-    /// `uinf`, `rreq`) is left out of the header, as more bytes can still
-    /// change it; [`finish`](Self::finish) and [`refine`](Self::refine)
-    /// report it. Fed 4 KiB at a time, a last `xml ` box of length 0 of 16 MiB
-    /// takes 6 to 14 ms over 4097 calls, one to a few reads of the file, most
-    /// of it the calls' own cost of about 2 µs each, and a million 8-byte
-    /// `xml ` boxes take 37 to 75 ms over 2049 calls, under one read. So once
-    /// a call has found the `jp2c` box, a call costs the child of such a
-    /// `jp2h` the input ends inside, plus the tile-parts, boxes and children
-    /// fed since. A caller who feeds a file in small pieces can stop calling
-    /// `header` once it has a header, or call it less often. For the tiles
-    /// over a cap under the main header, the decoder keeps what the last call
-    /// found: the walk of the tile-parts and the counts of the tiles' own
-    /// headers. A call goes on from there, so the calls after each
-    /// feed walk the tile-parts about once in all, and each call costs up to
-    /// the read's budget besides. The header of a tile-part not yet fed in
-    /// full, or of a last tile-part whose `Psot` is 0, is read again on each
-    /// call. A call that refuses a tile, stops at a budget, or meets a tile
-    /// whose own tile-part header is at fault also looks for the error the
-    /// decode would give for the tile-parts first, as `read_header_with` does.
-    /// That walk is kept too: a call walks the tile-parts fed since the last,
-    /// checking each tile's header as it reads it. On a window of 1530 tiles of
-    /// a 235 MB file of 16.7 million tile-parts, calls after each 256 KiB fed
-    /// take 66 ms in all; with its tile 0 refused and read alone, calls after
-    /// each 1 MiB fed take 170 ms. With tile 1's own header at fault as well
-    /// they take 1.8 ms: the walk stops at that header and is kept there, so a
-    /// call reads only the tile-part at fault, and the count under the largest
-    /// cap that decides to hold the fault passes on the main header alone, so
-    /// it runs once. The walk of the tile-parts and the counts of the tiles'
-    /// own headers, about 140 bytes for each tile counted under its own header
-    /// and up to 9 bytes for each other tile: a byte for each tile of the grid,
-    /// and 8 for each tile up to the last one the selection reads, where the
-    /// walk notes where its first tile-part starts (about 576 KiB at 65535
-    /// tiles), are kept until the options change, which drops them, as they
-    /// depend on the selection and the reduction. They are keyed on the
-    /// `MainKey` of the main header's kept parse, which no call hashes again.
-    /// Where a call checks a stop against the count under the largest cap,
-    /// that count goes on from the same kept walk and counts,
-    /// and its answer is kept until the options change, for where the
-    /// codestream ends (its `EOC`, or with no end found yet the end of the
-    /// bytes fed), so bytes after the `EOC` do not count it again. A count that
-    /// passes with no tile read over a cap under the main header reads no
-    /// tile-part, so its answer is kept for any end, and the calls after it
-    /// neither count again nor walk to the codestream's end. The walk that
-    /// finds where the codestream ends is kept with it, a few dozen bytes, over
-    /// a change of options. The walk for the decode's error, once it has run,
-    /// is kept over a change of options, as it depends on none of them, with
-    /// its heap as `read_header_with` documents it (up to 14 bytes a tile of
-    /// the grid, and the coding of each tile that later tile-parts restate with
-    /// headers that differ). For the tiles, nothing is kept for a file whose
-    /// tiles' sizes show them within the caps; otherwise a few hundred bytes,
-    /// plus the counts above. In a JP2 file the walks past the boxes before the
+    /// it, whether it then gives a header or gives the error it found there
+    /// again. It goes over the records of the header boxes kept below. The
+    /// first call that finds the `jp2c` box and passes its checks keeps a
+    /// 24-byte record for each header box (`bpcc`, `pclr`, `cmap`, `cdef`) in
+    /// or after `jp2h`, and for each `res ` in it, which later calls share; a
+    /// `colr` is held once, in the metadata's list, and a child of another type
+    /// gets nothing. What a header builds for each call is what depends on the
+    /// options: entries for each output channel in `components`, `channels` and
+    /// `channel_mapping`, which the header holds, 20 to 26 bytes a channel.
+    /// There are at most 16384 output channels, one for each component without
+    /// a palette. Under `Srgb` the plan reads a `cdef` once for the color
+    /// numbers. The walk that finds where the codestream ends and the walk of
+    /// the boxes after it go on from where the last call left them, and the
+    /// header boxes after the codestream (`colr`, `jp2h` and the like) are read
+    /// once, as the walk reaches them. A last box of length 0 there runs to the
+    /// end of the bytes fed: a `jp2h` is read on from its last whole child, a
+    /// `colr`, `pclr`, `cmap` or `cdef` that passed is not read again, and any
+    /// other is checked on at most its first 258 bytes. Such a box of a type
+    /// the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, `rreq`) is left
+    /// out of the header, as more bytes can still change it;
+    /// [`finish`](Self::finish) and [`refine`](Self::refine) report it. Fed in
+    /// small pieces, such a box, or a million small `xml ` boxes, costs the
+    /// calls one to a few reads of the file in all. So once a call has found
+    /// the `jp2c` box, a call costs the child of such a `jp2h` the input ends
+    /// inside, plus the tile-parts, boxes and children fed since. A caller who
+    /// feeds a file in small pieces can stop calling `header` once it has a
+    /// header, or call it less often. For the tiles over a cap under the main
+    /// header, the decoder keeps what the last call found: the walk of the
+    /// tile-parts and the counts of the tiles' own headers. A call goes on from
+    /// there, so the calls after each feed walk the tile-parts about once in
+    /// all, and each call costs up to the read's budget besides. The header of
+    /// a tile-part not yet fed in full, or of a last tile-part whose `Psot` is
+    /// 0, is read again on each call. A call that refuses a tile, stops at a
+    /// budget, or meets a tile whose own tile-part header is at fault also
+    /// looks for the error the decode would give for the tile-parts first, as
+    /// `read_header_with` does. That walk is kept too: a call walks the
+    /// tile-parts fed since the last, checking each tile's header as it reads
+    /// it. With a tile's own header at fault, the walk stops at that header and
+    /// is kept there, so a call reads only the tile-part at fault, and the
+    /// count under the largest cap that decides to hold the fault passes on the
+    /// main header alone, so it runs once. The walk of the tile-parts and the
+    /// counts of the tiles' own headers, a record for each tile counted under
+    /// its own header and up to 9 bytes for each other tile: a byte for each
+    /// tile of the grid, and 8 for each tile up to the last one the selection
+    /// reads, where the walk notes where its first tile-part starts (about 576
+    /// KiB at 65535 tiles), are kept until the options change, which drops
+    /// them, as they depend on the selection and the reduction. They are keyed
+    /// on the `MainKey` of the main header's kept parse, which no call hashes
+    /// again. Where a call checks a stop against the count under the largest
+    /// cap, that count goes on from the same kept walk and counts, and its
+    /// answer is kept until the options change, for where the codestream ends
+    /// (its `EOC`, or with no end found yet the end of the bytes fed), so bytes
+    /// after the `EOC` do not count it again. A count that passes with no tile
+    /// read over a cap under the main header reads no tile-part, so its answer
+    /// is kept for any end, and the calls after it neither count again nor walk
+    /// to the codestream's end. The walk that finds where the codestream ends
+    /// is kept with it, a few dozen bytes, over a change of options. The walk
+    /// for the decode's error, once it has run, is kept over a change of
+    /// options, as it depends on none of them, with its heap as
+    /// `read_header_with` documents it (up to 14 bytes a tile of the grid, and
+    /// the coding of each tile that later tile-parts restate with headers that
+    /// differ). For the tiles, nothing is kept for a file whose tiles' sizes
+    /// show them within the caps; otherwise a few hundred bytes, plus the
+    /// counts above. In a JP2 file the walks past the boxes before the
     /// codestream are kept from the first call, a change of options included,
     /// for as long as the decoder lives: 2512 bytes and up to five error
     /// messages, 184 bytes for what the walk read of the boxes before the
@@ -555,25 +540,21 @@ impl IncrementalDecoder {
     /// bytes for each byte of those boxes, plus 128 bytes), and the boxes the
     /// metadata reports. Each such box is read once, by the first call that
     /// finds it whole, and kept in the lists that every later header shares
-    /// ([`MetadataList`](crate::MetadataList)), so a call reads only the
-    /// boxes fed since the last, and one with nothing new peaks at 56 bytes
-    /// allocated, and the header it returns holds 44 bytes of its own for the
-    /// lists, measured. A box is kept as an entry of 24 bytes (40 for a `uuid`,
-    /// 56 for a `uinf`; on a 32-bit target 20, and 36 for both) and, for a
-    /// payload of over 15 bytes, its bytes, in an allocation shared with the
-    /// payloads read in the same call, behind a 16-byte header (8 on a 32-bit
-    /// target). That is about 3 bytes at most for each byte of such boxes fed,
-    /// whatever the pieces: a million 8-byte `xml ` boxes after the codestream
-    /// keep 25.8 MB, 3.1 bytes for each byte of them, and a million of 9 bytes
-    /// 2.7, fed 4 KiB or one box at a time. Fed 4 KiB at a time, the 2049 calls
-    /// on the 8-byte boxes take under one read of the file in all. The first
-    /// `rreq` is kept as an entry of 32 bytes for each standard feature and 40
-    /// for each vendor feature (24 and 36 on a 32-bit target), with its masks
-    /// held as payloads are: at most about 4.6 MiB more, read once and shared
-    /// the same way. A palette is kept as 4 bytes for each entry of each
-    /// column, at most about 1 MiB more, a `cdef` as 10 bytes an entry and an
-    /// `ftyp` as 4 bytes a code. A call made while another thread is in one
-    /// reads from the start.
+    /// ([`MetadataList`](crate::MetadataList)), so a call reads only the boxes
+    /// fed since the last, and one with nothing new allocates a few bytes. A
+    /// box is kept as an entry of 24 bytes (40 for a `uuid`, 56 for a `uinf`;
+    /// on a 32-bit target 20, and 36 for both) and, for a payload of over 15
+    /// bytes, its bytes, in an allocation shared with the payloads read in the
+    /// same call, behind a 16-byte header (8 on a 32-bit target). That is about
+    /// 3 bytes at most for each byte of such boxes fed, whatever the pieces.
+    /// The first `rreq` is kept as an entry of 32 bytes for each standard
+    /// feature and 40 for each vendor feature (24 and 36 on a 32-bit target),
+    /// with its masks held as payloads are: at most about 4.6 MiB more, read
+    /// once and shared the same way. A palette is kept as 4 bytes for each
+    /// entry of each column, at most about 1 MiB more, a `cdef` as 10 bytes an
+    /// entry and an `ftyp` as 4 bytes a code. A call made while another thread
+    /// is in one reads from the start. [Resource bounds][measured] gives
+    /// measured figures for these costs.
     ///
     /// # Errors
     ///
@@ -587,6 +568,8 @@ impl IncrementalDecoder {
     /// to 4 bytes that start neither `SOC` nor the signature box, since a
     /// longer input can still be a JP2 file with a damaged signature box. An
     /// error held back as above is not returned.
+    ///
+    /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is
@@ -722,10 +705,9 @@ impl IncrementalDecoder {
     /// the decode. [`Refined::image`] gives the image or `None`, for a
     /// caller who does not need the reason.
     ///
-    /// A refine parses the main header again. On a main header of 16.8 MB of
-    /// `PPM` data (4.19 million empty records), a refine that decodes takes
-    /// about 64 ms and allocates about 64 KB (31 KB peak). One that only
-    /// waits for the bytes to double allocates nothing and takes under 1 µs.
+    /// A refine that decodes parses the main header again. One that only
+    /// waits for the bytes to double allocates nothing. [Resource
+    /// bounds][measured] gives measured figures.
     ///
     /// # Errors
     ///
@@ -750,6 +732,8 @@ impl IncrementalDecoder {
     /// ([`BoundSpent`](Waiting::BoundSpent)) and the bound on the walks done
     /// again ([`RepeatLimit`](Waiting::RepeatLimit)). A
     /// [`WorkLimit`](Waiting::WorkLimit) never stands in for an error.
+    ///
+    /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
     pub fn refine(&mut self) -> Result<Refined> {
         if let Some(error) = &self.failed {
             return Err(error.clone());

@@ -15,8 +15,9 @@
 //! past a strict-only fault, so it may meet a fault the strict decode never
 //! reached: a limit, or another fault in the few files [`SECOND_FAULT`]
 //! names. It must never give a strict-only error. A strict decode reads
-//! every tile-part before it decodes any, so that other fault can lie
-//! anywhere in the data, or be a per-tile option error; the last tests here
+//! every tile-part before it decodes any and stops at the first strict-only
+//! fault, so that other fault can lie anywhere in the data or later in the
+//! chain of tile-parts, or be a per-tile option error; the last tests here
 //! pin one of each.
 
 #[path = "support/skip.rs"]
@@ -741,6 +742,29 @@ fn a_retry_can_fail_on_damage_before_the_strict_only_fault() {
     let lenient_error = decode_with(cut, &lenient()).map(|_| ()).unwrap_err();
     assert!(
         matches!(&lenient_error, Error::Codestream(d) if d.message().contains("segmentation symbol")),
+        "{lenient_error:?}"
+    );
+    assert!(!lenient_error.is_strict_only());
+}
+
+/// The retry can fail on a fault later in the chain of tile-parts, which the
+/// strict walk stops before: `header/strict_off_tnsot_then_chain.j2k` is
+/// refused with `strict` on for a tile-part past its `TNsot`, and with it off
+/// for the `00 00` where the `EOC` should be.
+#[test]
+fn a_retry_can_fail_on_a_later_fault_in_the_tile_part_chain() {
+    let bytes = fixture("header/strict_off_tnsot_then_chain.j2k");
+    let strict_error = decode_with(&bytes, &strict()).map(|_| ()).unwrap_err();
+    assert!(strict_error.is_strict_only(), "{strict_error:?}");
+    assert!(
+        matches!(&strict_error, Error::Codestream(d)
+            if d.message() == format!("tile 0 tile-part 1 of a declared 1 tile-part{HINT}")),
+        "{strict_error:?}"
+    );
+    let lenient_error = decode_with(&bytes, &lenient()).map(|_| ()).unwrap_err();
+    assert!(
+        matches!(&lenient_error, Error::Codestream(d)
+            if d.message() == "expected `SOT` or `EOC` after a tile-part, found 0x0000"),
         "{lenient_error:?}"
     );
     assert!(!lenient_error.is_strict_only());

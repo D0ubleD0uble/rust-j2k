@@ -337,11 +337,13 @@ impl Error {
     /// [`Error::Codestream`], but a fault in a tile-part header that the
     /// input ends inside can be another variant.
     ///
-    /// A strict decode reads every tile-part before it decodes any, so a
-    /// retry with `strict` off can still fail: on damage anywhere in the
-    /// data, on a per-tile option error such as a reduction past a tile's
-    /// levels, or on a limit. The packet work bound, for one, charges each
-    /// tile with no tile-part and each packet past the end of the data.
+    /// A strict decode reads every tile-part before it decodes any, and stops
+    /// at the first strict-only fault, so a retry with `strict` off can
+    /// still fail: on damage anywhere in the data, on a fault later in the
+    /// chain of tile-parts, on a per-tile option error such as a reduction
+    /// past a tile's levels, or on a limit. The packet work bound, for one,
+    /// charges each tile with no tile-part and each packet past the end of
+    /// the data.
     ///
     /// ```
     /// use rust_j2k::{DecodeOptions, decode_with};
@@ -430,7 +432,10 @@ pub(crate) fn count_of(n: impl fmt::Display, one: &str, many: &str) -> String {
 
 /// The end of the message of an error only `strict` mode gives. It holds for
 /// every call that can return the error: with `strict` off a decode, a header
-/// read and `finish` do not refuse the input, and only the decodes have a report.
+/// read and `finish` do not refuse the input for this fault, and only the
+/// decodes have a report. With `strict` off they can still refuse the input
+/// for another fault the strict read stopped before, or on a limit, such as a
+/// header read that refuses a tile over the precinct cap.
 pub(crate) const STRICT_ONLY_HINT: &str = "; with `strict` off this is not refused";
 
 impl std::error::Error for Error {}

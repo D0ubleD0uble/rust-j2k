@@ -804,8 +804,8 @@ impl Over {
 ///
 /// # Memory
 ///
-/// The parts hold, as the `IncrementalDecoder::header` rustdoc and
-/// `SECURITY.md` state them:
+/// The parts hold, as the `IncrementalDecoder::header` rustdoc,
+/// `SECURITY.md` and `docs/resource-bounds.md` state them:
 ///
 /// - [`KeptCut`]: what the main header's segments read so far set, about
 ///   13 MB at most;
