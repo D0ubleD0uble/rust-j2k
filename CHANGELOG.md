@@ -541,8 +541,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   accepted does not change (#741).
 - The refusal of a resolution reduction that leaves a component with no
   resolution now reads correctly for a component with one resolution:
-  "resolution reduction 1 leaves no resolution of component 0 (it has 1)"
-  (#715).
+  "resolution reduction 1 leaves no resolution of component 0: it has 1
+  resolution level, so the largest reduction is 0" (#715, #823).
 - sRGB output no longer builds its 98 KB shaper table on the stack, which
   could overflow a thread with a small stack (#683).
 - A JP2 file padded with boxes holds less memory while its boxes are read.

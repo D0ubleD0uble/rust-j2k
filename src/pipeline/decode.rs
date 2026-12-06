@@ -742,6 +742,9 @@ pub(crate) mod tests {
                  resolution levels, so the largest reduction is 1"
             )
         );
+        // `reduced_tile` in `fuzz/fuzz_targets/header.rs` reads the tile from
+        // this shape: " in tile T" after the component, then ':'. Change it
+        // there too.
         assert_eq!(
             message(Some(7)),
             format!(
