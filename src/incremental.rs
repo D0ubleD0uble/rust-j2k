@@ -40,7 +40,7 @@ use crate::{LimitKind, Raise};
 /// the refines, the packet headers are read about once, as one decode reads
 /// them; a packet the data cuts is read again by each refine ([the packets
 /// a refine reads
-/// again](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/incremental-decoding.md)).
+/// again](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/incremental-decoding.md)).
 /// Each refine is held to the packet bound of a decode of its bytes on its
 /// own: it is charged the packet visits that decode would spend, and a
 /// refine that decode is refused for returns [`Waiting::WorkLimit`].
@@ -198,7 +198,7 @@ use crate::{LimitKind, Raise};
 ///
 /// The decoder is [`Send`] and [`Sync`].
 ///
-/// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
+/// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
 pub struct IncrementalDecoder {
     /// The options `finish` decodes under.
     options: DecodeOptions,
@@ -570,7 +570,7 @@ impl IncrementalDecoder {
     /// longer input can still be a JP2 file with a damaged signature box. An
     /// error held back as above is not returned.
     ///
-    /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
+    /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
     pub fn header(&self) -> Result<Option<Header>> {
         // A call on another thread holding the lock reads from the start. A
         // call that panicked may have left the walk half done, so it is
@@ -734,7 +734,7 @@ impl IncrementalDecoder {
     /// again ([`RepeatLimit`](Waiting::RepeatLimit)). A
     /// [`WorkLimit`](Waiting::WorkLimit) never stands in for an error.
     ///
-    /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
+    /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
     pub fn refine(&mut self) -> Result<Refined> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
