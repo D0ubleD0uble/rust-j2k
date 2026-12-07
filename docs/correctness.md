@@ -305,7 +305,7 @@ compose, the fixture that isolates each one is the one that grades it.
 
 So an entry is the oracle for a feature only if some change to that feature's
 code would make the entry fail.
-[development.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/development.md#check-that-a-fixture-tests-the-feature)
+[development.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/development.md#check-that-a-fixture-tests-the-feature)
 says how to check that before adding an entry to `IN_CLASS`.
 
 ## Per-stage golden tests
@@ -325,7 +325,7 @@ golden tests, which point at the stage that broke:
   is lossy, so its samples are not a trustworthy coefficient oracle, and the
   end-to-end lossy fixtures grade the 9/7 quantization and wavelet path
   instead. Regenerate the vectors with
-  [`scripts/gen-tier1-vectors.py`](https://github.com/D0ubleD0uble/rust-j2k/blob/main/scripts/gen-tier1-vectors.py).
+  [`scripts/gen-tier1-vectors.py`](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/scripts/gen-tier1-vectors.py).
 - Tag trees and packet headers: inclusion, zero bit-planes and lengths
   decoded from hand-built packet headers.
 - Inverse DWT: 5/3 integer lifting bit-exact on known signals, and 9/7
@@ -337,7 +337,7 @@ golden tests, which point at the stage that broke:
 The test suite needs no reference decoder at run time. Fixtures and their
 oracle snapshots are committed, and OpenJPEG or eccodes is needed only to
 regenerate a snapshot
-([development.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/development.md)).
+([development.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/development.md)).
 Each fixture records its provenance, the source file and the exact command that
 produced its oracle, so the corpus can be rebuilt.
 
@@ -371,12 +371,12 @@ A decoder parses bytes it did not produce, so malformed input is an ordinary
 case, not an edge case.
 
 This decoder is fuzzed with `cargo fuzz` (libFuzzer) in the detached
-[`fuzz/`](https://github.com/D0ubleD0uble/rust-j2k/tree/main/fuzz) workspace,
+[`fuzz/`](https://github.com/D0ubleD0uble/rust-j2k/tree/v0.6.0/fuzz) workspace,
 with thirteen targets: `decode`, `header`, `decode_partial`,
 `incremental_decode`, `header_split`, `window_crop` and `retry_ladder` over the
 public entry points, and `tile_body`, `tier1_block`, `ht_block`, `mq`,
 `jp2_boxes` and `icc_srgb` over single stages. See
-[`fuzz/README.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/main/fuzz/README.md)
+[`fuzz/README.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/fuzz/README.md)
 to run them. The CI smoke runs all thirteen on every push. The bar is no panics,
 no unbounded allocation and no infinite loops: every rejected input returns a
 typed `Error`. A malformed SIZ cannot steer the buffers into an overflowing or

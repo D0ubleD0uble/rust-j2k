@@ -23,7 +23,7 @@
 //! color order. [`read_header`] and [`read_header_with`] read the same header
 //! without decoding any tile data. Samples come out as coded by default;
 //! [`ColorOutput::Srgb`] converts sYCC and restricted ICC profiles to sRGB.
-//! The [feature scope](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/scope.md)
+//! The [feature scope](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/scope.md)
 //! maps what is decoded and what is not.
 //!
 //! # Pipeline
@@ -141,8 +141,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! [terms]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/README.md#what-a-jpeg-2000-file-holds
-//! [strict]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/openjpeg-departures.md#stricter-than-the-oracle-on-non-conforming-streams
+//! [terms]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/README.md#what-a-jpeg-2000-file-holds
+//! [strict]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/openjpeg-departures.md#stricter-than-the-oracle-on-non-conforming-streams
 //!
 //! With [`DecodeOptions::strict`] off, a codestream cut short, or one with
 //! bytes left after a tile's last packet, decodes to the image the data
@@ -179,7 +179,7 @@
 //! executor. Every public type is `Send` and `Sync`. There is no call to
 //! cancel a decode once it has started; to bound its time, see [Running a
 //! decode
-//! service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
+//! service](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/SECURITY.md#running-a-decode-service).
 //!
 //! # Limits
 //!
@@ -224,7 +224,7 @@
 //! [`WorkLimit`] and [`LimitDetail`] have more examples. Or lift all three
 //! limits for a file you trust.
 //!
-//! [retry-loop]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/README.md#large-files
+//! [retry-loop]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/README.md#large-files
 //!
 //! # Stability
 //!
@@ -236,7 +236,7 @@
 //! `Display` text and which fault is reported first can change in any
 //! release. A default limit can be raised in any release, and lowered only
 //! in a minor one or as a security fix.
-//! [What the API covers](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/stability.md)
+//! [What the API covers](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/stability.md)
 //! gives the full list.
 //!
 //! # Conformance
@@ -250,7 +250,7 @@
 //! needs more than one HT coding pass set, a Part 2 extension) is rejected with [`Error::Unsupported`],
 //! never half-decoded. GRIB2 §5.40 (`grid_jpeg`) payloads, the crate's original
 //! target, are raw codestreams and decode directly. The feature map is in
-//! [`docs/scope.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/scope.md).
+//! [`docs/scope.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/scope.md).
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -307,7 +307,7 @@ mod readme_examples {}
 /// into an [`Image`]: the reference-grid image area plus one [`Component`] per
 /// output channel, each on its own sample grid. For a raw codestream that is
 /// one per component of the `SIZ` marker, in `SIZ` order. [What a JPEG 2000
-/// file holds](https://github.com/D0ubleD0uble/rust-j2k/blob/main/README.md#what-a-jpeg-2000-file-holds)
+/// file holds](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/README.md#what-a-jpeg-2000-file-holds)
 /// explains the codestream's parts. A JP2 file can change the channels:
 /// its palette and channel definitions (below), and, through [`decode_with`],
 /// the sRGB output option.
@@ -431,9 +431,9 @@ mod readme_examples {}
 ///   with no option.
 /// - [`Error::Inconsistent`]: a bug in this decoder.
 ///
-/// [sample-limit]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-sample-limit
-/// [work-bound]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-tier-2-work-bound
-/// [tier1-bound]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-tier-1-work-bound
+/// [sample-limit]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#the-sample-limit
+/// [work-bound]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#the-tier-2-work-bound
+/// [tier1-bound]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#the-tier-1-work-bound
 pub fn decode(bytes: &[u8]) -> Result<Image> {
     decode_with(bytes, &DecodeOptions::default())
 }
@@ -835,7 +835,7 @@ pub enum ColorOutput {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
-    /// [outcomes]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/srgb-output.md#every-input-and-its-result
+    /// [outcomes]: https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/srgb-output.md#every-input-and-its-result
     Srgb,
 }
 
@@ -954,7 +954,7 @@ impl Default for DecodeOptions {
 ///   needs `Raised(3)` is refused under `Raised(2)`. Do not parse the
 ///   message; it is a diagnostic, not a stable format.
 ///
-/// [Running a decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service)
+/// [Running a decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/SECURITY.md#running-a-decode-service)
 /// says what to bound besides.
 ///
 /// The other guards also end in [`Error::Limit`], and no option raises them
@@ -1034,7 +1034,7 @@ pub enum WorkLimit {
 /// A file of up to 64 MiB is held to the limit's floor: samples that peak at
 /// about 2.7 GiB for a square tile and several GiB for a tall, narrow one, and
 /// at most about 6.4 GiB in all. Past 64 MiB the limit grows with the file (see
-/// [the sample limit](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-sample-limit)).
+/// [the sample limit](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#the-sample-limit)).
 ///
 /// To cap the samples a decode may hold, use
 /// [`AtMost(n)`](Self::AtMost): at most `n` samples, `4 * n` bytes of
@@ -1564,7 +1564,7 @@ impl DecodeOptions {
     /// [`LimitKind::TilePrecincts`], whose `retry_with` raises this option.
     /// Their bookkeeping is at most about a third of the output the same
     /// limit allows past 2^29 (see [code-blocks and precincts per
-    /// tile](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#code-blocks-and-precincts-per-tile)).
+    /// tile](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#code-blocks-and-precincts-per-tile)).
     ///
     /// `Raised(n)` allows `n` times the default for the same input: `n` times
     /// 2^29 samples up to 64 MiB, and `8 * n` samples per byte past it. So
@@ -1572,7 +1572,7 @@ impl DecodeOptions {
     /// names is the smallest that admits that file. `Unlimited` lifts the
     /// limit: the decode allocates what the header declares, 4 bytes per
     /// sample for the output, and about 1.35 to 3.2 times that in all at its
-    /// peak (see [the sample limit](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#the-sample-limit)), so a small hostile file can ask
+    /// peak (see [the sample limit](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/resource-bounds.md#the-sample-limit)), so a small hostile file can ask
     /// for many gigabytes. If
     /// the allocation fails the process aborts, as Rust's allocation
     /// failures do. Only an image too large for this target to
@@ -1584,7 +1584,7 @@ impl DecodeOptions {
     /// `Raised` and `Unlimited` cannot lift it. An image past it, and a tile
     /// past the code-block or precinct caps it sets, are refused as
     /// [`LimitKind::AddressSpace`], with no retry (see [32-bit
-    /// targets](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/stability.md#32-bit-targets)).
+    /// targets](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/stability.md#32-bit-targets)).
     ///
     /// [`read_header_with`] checks the sample count as the decode does. It
     /// checks the tile caps below only where the main header shows them (see
@@ -1601,7 +1601,7 @@ impl DecodeOptions {
     /// codestream codes. The code-blocks and precincts a tile may hold are
     /// set from `n`. A refusal under it gives no retry. What else to bound
     /// around a decode, with the memory and time figures, is in [Running a
-    /// decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
+    /// decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/SECURITY.md#running-a-decode-service).
     ///
     /// ```
     /// use rust_j2k::{DecodeOptions, Error, LimitKind, SampleLimit, decode_with};
@@ -1691,7 +1691,7 @@ impl DecodeOptions {
     /// reduction that is. [`IncrementalDecoder`] decodes such prefixes for
     /// you: each refine goes on from where the last one stopped reading
     /// packets. The packets it reads again are listed in
-    /// [`docs/incremental-decoding.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/incremental-decoding.md).
+    /// [`docs/incremental-decoding.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/incremental-decoding.md).
     ///
     /// ```
     /// use rust_j2k::{DecodeOptions, Error, decode_with, read_header};

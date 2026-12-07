@@ -33,8 +33,8 @@ limit in a patch release, and the CHANGELOG lists it.
 
 | Version | Supported |
 | --- | --- |
-| 0.5.x | Yes |
-| < 0.5 | No |
+| 0.6.x | Yes |
+| < 0.6 | No |
 
 ## What counts as a vulnerability
 
@@ -64,7 +64,7 @@ peak is its samples peaks at about 43 bytes per byte of input for a square
 tile and up to about 102 for a tile one sample wide: about 4.1 GiB and 9.6
 GiB for a 100 MB file, input included (scaled from measurements on smaller
 images; see the [`decode`
-docs](https://docs.rs/rust-j2k/latest/rust_j2k/fn.decode.html)). A file
+docs](https://docs.rs/rust-j2k/0.6.0/rust_j2k/fn.decode.html)). A file
 that spends its bytes on code-block segments peaks past 43 with square
 tiles too: a 96 MB file of one such tile after 39 tiles of samples peaked
 at about 77 bytes per byte. About 102 is the bound for any file, plus up to
@@ -164,7 +164,7 @@ allocate too much, but not corrupt memory. It has no runtime dependencies, Rust
 or C, so no third-party codec brings its own memory-safety bugs. And it is
 fuzzed: cargo-fuzz targets feed arbitrary bytes to the public functions and to
 each decoding stage, and CI runs a short fuzz session on every pull request.
-[fuzz/README.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/fuzz/README.md)
+[fuzz/README.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/fuzz/README.md)
 lists the targets.
 
 ## Running a decode service
