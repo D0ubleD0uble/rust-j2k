@@ -110,3 +110,28 @@ fn a_refusal_before_a_box_cut_inside_its_xlbox_is_held() {
     );
     assert!(replaceable::replaceable(&bytes, &options));
 }
+
+/// The same file with an `XLBox` of 0x0000_0001_0010_0000, cut 14 bytes
+/// into the box: its high half is nonzero, so it is 2^32 or more whatever
+/// follows, and OpenJPEG's walk after the codestream stops there for good.
+/// `header` gives the refusal, and `replaceable` finds no suffix that
+/// changes it (where it took the low half alone, it would).
+#[test]
+fn a_refusal_before_an_xlbox_of_2_32_or_more_is_given() {
+    let whole = xlbox_cut_after_the_codestream();
+    let at = whole.len() - 15;
+    let xlbox = 0x0000_0001_0010_0000u64.to_be_bytes();
+    let bytes = [&whole[..at + 8], &xlbox[..6]].concat();
+    let options = rust_j2k::DecodeOptions::default()
+        .with_resolution_reduction(19)
+        .with_strict(false);
+    let mut decoder = rust_j2k::IncrementalDecoder::new(options.clone()).expect("the options");
+    decoder.feed(&bytes);
+    let given = decoder.header();
+    assert!(
+        matches!(&given, Err(rust_j2k::Error::Limit(limit))
+            if limit.kind() == rust_j2k::LimitKind::AddressSpace && limit.retry_with().is_none()),
+        "{given:?}"
+    );
+    assert!(!replaceable::replaceable(&bytes, &options));
+}

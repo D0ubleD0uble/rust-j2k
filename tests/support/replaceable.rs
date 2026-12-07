@@ -49,14 +49,21 @@ fn codestream_start(bytes: &[u8]) -> Option<usize> {
     loop {
         let lbox = u32_at(bytes, at)?;
         let kind = bytes.get(at + 4..at + 8)?;
+        // OpenJPEG reads a `jp2c` box from its payload whatever its length,
+        // once the input holds its header.
+        if kind == b"jp2c" {
+            return Some(at + if lbox == 1 { 16 } else { 8 }).filter(|&start| start <= bytes.len());
+        }
         let (length, header) = match lbox {
             0 => (bytes.len() - at, 8),
-            1 => (u32_at(bytes, at + 12)?, 16),
+            // An `XLBox` of 2^32 or more runs past any input, as in
+            // `held::jp2c_payload`.
+            1 => match (u32_at(bytes, at + 8)?, u32_at(bytes, at + 12)?) {
+                (0, low) => (low, 16),
+                _ => return None,
+            },
             n => (n, 8),
         };
-        if kind == b"jp2c" {
-            return Some(at + header);
-        }
         if length < header {
             return None;
         }
