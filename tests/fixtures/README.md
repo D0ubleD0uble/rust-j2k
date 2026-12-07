@@ -962,6 +962,23 @@ tile-part instead. The check of a given error now leaves that stand-in
 `jp2_sycc_420_tiled.jp2`, so it has that fixture's provenance and
 license.
 
+`incremental/header_split_xlbox_after_codestream_address_space.seed` (260
+bytes, SHA-256
+`990a92043da33170d07164e072117a06edc60136fdacdf6c7d7ec5fe596e39c3`) is
+the input the CI fuzz smoke of `header_split` found on 2026-12-06 (#841),
+cut from 262 bytes by `cargo +nightly fuzz tmin header_split` (60 s). It
+holds control bytes `13 00 00 00 00 00 00 00 00 00 00 00` (reduction 19,
+strict off, the default limit, the whole image), then a JP2 file whose
+one tile of 2^32 - 1 by 2^32 - 1 holds more code-blocks than the target
+can address, closed by its `EOC`, then an `lcor` box of `LBox` 1 that the
+input ends inside, 5 bytes into its `XLBox`. `header` holds the
+`AddressSpace` refusal there, as a box after the `lcor` can still turn at
+fault, and `read_header_with` gives that fault first. The oracle's
+`replaceable` took a box of `LBox` 1 as ending the walk after the
+codestream and failed on it at 248 of 248 bytes; it now completes the
+`XLBox`. `tests/header_split_seeds.rs` builds a real such suffix on the
+same file. It was made by the fuzzer, so it has no license restriction.
+
 ### Retry ladder fixtures
 
 `retry_ladder/tile_precincts.j2k` (98 bytes, SHA-256
