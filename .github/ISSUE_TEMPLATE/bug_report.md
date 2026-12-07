@@ -1,20 +1,26 @@
 ---
 name: Bug report
-about: A codestream that fails to decode, a wrong sample value, or a panic
+about: A codestream that fails to decode, a wrong sample value, or a wrong error
 title: "[bug] "
 labels: bug
 ---
+
+<!--
+Panic, hang, or memory use past the limits on any input at the default limits?
+Do not file it here. Report it privately: open the repository's Security tab and
+choose "Report a vulnerability" (see SECURITY.md).
+-->
 
 ## What happened
 
 <!-- One sentence: what did you expect, and what did you see instead? -->
 
-## Codestream involved
+## The input
 
 <!--
 The single most useful thing for a decoder bug is the input itself. If you can
-share the codestream (a `.j2k` file, or the extracted GRIB2 §7 data section),
-please attach it or link to a public source. Otherwise, please describe it:
+share it (a `.j2k` or `.jp2` file, or the extracted GRIB2 section 7 data),
+please attach it or link to a public source. Otherwise, describe it:
 -->
 
 - Wavelet: <!-- 5/3 reversible (lossless) / 9/7 irreversible (lossy) / unknown -->
@@ -25,14 +31,22 @@ please attach it or link to a public source. Otherwise, please describe it:
 ## Error or wrong output
 
 <!--
-- For a decode failure: the `Error` value (e.g. `Unsupported("...")`,
-  `Codestream("...")`).
-- For a wrong value: the expected vs. actual sample(s) and how you obtained the
-  expected value (e.g. opj_decompress / eccodes output).
-- For a panic: the full backtrace (run with RUST_BACKTRACE=1).
+- For a decode failure: the `Error` variant and its message, such as
+  `Codestream`, `Incomplete`, `Unsupported` or `Limit`. If `error.is_strict_only()`
+  is true, say whether `with_strict(false)` decodes it. For `Error::Limit`, give
+  the limit it names and whether raising it (`LimitDetail::retry_with`) helped.
+- For a wrong value: the expected and actual samples, and how you got the
+  expected ones (for example opj_decompress or eccodes output).
+- For a partial decode: the `ReportEntry` values in `image.report`.
 -->
 
 ## Steps to reproduce
+
+<!--
+Which entry point? `decode`, `decode_with` (with which `DecodeOptions`, such as
+strict off, a region, or a raised `SampleLimit`), or `IncrementalDecoder`
+(the `feed` sizes, and whether it failed in `refine`, `header` or `finish`).
+-->
 
 ```rust
 let bytes = std::fs::read("…")?;
