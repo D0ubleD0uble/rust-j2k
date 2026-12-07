@@ -30,7 +30,7 @@ that the decoder reads (decision 4), and every profile Part 1 defines
 | 5/3 reversible and 9/7 irreversible forward DWT, 0 to 32 levels | the decoder's inverse is the property-test partner |
 | DC level shift, RCT and ICT on components 0 to 2 | on by default for 3 or more components of equal geometry, as in OpenJPEG |
 | Scalar quantization: none (5/3), derived and expounded (9/7) | |
-| Depth 1 to 38 bits as SIZ allows, while each band's bit-plane count `Mb` plus the maxshift `s` is at most 30 (P5.3 defines both) | 30 is this decoder's and OpenJPEG's cap (`MAX_BIT_PLANES`), not the standard's (37, B.10.6). At 2 guard bits: 27 bits lossless 5/3, 26 with the RCT; with maxshift 11, or 10 with the RCT (decision 10) |
+| Depth 1 to 31 bits unsigned and 1 to 32 signed, the range the `i32` of `Component::samples` holds (SIZ allows up to 38), while each band's bit-plane count `Mb` plus the maxshift `s` is at most 30 (P5.3 defines both) | The bit-plane cap of 30 is this decoder's and OpenJPEG's (`MAX_BIT_PLANES`), not the standard's (37, B.10.6). Unsigned 32-bit and depths past 32 bits need a wider sample type (see #303 on other sample types). At 2 guard bits: 27 bits lossless 5/3, 26 with the RCT; with maxshift 11, or 10 with the RCT (decision 10) |
 | MQ encoder and the three EBCOT passes | each pass's rate and distortion recorded for rate control |
 | All six code-block style bits | bypass, reset, restart, vertically causal, predictable termination, segmentation symbols |
 | Code-block sizes 4 to 1024 per side, area at most 4096 | the range `opj_compress -b` takes (measured: 1024×4, 4×1024, 128×32 and 32×128 round-trip losslessly, and 128×64 is refused) |

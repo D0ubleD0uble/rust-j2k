@@ -41,8 +41,7 @@ pub(crate) fn decode_metered(
     check_options(options)?;
     // A codestream opens with SOC; anything else that carries the signature
     // box's type is read as a JP2 file, so a damaged signature box is reported
-    // as a box fault. The rest falls to the codestream parser, which reports
-    // the missing SOC.
+    // as a box fault. `check_format_known` refuses the rest as not JPEG 2000.
     if !bytes.starts_with(&[0xFF, 0x4F]) && jp2::looks_like_jp2(bytes) {
         return decode_jp2(bytes, options, ledger);
     }

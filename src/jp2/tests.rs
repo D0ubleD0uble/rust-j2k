@@ -879,8 +879,8 @@ fn reject_matrix_maps_every_malformed_box_shape_to_its_typed_error() {
     }
 }
 
-/// Input with neither magic is still the codestream parser's to reject,
-/// once it holds a byte from 4 on that is not the signature box's type.
+/// Input with neither magic is refused as not JPEG 2000, a codestream
+/// error, once it holds a byte from 4 on that is not the signature box's type.
 #[test]
 fn input_with_neither_magic_is_a_codestream_error() {
     for bytes in [
