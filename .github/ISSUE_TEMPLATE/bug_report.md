@@ -6,7 +6,7 @@ labels: bug
 ---
 
 <!--
-Panic, hang, or memory use past the limits on any input at the default limits?
+A panic, a hang, or more memory than the limits allow, on any input?
 Do not file it here. Report it privately: open the repository's Security tab and
 choose "Report a vulnerability" (see SECURITY.md).
 -->
@@ -32,9 +32,10 @@ please attach it or link to a public source. Otherwise, describe it:
 
 <!--
 - For a decode failure: the `Error` variant and its message, such as
-  `Codestream`, `Incomplete`, `Unsupported` or `Limit`. If `error.is_strict_only()`
-  is true, say whether `with_strict(false)` decodes it. For `Error::Limit`, give
-  the limit it names and whether raising it (`LimitDetail::retry_with`) helped.
+  `Codestream`, `Incomplete`, `Unsupported` or `Limit`. If
+  `error.is_strict_only()` is true, say whether `with_strict(false)` decodes
+  it. For `Error::Limit`, give the limit it names and whether raising it
+  (`LimitDetail::retry_with`) helped.
 - For a wrong value: the expected and actual samples, and how you got the
   expected ones (for example opj_decompress or eccodes output).
 - For a partial decode: the `ReportEntry` values in `image.report`.
