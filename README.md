@@ -30,7 +30,7 @@ patch release. The minimum Rust version rises only in a minor release.
 Message text and which fault is reported first can change in any release.
 A default limit can be raised in any release, and lowered only in a minor
 one or as a security fix.
-[docs/stability.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/stability.md)
+[docs/stability.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/stability.md)
 lists what is covered and what is not.
 
 ## Decode a file
@@ -64,7 +64,7 @@ The values are the image's samples. Unsigned ones run from 0 to
 2^bit_depth − 1, and signed ones are centered on 0.
 
 To try it on a file, see the
-[examples](https://github.com/D0ubleD0uble/rust-j2k/tree/main/examples):
+[examples](https://github.com/D0ubleD0uble/rust-j2k/tree/v0.6.0/examples):
 `decode` writes a PGM or PPM, `info` prints a file's header, `thumbnail`
 decodes at a smaller size or a window, `stream` decodes a file fed in
 chunks, `untrusted` decodes a file from a source you don't trust, and
@@ -73,7 +73,7 @@ chunks, `untrusted` decodes a file from a source you don't trust, and
 To show a `.jp2` image, decode it with
 `DecodeOptions::default().with_color(ColorOutput::Srgb)` through `decode_with`,
 then scale each value to 8 bits; the [`ColorOutput::Srgb`
-docs](https://docs.rs/rust-j2k/latest/rust_j2k/enum.ColorOutput.html#variant.Srgb)
+docs](https://docs.rs/rust-j2k/0.6.0/rust_j2k/enum.ColorOutput.html#variant.Srgb)
 show how. Check `image.jp2` afterwards. If a profile couldn't be applied, the
 values come back as stored and `jp2.color` is still
 `ColorSpace::RestrictedIcc`.
@@ -132,7 +132,7 @@ starts no threads and does no I/O: you pass it the bytes. This holds for
 executor. Every public type is `Send` and `Sync`. There is no call to
 cancel a decode once it has started; to bound its time, see [Running a
 decode
-service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
+service](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/SECURITY.md#running-a-decode-service).
 
 ## What a JPEG 2000 file holds
 
@@ -178,7 +178,7 @@ The API docs use the standard's names for the parts of a codestream:
   "Part 1"): lossless and lossy compression, images cut into tiles, quality
   layers, every order the data can be stored in, and regions coded at higher
   quality.
-  [docs/scope.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/scope.md)
+  [docs/scope.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/scope.md)
   lists every feature.
 - It reads **HTJ2K** (ISO/IEC 15444-15, "Part 15"), the high-throughput
   variant, including files that mix HT and Part 1 code-blocks, and `.jph`
@@ -209,7 +209,7 @@ The API docs use the standard's names for the parts of a codestream:
 
 - It doesn't **encode**. It reads JPEG 2000 but can't write it. An encoder is
   planned
-  ([docs/roadmap.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/roadmap.md)).
+  ([docs/roadmap.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/roadmap.md)).
   To write JPEG 2000 today, use OpenJPEG's `opj_compress`.
 - It doesn't **give you display pixels**. You get each channel as its own
   `Vec<i32>` at the file's depth and in the file's color space, not 8-bit RGBA.
@@ -227,7 +227,7 @@ The API docs use the standard's names for the parts of a codestream:
   ICC profiles that work through a lookup table or through Lab, are refused with
   `Error::Unsupported` when you ask for sRGB. Decoding without the option still
   gives you the values as stored.
-  [docs/srgb-output.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/srgb-output.md#every-input-and-its-result)
+  [docs/srgb-output.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/srgb-output.md#every-input-and-its-result)
   lists every case.
 - It doesn't **read GRIB2 files**. You find the JPEG 2000 bytes in the message
   and turn the decoded numbers into physical values yourself (see
@@ -265,7 +265,7 @@ program. Those figures cover the one-shot decode functions;
 the packet walks it keeps, at most twice the image's samples plus twice the walk
 of the largest tile walked so far, plus up to twice the bytes fed and a table of
 24 bytes per tile index up to the highest seen, about 1.5 MiB for 65535 tiles
-(see [`docs/incremental-decoding.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/incremental-decoding.md)).
+(see [`docs/incremental-decoding.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/incremental-decoding.md)).
 
 `Error::Unsupported` usually means the file is valid JPEG 2000 that uses
 something from [What it doesn't do](#what-it-doesnt-do). `Error::Limit` means
@@ -295,7 +295,7 @@ fn check(bytes: &[u8]) {
 
 By default a damaged or cut-off file is an error, never a partial image. What
 is refused, and where this decoder is stricter than OpenJPEG, is in
-[docs/openjpeg-departures.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/openjpeg-departures.md#stricter-than-the-oracle-on-non-conforming-streams).
+[docs/openjpeg-departures.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/openjpeg-departures.md#stricter-than-the-oracle-on-non-conforming-streams).
 
 To decode what a cut-short codestream holds, as `opj_decompress -allow-partial`
 does, turn `strict` off. The codestream's header, everything before the first
@@ -332,7 +332,7 @@ it returns an image of what has come in so far (`Refined::Image`); otherwise
 it says why it waits (`Refined::Waiting`), such as for more bytes or for the
 rest of the main header. Each refine goes on from where
 the last one stopped reading packets;
-[docs/incremental-decoding.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/incremental-decoding.md)
+[docs/incremental-decoding.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/incremental-decoding.md)
 lists the packets it reads again. Each image `refine` returns is decoded with
 `strict` off and comes with a report of what is missing. `finish` decodes
 under the options you gave the decoder, so it is strict unless you turned
@@ -465,9 +465,9 @@ fn decode_raising_limits(bytes: &[u8]) -> Result<Image, Error> {
 
 For files from outside, don't retry: set `sample_limit` to
 `SampleLimit::AtMost(n)` and run each decode under a timeout (see [Running
-a decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service)).
+a decode service](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/SECURITY.md#running-a-decode-service)).
 The [`WorkLimit`
-docs](https://docs.rs/rust-j2k/latest/rust_j2k/enum.WorkLimit.html) say how
+docs](https://docs.rs/rust-j2k/0.6.0/rust_j2k/enum.WorkLimit.html) say how
 far to trust the factor.
 
 ## How it's checked
@@ -477,29 +477,29 @@ It decodes all 23 test codestreams of the JPEG 2000 conformance suite
 files within theirs, and its 41 HTJ2K codestreams and 20 JPH files within
 theirs. Lossless images, including GRIB2 grids written by eccodes, match
 OpenJPEG bit for bit. The details are in
-[docs/correctness.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/correctness.md),
+[docs/correctness.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/correctness.md),
 and the places where this decoder and OpenJPEG differ on purpose are in
-[docs/openjpeg-departures.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/openjpeg-departures.md).
+[docs/openjpeg-departures.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/openjpeg-departures.md).
 The test suite needs no external tools.
 
 The speed and memory of this decoder next to OpenJPEG, Grok, OpenJPH and
 hayro-jpeg2000 are in
-[docs/performance.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/performance.md).
+[docs/performance.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/performance.md).
 
 ## Contributing and security
 
 To contribute, start with
-[CONTRIBUTING.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/CONTRIBUTING.md).
 It has the workflow and the checks every pull request must pass. To report a
 crash, a hang or another vulnerability, see
-[SECURITY.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md).
+[SECURITY.md](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/SECURITY.md).
 
 ## License
 
 Dual-licensed under either of:
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/D0ubleD0uble/rust-j2k/blob/main/LICENSE-APACHE))
-- MIT license ([LICENSE-MIT](https://github.com/D0ubleD0uble/rust-j2k/blob/main/LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/LICENSE-MIT))
 
 at your option.
 

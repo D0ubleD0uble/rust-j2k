@@ -30,7 +30,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// not implement `PartialEq`: test the variant with `matches!`, and a limit
 /// by its [`LimitKind`]. Input that is not JPEG 2000 at all, plain text
 /// included, is [`Error::Codestream`]; empty input is [`Error::Incomplete`].
-/// [What the API covers](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/stability.md)
+/// [What the API covers](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/stability.md)
 /// says which of this can change between releases.
 ///
 /// The variant also says what to tell a user:
@@ -130,7 +130,7 @@ pub enum Error {
     Codestream(ErrorDetail),
     /// The input ends before the codestream's main header is whole, that is,
     /// before its first `SOT` marker (the start of the first
-    /// [tile-part](https://github.com/D0ubleD0uble/rust-j2k/blob/main/README.md#what-a-jpeg-2000-file-holds)) is complete. No top-level box or segment
+    /// [tile-part](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/README.md#what-a-jpeg-2000-file-holds)) is complete. No top-level box or segment
     /// the input holds in full was found damaged, so more bytes may still give
     /// a valid header. The boxes inside a superbox (such as `ihdr` in `jp2h`)
     /// are judged only once the superbox is whole, so a cut `jp2h` is this
