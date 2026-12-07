@@ -49,14 +49,21 @@ fn codestream_start(bytes: &[u8]) -> Option<usize> {
     loop {
         let lbox = u32_at(bytes, at)?;
         let kind = bytes.get(at + 4..at + 8)?;
+        // OpenJPEG reads a `jp2c` box from its payload whatever its length,
+        // once the input holds its header.
+        if kind == b"jp2c" {
+            return Some(at + if lbox == 1 { 16 } else { 8 }).filter(|&start| start <= bytes.len());
+        }
         let (length, header) = match lbox {
             0 => (bytes.len() - at, 8),
-            1 => (u32_at(bytes, at + 12)?, 16),
+            // An `XLBox` of 2^32 or more runs past any input, as in
+            // `held::jp2c_payload`.
+            1 => match (u32_at(bytes, at + 8)?, u32_at(bytes, at + 12)?) {
+                (0, low) => (low, 16),
+                _ => return None,
+            },
             n => (n, 8),
         };
-        if kind == b"jp2c" {
-            return Some(at + header);
-        }
         if length < header {
             return None;
         }
@@ -128,9 +135,12 @@ impl Completion {
 /// one more bytes take away: that suffix is not built
 /// ([`Completion::Skipped`]), and the input up to that box stands in for
 /// it.
+///
+/// A box of `LBox` 1 has its length in its `XLBox`, and OpenJPEG's walk
+/// reads on past it where that is under 2^32. Where the input ends inside
+/// the `XLBox`, the zeros complete it ([`least_xlbox`]).
 /// `None` where the walk reads no box past the input: it stopped at a
-/// `jp2c`, a box of length 1 (an `XLBox`), or a box shorter than its
-/// header.
+/// `jp2c`, an `XLBox` of 2^32 or more, or a box shorter than its header.
 fn after_codestream(prefix: &[u8], mut at: usize) -> Option<Completion> {
     loop {
         let rest = prefix.get(at..)?;
@@ -161,13 +171,19 @@ fn after_codestream(prefix: &[u8], mut at: usize) -> Option<Completion> {
             each.extend(after_codestream(&zeros, at));
             return Some(Completion::Each(each));
         }
-        if length < 8 {
+        let (length, header) = match length {
+            1 => (least_xlbox(rest)?, 16),
+            n => (n, 8),
+        };
+        if length < header {
             return None;
         }
         if rest.len() < length {
             if length - rest.len() > MOST_PADDING {
                 return Some(Completion::Far([&prefix[..at], &SHORT_COLR].concat()));
             }
+            // Where the input ends inside an `XLBox`, the zeros complete it
+            // as `length` too.
             let mut bytes = prefix.to_vec();
             bytes.resize(at + length, 0);
             bytes.extend(SHORT_COLR);
@@ -175,6 +191,26 @@ fn after_codestream(prefix: &[u8], mut at: usize) -> Option<Completion> {
         }
         at += length;
     }
+}
+
+/// The length of the box of `LBox` 1 at the start of `rest`, whose type the
+/// input holds: its `XLBox`, or, where the input ends inside that field,
+/// the least `XLBox` the bytes so far start, completed with zeros. `None`
+/// where OpenJPEG's walk stops there whatever follows: a nonzero byte in
+/// the high half makes it 2^32 or more (`held::walk_ends`).
+///
+/// A length under the 16 bytes of the header is a fault, at which the walk
+/// stops too ([`after_codestream`] gives `None`). Where the field is cut,
+/// that is the length of zeros, which [`changes`] tries as a suffix.
+fn least_xlbox(rest: &[u8]) -> Option<usize> {
+    let field = rest.get(8..rest.len().min(16)).unwrap_or_default();
+    let mut be = [0u8; 8];
+    be[..field.len()].copy_from_slice(field);
+    let least = u64::from_be_bytes(be);
+    if least >> 32 != 0 {
+        return None;
+    }
+    usize::try_from(least).ok()
 }
 
 /// The fewest bytes of an `SOT` segment and the start of its tile-part:
