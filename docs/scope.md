@@ -2,7 +2,7 @@
 
 This page lists the JPEG 2000 features, grouped by part of the standard, and
 says whether this decoder reads each one today. The
-[roadmap](https://github.com/D0ubleD0uble/rust-j2k/blob/v0.6.0/docs/roadmap.md)
+[roadmap](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/roadmap.md)
 says which features are planned. A file that needs a feature this decoder
 doesn't read is refused with `Error::Unsupported` rather than decoded wrongly.
 
