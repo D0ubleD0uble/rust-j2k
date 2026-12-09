@@ -13,19 +13,15 @@ slots: { default: 2, max: 3 }
 models: { default: sonnet, mechanical: haiku, complex: opus }
   # complex: new parsers of untrusted input (#160), colour math (#165),
   # anything touching tier1/tier2/dwt numerics, and every review.
-focus_themes: ["0.6.0: milestone '0.6.0 — decoder hardening'"]
-standing_orders:
-  - "Land #414 (pipeline module split out of src/lib.rs) before #413, #415 and #416; those three touch src/incremental.rs and src/tier2/resume.rs and serialize after it, in the order #415 -> #416 -> #413."
-  - "Keep one worker on #412 (HT decode speed, src/tier1/ht*) while it is open; it shares no files with the incremental chain."
-  - "#437, #439, #443 and #418 fill a free slot when their files don't overlap a running worker."
+focus_themes: ["0.7.0: milestone '0.7.0 — Part 1 encoder'"]
+standing_orders: []
 
 labels: { decision: needs-decision, judgement: needs-judgement }
 hotspots:
-  - "src/lib.rs, src/pipeline.rs and DecodeOptions (public API; #414 then #413 serialize here)"
-  - "src/incremental.rs and src/tier2/resume.rs (#413, #415, #416 serialize here)"
-  - "src/tier1/** while #412 lands"
+  - "src/lib.rs, src/pipeline.rs and DecodeOptions (public API)"
+  - "src/incremental.rs and src/tier2/resume.rs"
   - "tests/support/mod.rs (Expected schema) and tests/fixtures/conformance/regenerate.py"
-  - "fuzz/Cargo.toml and fuzz/fuzz_targets/ (one worker adding targets at a time; #439)"
+  - "fuzz/Cargo.toml and fuzz/fuzz_targets/ (one worker adding targets at a time)"
 owner_only_edits:
   - ".github/** (CI workflows, dependabot, templates)"
   - ".pre-commit-config.yaml, deny.toml, codecov.yml"
