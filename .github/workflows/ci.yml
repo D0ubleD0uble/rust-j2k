@@ -85,6 +85,28 @@ jobs:
         with:
           command: check
 
+  # 0.6 froze the public API (docs/stability.md). This compares the PR with the
+  # newest release on crates.io, so a breaking change fails here instead of at
+  # the next release's readiness check. A break planned for the next minor
+  # release keeps failing until the release PR bumps the version: say so in
+  # the PR and list it in the CHANGELOG. Moved Error/Waiting/ReportEntry
+  # mappings are invisible to it; the one-test-per-reject rule covers those.
+  semver:
+    name: semver
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
+        with:
+          tool: cargo-semver-checks
+      # No feature flag: semver-checks checks every feature except the
+      # `_`-prefixed ones (so `__fuzz` is left out and `encode` is checked).
+      - run: cargo semver-checks check-release
+
   package-hygiene:
     name: package hygiene
     runs-on: ubuntu-latest
