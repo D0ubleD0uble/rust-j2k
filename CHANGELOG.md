@@ -10,12 +10,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `DecodeOptions::with_cancel` takes a `CancelToken`, and `cancel` on any
   clone of the token stops a running decode from another thread. The decode
-  returns the new `Error::Canceled`, which is not strict-only. It checks the
+  returns the new `Error::Canceled`, whose `ErrorDetail` message says where
+  it stopped (before which tile, in which tile's packets, before which
+  band's code-block or which component's inverse wavelet). It is not
+  strict-only. It checks the
   token before it reads the input, before each tile, packet and code-block,
   and before each component's inverse wavelet; a decode with no token does
   not check. `DecodeOptions::cancel_token` reads the token back.
-  `IncrementalDecoder::refine` and `finish` return `Canceled` too, on every
-  call once the token is canceled. `Error` is `#[non_exhaustive]`, so a
+  `IncrementalDecoder::refine` and `finish` return `Canceled` too, and a
+  decoder whose token is canceled stays so: make a new one with a new token. `Error` is `#[non_exhaustive]`, so a
   `match` with a `_` arm needs no change (#850).
 
 ## [0.6.0] - 2026-12-07

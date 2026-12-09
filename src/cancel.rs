@@ -153,7 +153,7 @@ pub(crate) mod trip {
     thread_local! {
         /// The site whose check acts as canceled on this thread.
         static TRIP: Cell<Option<Site>> = const { Cell::new(None) };
-        /// How many checks at that site have passed.
+        /// How many checks at that site have been made.
         static PASSED: Cell<u64> = const { Cell::new(0) };
         /// How many checks at that site pass before it trips.
         static AFTER: Cell<u64> = const { Cell::new(0) };
@@ -168,7 +168,8 @@ pub(crate) mod trip {
         PASSED.with(|p| p.set(0));
     }
 
-    /// Stop tripping a site, and give how many checks passed there.
+    /// Stop tripping a site, and give how many checks were made there,
+    /// the ones that tripped included.
     pub(crate) fn clear() -> u64 {
         TRIP.with(|t| t.set(None));
         PASSED.with(Cell::get)
@@ -179,11 +180,8 @@ pub(crate) mod trip {
             return false;
         }
         let passed = PASSED.with(Cell::get);
-        if passed < AFTER.with(Cell::get) {
-            PASSED.with(|p| p.set(passed + 1));
-            return false;
-        }
-        true
+        PASSED.with(|p| p.set(passed.saturating_add(1)));
+        passed >= AFTER.with(Cell::get)
     }
 }
 
@@ -424,5 +422,61 @@ mod tests {
         let refined = counting();
         clear();
         assert!(matches!(refined, Err(Error::Canceled(_))), "{refined:?}");
+    }
+
+    /// A kept walk over a sparse `POC` sequence charges the packets it
+    /// skips as emitted before only once its step over the data ends. A
+    /// cancel in its last packet, under packet bounds from 1 visit to the
+    /// whole walk's (sampled), is canceled wherever the walk reaches it,
+    /// and never refused for work at it.
+    #[test]
+    fn a_cancel_in_a_kept_sparse_poc_walk_is_canceled_under_every_bound() {
+        use crate::tier2::resume::{Repeats, Walks};
+        use crate::tier2::{Meter, Refused};
+
+        let bytes = fixture("work_bound/pocdup_4x4_1024_31.j2k");
+        let parsed = crate::codestream::parse_header(&bytes).unwrap();
+        let cs = crate::codestream::parse_tiles_with(&bytes, parsed, false).unwrap();
+        let header = cs.tile_header(0).unwrap();
+        let tile = &cs.tiles[0];
+        // A bitmap of no visits makes every walk of the sequence sparse.
+        let walk = |visits: u64| {
+            let meter = Meter::new(visits).watching(Some(CancelToken::new()));
+            let walked = Walks::default().walk(
+                &header,
+                tile,
+                &meter,
+                0,
+                0,
+                None,
+                u64::MAX / 4,
+                u64::MAX / 4,
+                &Repeats::default(),
+            );
+            (walked.map(|_| ()), meter.spent())
+        };
+        trip_at(Site::Packet, u64::MAX);
+        let (walked, spent) = walk(u64::MAX / 2);
+        let checks = clear();
+        assert!(walked.is_ok() && checks > 1, "{checks}");
+        // Cancel at the last packet, under bounds up to the whole walk's
+        // visits, about 2000 of them.
+        let mut short = 0;
+        for visits in (1..=spent).step_by((spent / 2000).max(1) as usize) {
+            trip_at(Site::Packet, checks - 1);
+            let (walked, _) = walk(visits);
+            // Whether the check that trips was made.
+            let reached = clear() == checks;
+            match walked {
+                Err(Refused::Other(Error::Canceled(_))) => {
+                    assert!(reached, "{visits}");
+                    short += u64::from(visits < spent);
+                }
+                Err(Refused::Work(_)) => assert!(!reached, "{visits}: refused at the cancel"),
+                other => panic!("{visits}: {other:?}"),
+            }
+        }
+        // Some bounds reach the cancel and are short of the whole charge.
+        assert!(short > 0, "no bound short of {spent} reaches the cancel");
     }
 }

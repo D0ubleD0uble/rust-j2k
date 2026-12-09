@@ -78,7 +78,8 @@ hidden `__fuzz` feature is not covered (see "What is not covered").
   gives it, and it is never strict-only. A decode whose token is canceled
   before it starts gives it before it reads the input. Once a decode has
   started, a fault it meets before its next check wins. Where the decode
-  checks the token, and so how soon it stops, can change in any release.
+  checks the token, and so how soon it stops, can change in any release, and
+  so can the message of its `ErrorDetail`, which says where it stopped.
 - **Which errors are strict-only.** `Error::is_strict_only` is true only
   for an error that a decode with `strict` off reads past. The report of
   such a decode lists what the damage costs the image it returns, which can
