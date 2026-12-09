@@ -160,10 +160,10 @@ of input in memory). It is about 1.35 times for one square tile of one
 component (see the table in `src/samples.rs`), so at the 2^29 floor a square
 tile peaks at about 2.7 GiB, plus the input: 2.9 GiB measured in the last row
 above. A tall, narrow tile peaks
-higher: about 1.5 to 1.7 times when it is 8 to 1024 samples wide, and about
-2.6 times when it is one sample wide (at 2^24 samples, 3 levels). The
-multiple grows with the wavelet levels, as the code-blocks' fixed overhead
-is a larger share of it: 2.7 at 5 levels and 3.2 at 8.
+about as a square one does down to 8 samples wide, and higher below that, as
+the code-blocks' fixed overhead is a larger share of it: on the empty-data
+files at 2^24 samples, about 1.2 to 1.3 times when it is two samples wide and
+1.4 to 1.55 times when it is one sample wide, from 3 to 8 wavelet levels.
 While a palette expands the peak is about twice the output. Tests:
 `tests/sample_limit.rs` and `tests/sample_limit_alloc.rs`.
 

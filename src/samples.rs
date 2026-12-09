@@ -30,39 +30,39 @@
 //! The decode's peak memory is above the output's size. Measured peak resident
 //! memory at 2^26 samples (release build, Linux, glibc), for the empty-data
 //! files that `scripts/gen-peak-memory-shapes.py` writes and, for one tile, for
-//! an 8192 x 8192 image coded by `opj_compress` (lossless, and `-I -r 20`):
+//! an 8192 x 8192 image coded by `opj_compress` (lossless, and `-I -r 20`).
+//! The narrow one-tile files are the same as the script's one-tile file at
+//! other shapes, with 5 levels. The empty-data figures are those of
+//! `tools/perf`'s `perf-decode`, which decodes the file and writes nothing:
 //!
 //! | Shape                           | Empty data | Coded data |
 //! |---------------------------------|------------|------------|
-//! | 1 component, one tile, 9/7      | ~340 MiB   | ~347 MiB   |
-//! | 1 component, one tile, 5/3      | ~260 MiB   | ~351 MiB   |
-//! | 3 components, 9/7 with MCT      | ~316 MiB   |            |
+//! | 1 component, one tile, 9/7      | ~259 MiB   | ~347 MiB   |
+//! | 1 component, one tile, 5/3      | ~259 MiB   | ~351 MiB   |
+//! | 3 components, 9/7 with MCT      | ~289 MiB   |            |
 //! | palette to 3 columns            | ~344 MiB   |            |
 //! | sYCC 4:2:0 to sRGB              | ~395 MiB   |            |
-//! | one tile 1024 x 65536, 9/7      | ~390 MiB   |            |
-//! | one tile 64 x 2^20, 9/7         | ~409 MiB   |            |
-//! | one tile 16 x 2^22, 9/7         | ~409 MiB   |            |
-//! | one tile 8 x 2^23, 9/7          | ~429 MiB   |            |
-//! | one tile 8 x 2^23, 5/3          | ~333 MiB   |            |
+//! | one tile 1024 x 65536, 9/7      | ~259 MiB   |            |
+//! | one tile 64 x 2^20, 9/7         | ~261 MiB   |            |
+//! | one tile 16 x 2^22, 9/7         | ~265 MiB   |            |
+//! | one tile 8 x 2^23, 9/7          | ~274 MiB   |            |
+//! | one tile 8 x 2^23, 5/3          | ~274 MiB   |            |
 //!
 //! For a single tile the peak comes at the finest wavelet level, which holds
 //! that level's subbands while it builds the merged grid. Those buffers come
 //! to 1.25 times the output, as fresh zeroed memory is mapped only as it is
 //! written; the rest of the process adds about 0.1 times, so a square tile
-//! peaks at about 1.35 times the output. The empty 5/3 file is lower only
-//! because its subbands are never written.
+//! peaks at about 1.35 times the output. The empty-data files peak lower
+//! because their subbands are never written.
 //!
-//! A tall, narrow tile peaks higher: about 1.5 to 1.7 times the output for the
-//! 9/7 tiles 8 to 1024 samples wide above. Narrower than 16 samples, the
-//! wavelet's column pass takes one column at a time through a buffer as tall
-//! as the tile, and that buffer is a larger share of the tile the narrower it
-//! is. At 2^24 samples (64 MiB of output), 3 wavelet levels and 64 x 64
-//! code-blocks, a 9/7 tile 2 samples wide peaks at about 120 MiB (1.9 times)
-//! and one 1 sample wide at about 165 MiB (2.6 times). More levels add
-//! code-blocks, and their fixed overhead is a larger share of a small image:
-//! at 5 levels the same tiles peak at about 2.1 and 2.7 times, and at 8 levels
-//! the 1-wide tile at about 3.2 times. The 8- to 1024-wide figures in the
-//! table are at 5 levels. The coded-data figures include
+//! A tall, narrow tile peaks about as a square one does down to 8 samples
+//! wide: the 8- to 1024-wide tiles above are within 6% of the square one.
+//! Narrower tiles peak higher, because the code-blocks' fixed overhead is a
+//! larger share of a small image. At 2^24 samples (64 MiB of output) and
+//! 64 x 64 code-blocks, on empty data, a tile 2 samples wide peaks at about
+//! 77 MiB (1.2 times) at 3 wavelet levels and 82 MiB (1.3 times) at 5, and one
+//! 1 sample wide at about 89 MiB (1.4 times) at 3 levels and 99 MiB (1.55
+//! times) at 5 or 8. The coded-data figures include
 //! the caller's input bytes, so they grow with the file: a 38 MB lossless
 //! 8192 x 8192 file peaks at about 380 MiB. The ratios carry over to the
 //! 2^29 floor, about 2.7 GiB for one component in one tile: a 23170 x 23170

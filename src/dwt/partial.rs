@@ -33,7 +33,7 @@
 
 use std::ops::Range;
 
-use super::{Irreversible97, LANES, Reversible53, Synthesis, interleave};
+use super::{Irreversible97, Reversible53, Synthesis, interleave};
 use crate::codestream::markers::{Rect, Transform};
 use crate::pipeline::{Band, Bands, DetailBands, Samples, SubbandCoeffs};
 use crate::tier2::{BandKind, CodeBlock, ComponentCoded};
@@ -426,68 +426,24 @@ fn merge_window<S: Synthesis>(
         interleave(line, even, odd);
     }
 
-    // The columns needed, each lifted over the span's rows, in batches of
-    // `LANES`, then the rest one at a time.
+    // The columns needed, each lifted over the span's rows in place, a whole
+    // row at a time, then the rows needed of them copied out. The run starts
+    // at row `span_y.start`, so its parity is that row's.
     let run_y = (cas_y + span_y.start) & 1;
     let first = columns.start - span_x.start;
     let top = rows.start - span_y.start;
     let count = columns.len();
-    let full = count - count % LANES;
-    let pass = Pass {
-        grid: &grid,
-        width,
-        top,
-        out_width: count,
-        cas: run_y,
-    };
-    if full > 0 {
-        let mut buf = vec![[S::Sample::default(); LANES]; height];
-        for at in (0..full).step_by(LANES) {
-            pass.columns::<S, LANES>(first + at, at, &mut buf, &mut out);
-        }
-    }
-    if full < count {
-        let mut buf = vec![[S::Sample::default(); 1]; height];
-        for at in full..count {
-            pass.columns::<S, 1>(first + at, at, &mut buf, &mut out);
-        }
+    S::inverse_rows(&mut grid, width, first..first + count, run_y);
+    for (dst, src) in out
+        .chunks_exact_mut(count)
+        .zip(grid.chunks_exact(width).skip(top))
+    {
+        dst.copy_from_slice(&src[first..first + count]);
     }
     Region {
         columns,
         rows,
         data: out,
-    }
-}
-
-/// The column pass of [`merge_window`]: the row-lifted span `grid`, `width`
-/// wide, and where its columns go in the output, which keeps the rows from
-/// `top` on, `out_width` wide.
-struct Pass<'a, T> {
-    grid: &'a [T],
-    width: usize,
-    top: usize,
-    out_width: usize,
-    cas: usize,
-}
-
-impl<T: Copy> Pass<'_, T> {
-    /// Lift the `L` columns of the grid from `column` down the span, with
-    /// the parity of its first row, and write the rows kept to the output's
-    /// columns from `at`.
-    fn columns<S: Synthesis<Sample = T>, const L: usize>(
-        &self,
-        column: usize,
-        at: usize,
-        buf: &mut [[T; L]],
-        out: &mut [T],
-    ) {
-        for (lanes, src) in buf.iter_mut().zip(self.grid.chunks_exact(self.width)) {
-            lanes.copy_from_slice(&src[column..column + L]);
-        }
-        S::inverse(buf, self.cas);
-        for (dst, lanes) in out.chunks_exact_mut(self.out_width).zip(&buf[self.top..]) {
-            dst[at..at + L].copy_from_slice(lanes);
-        }
     }
 }
 
