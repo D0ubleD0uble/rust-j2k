@@ -176,9 +176,16 @@
 //! for [`decode`], [`decode_with`], [`read_header`], [`read_header_with`] and
 //! the [`IncrementalDecoder`] methods. In async code, call them from
 //! `spawn_blocking` or on a thread pool of your own, so they do not stall the
-//! executor. Every public type is `Send` and `Sync`. There is no call to
-//! cancel a decode once it has started; to bound its time, see [Running a
-//! decode
+//! executor. Every public type is `Send` and `Sync`.
+//!
+//! To stop a decode that has started, set a [`CancelToken`] on its options
+//! with [`DecodeOptions::with_cancel`] and call
+//! [`cancel`](CancelToken::cancel) on a clone of it from another thread or
+//! task. The decode stops at its next check and returns [`Error::Canceled`]
+//! ([`CancelToken`] lists the checks). Dropping the future that awaits
+//! a `spawn_blocking` decode does not stop it; cancel its token as well. A
+//! timeout is a timer that cancels the token. To bound time in a service, see
+//! [Running a decode
 //! service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
 //!
 //! # Limits

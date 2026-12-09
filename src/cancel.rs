@@ -11,12 +11,20 @@ use crate::{Error, Result};
 /// Give a clone to [`DecodeOptions::with_cancel`](crate::DecodeOptions::with_cancel)
 /// and keep one. [`cancel`](Self::cancel) sets the flag; every clone shares
 /// it. A decode under those options checks it as it goes and returns
-/// [`Error::Canceled`] once it is set: before it starts, before each tile,
-/// as it reads each packet, before each code-block it decodes, and before
-/// the inverse wavelet of each component. So it stops within about one
-/// code-block's decode, or one component's inverse wavelet, of the call.
+/// [`Error::Canceled`] once it is set: before it reads the input, before
+/// each tile, as it reads each packet, before each code-block it decodes,
+/// and before the inverse wavelet of each component. Between two checks it
+/// runs at most one code-block's decode, the inverse wavelet of one
+/// component of one tile, or the steps that end a tile or the image (the
+/// color transform, placing the samples, and for a JP2 file the palette and
+/// color conversion). The wavelet and those steps take longer the larger the
+/// tile or the image. On a 2048 x 2048 file of 128 x 128 tiles, a decode
+/// stopped within a millisecond of the call.
+///
 /// The flag stays set: a decode started later under the same token is
-/// canceled before it reads a tile. Make a new token for the next decode.
+/// canceled before it reads the input. Make a new token for each decode you
+/// may want to cancel on its own. The check is a relaxed atomic load, and a
+/// decode with no token does not make it.
 ///
 /// A timeout is a token that a timer thread cancels:
 ///

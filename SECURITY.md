@@ -233,9 +233,14 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
      shows them, and a tile-part header, or a tile past its step budget, can
      take a tile over a cap (the exceptions are listed on
      `read_header_with`). Keep the limits on the decode.
-3. **Run each decode under a wall-clock timeout,** in its own process, or
-   in a thread you can afford to leave running. The library has no deadline
-   or cancel call, and a thread cannot be stopped from outside. The work
+3. **Run each decode under a wall-clock timeout.** Give each decode its own
+   `CancelToken` (`DecodeOptions::with_cancel`) and cancel it from a timer
+   when the time is up. The decode then returns `Error::Canceled`, usually
+   within a millisecond: it checks the token before each tile, packet and
+   code-block and before the inverse wavelet of each tile-component, so the
+   longest stretch between checks is one of those steps (see `CancelToken`).
+   The library has no deadline of its own. For a hard stop that does not
+   depend on those checks, run the decode in its own process. The work
    bounds make the time finite and let it grow with the input. Measured: a
    228,378-byte codestream built to spend 97% of the code-block work bound
    decodes at the defaults in 26 to 27 s on one core in a release build.

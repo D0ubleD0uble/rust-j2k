@@ -268,7 +268,8 @@ impl IncrementalDecoder {
     }
 
     /// Append `bytes` to the input. This only copies them; the decoding is
-    /// done by [`refine`](Self::refine) and [`finish`](Self::finish).
+    /// done by [`refine`](Self::refine) and [`finish`](Self::finish), so a
+    /// [`CancelToken`](crate::CancelToken) does not stop it.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
@@ -725,7 +726,14 @@ impl IncrementalDecoder {
     ///
     /// Any error is the one `decode_with` gives on those bytes, and more
     /// bytes will not clear it: each later call returns it again, until a
-    /// change of options. A refusal by a bound only the refines have can
+    /// change of options.
+    ///
+    /// [`Error::Canceled`] says nothing about the bytes: the options'
+    /// [`CancelToken`](crate::CancelToken) stopped the decode. A token stays
+    /// canceled, so from then on every `refine` and `finish` returns
+    /// `Canceled`, also after more bytes are fed. The decoder is spent; to
+    /// go on, feed [`into_bytes`](Self::into_bytes) to a new decoder with a
+    /// new token. A refusal by a bound only the refines have can
     /// stand in for an error that block decoding, the wavelet or assembly
     /// would meet in a tile the refine did not decode: the refine waits
     /// where `decode_with` fails, and `finish` reports that error. Those
