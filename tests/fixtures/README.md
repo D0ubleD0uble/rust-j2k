@@ -1213,6 +1213,34 @@ chroma on an area smaller than the image, so the `header` target must
 decode that tile alone as coded for the excuse to hold. `opj_decompress`
 2.5.0 decodes it (exit 0, 8400 x 4608). It has no license restriction.
 
+### Encoder snapshots
+
+`encode/` holds the snapshots the encoder tests (`tests/encode_*.rs`, built
+only with `--features encode`) grade against. No image is committed: the
+inputs are seeded synthetic images (`tests/support/synth_image.rs`), the
+committed `*_lossless.j2k` and GRIB2 codestreams decoded by this decoder,
+and the 78 ISO/IEC 15444-4 reference images. The case list is
+`tests/support/encode_sweep.rs`. `Cargo.toml` leaves `encode/` out of the
+package, since its rows are figures measured on the conformance references.
+
+Each script gets its cases from the sweep, by running an ignored dump test
+(`cargo test --features encode --test encode_parity -- --ignored --exact
+dump_parity_cases`, with `RUST_J2K_ENCODE_DUMP` naming a scratch directory),
+so the scripts hold no case list of their own. Each file records the
+OpenJPEG version and the command that wrote it.
+
+| File | Written by | Rows |
+| ---- | ---------- | ---- |
+| `encode/parity.json` | `python3 scripts/gen-encoder-parity.py`, OpenJPEG 2.5.0 | one per parity case: the target bytes; `opj_compress`'s arguments and size, and per layer the PSNR, MSE and PAE of `opj_decompress`'s decode against the source; the same and a SHA-256 for this encoder once it encodes the case (`null` until then) |
+| `encode/crossdecode.json` | `python3 scripts/gen-encoder-crossdecode.py`, OpenJPEG 2.5.0 | one per round-trip case: `null` until this encoder encodes the case, then the SHA-256 of its codestream, `plane_hash` of each component `opj_decompress` decodes, and that decode's PAE against the source |
+
+The parity inputs are those `opj_compress` reads exactly from its raw format
+(no sub-sampling, one depth and sign, at most 16 bits) with at least 2^16
+pixels and both sides at least 32. Before taking figures the parity script
+encodes each input losslessly with `opj_compress` and checks that
+`opj_decompress` gives it back exactly. Rerun a script whenever the sweep, the
+generator or the encoder's output changes; the tests name the script to run.
+
 ### Regenerating the corpus
 
 The oracle toolchain (`scripts/install-oracle-tools.sh`; eccodes + OpenJPEG) and

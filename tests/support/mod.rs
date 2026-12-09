@@ -21,6 +21,10 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "encode")]
+pub mod encode;
+#[cfg(feature = "encode")]
+pub mod encode_sweep;
 pub mod ht;
 pub mod inconsistent;
 pub mod jp2;
@@ -28,6 +32,8 @@ pub mod part4;
 pub mod pgx;
 pub mod skip;
 pub mod synth;
+#[cfg(feature = "encode")]
+pub mod synth_image;
 
 use std::fmt;
 use std::panic;

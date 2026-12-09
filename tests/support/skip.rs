@@ -1,8 +1,9 @@
 //! Skipping a test whose fixture the published package leaves out.
 //!
-//! `Cargo.toml` excludes `tests/fixtures/conformance/`, `jp2_real/`, `bench/`
-//! and `openjph/` from the package: the conformance files are licensed for
-//! conformance testing only, and the others are large. A test that reads one
+//! `Cargo.toml` excludes `tests/fixtures/conformance/`, `jp2_real/`, `bench/`,
+//! `openjph/` and `encode/` from the package: the conformance files are
+//! licensed for conformance testing only, the encoder snapshots hold figures
+//! measured on them, and the others are large. A test that reads one
 //! calls [`excluded`] first and returns when it is `true`.
 //!
 //! The test skips only when [`MARKER`] is missing and the crate directory is
@@ -31,7 +32,7 @@ const MARKER: &str = "tests/fixtures/REPO_ONLY";
 
 /// The directories under `tests/fixtures/` that `Cargo.toml` excludes from the
 /// package. A test in `src/lib.rs` checks this list against `exclude`.
-pub const EXCLUDED_DIRS: [&str; 4] = ["conformance/", "jp2_real/", "bench/", "openjph/"];
+pub const EXCLUDED_DIRS: [&str; 5] = ["conformance/", "jp2_real/", "bench/", "openjph/", "encode/"];
 
 /// `true` when this is the published package, which has no excluded fixtures.
 /// The caller then returns. Says on stderr which test was skipped.
