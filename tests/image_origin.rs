@@ -220,6 +220,27 @@ fn sycc_origin_on_the_reduced_grid() {
     );
 }
 
+/// A JP2 palette over a sub-sampled component keeps the components on the
+/// origin's grid, as coded and as sRGB.
+#[test]
+fn palette_channels_follow_the_origin() {
+    for name in [
+        "jp2_palette_subsampled_big_first",
+        "jp2_palette_subsampled_small_first",
+        "jp2_cdef_palette",
+    ] {
+        let bytes = read(fixtures().join(format!("{name}.jp2")));
+        let origin = siz_origin(&bytes);
+        decode_at(&bytes, &DecodeOptions::default(), origin, name);
+        decode_at(
+            &bytes,
+            &DecodeOptions::default().with_color(ColorOutput::Srgb),
+            origin,
+            &format!("{name} as sRGB"),
+        );
+    }
+}
+
 /// A window's origin is its top-left corner, cut to the image area, then
 /// reduced like the image's. `offset_subsampled_lossless.j2k` has origin
 /// (5, 3) and sub-sampled components.

@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Image::x_offset` and `Image::y_offset` give the image area's top-left
+  corner, on the same grid as `width` and `height`, so
+  `x_offset..x_offset + width` is the image area. A whole decode gives
+  `SIZ`'s `XOsiz` and `YOsiz` (the corner of `Header::image_area`), a
+  resolution reduction of `r` levels gives `ceil(XOsiz / 2^r)`, and a window
+  or tile decode gives that area's corner. Each component's size follows
+  from them: `ceil(x1 / dx) - ceil(x0 / dx)`. `Image::new` sets both to 0
+  (#254).
+
 ## [0.6.0] - 2026-12-07
 
 ### Migrating from 0.5
