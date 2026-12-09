@@ -7,10 +7,13 @@
 //! top-left corner, reduced the same way. Either way
 //! `x_offset..x_offset + width` is the image area, so each component's size
 //! follows from the origin and size alone (ISO/IEC 15444-1 B.2):
-//! `ceil(x1 / dx) - ceil(x0 / dx)`.
+//! `ceil(x1 / dx) - ceil(x0 / dx)` with `x0 = x_offset` and
+//! `x1 = x_offset + width`.
 //!
-//! The expected origins of the named fixtures are as `opj_dump -i` prints
-//! them (`x0`, `y0`).
+//! The whole-decode origins of the named fixtures are as `opj_dump -i` prints
+//! them (`x0`, `y0`). Under a reduction or a window OpenJPEG reports another
+//! origin (see `docs/openjpeg-departures.md`, "The image origin under a
+//! reduction"), so the reduced values here follow B.5, not OpenJPEG.
 
 mod support;
 

@@ -14,8 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `SIZ`'s `XOsiz` and `YOsiz` (the corner of `Header::image_area`), a
   resolution reduction of `r` levels gives `ceil(XOsiz / 2^r)`, and a window
   or tile decode gives that area's corner. Each component's size follows
-  from them: `ceil(x1 / dx) - ceil(x0 / dx)`. `Image::new` sets both to 0
-  (#254).
+  from them: `ceil((x_offset + width) / dx) - ceil(x_offset / dx)`.
+  `Image::new` sets both to 0. `Image`'s `PartialEq` and `Debug` include the
+  origin, so to compare a decode with an image built by `Image::new`, set
+  `x_offset` and `y_offset` on the expected image (#254).
 
 ## [0.6.0] - 2026-12-07
 

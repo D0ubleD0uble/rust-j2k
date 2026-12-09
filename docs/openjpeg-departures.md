@@ -67,6 +67,7 @@ refusal under `ColorOutput::Srgb`).
 | [Some of the components, under the color transform](#some-of-the-components-under-the-color-transform) | applies the transform; OpenJPEG skips it under `-c` | 1 |
 | [sRGB from sub-sampled sYCC in a window](#srgb-from-sub-sampled-sycc-in-a-window) | refuses; OpenJPEG converts the window on its own | 3 |
 | [Streams `opj_compress` writes that OpenJPEG then decodes wrong](#streams-opj_compress-writes-that-openjpeg-then-decodes-wrong) | refuses `-TP` with mixed sub-sampling and a stream of over 255 tile-parts; OpenJPEG returns a wrong image | 3 |
+| [The image origin under a reduction](#the-image-origin-under-a-reduction) | reports the origin on the reduced grid; OpenJPEG at full resolution | 1 |
 
 None of the box entries changes the samples.
 
@@ -2240,3 +2241,26 @@ the `TPsot == TNsot` correction"). With
 is ("tile 0 tile-part index is 0, but 256 of its tile-parts have been read").
 So the strict-off decode returns no image for this file, where for the
 mixed sub-sampling file it returns OpenJPEG's.
+
+## The image origin under a reduction
+
+| | |
+| - | - |
+| This decoder | `Image::x_offset` and `y_offset` are on the grid of `width` and `height`: `ceil(XOsiz / 2^r)` under a reduction of `r`, and a window's or tile's corner reduced the same way |
+| OpenJPEG 2.5.0 | keeps `opj_image_comp_t.x0` and `y0` at full resolution under `opj_set_decoded_resolution_factor`, and reduces only `w` and `h` (`opj_j2k_update_image_dimensions`) |
+| Standard | ISO/IEC 15444-1 B.5: a reduced resolution's bounds are `ceil(x / 2^r)` of the full-resolution ones |
+| Rule | 1 |
+| Tests and fixtures | `tests/image_origin.rs` on `offset_*_lossless.j2k`, `jp2_sycc_*.jp2` and the conformance corpus; the `window_crop` fuzz target |
+| Decided | 2026-11-17, #254 (the encoder plan, `docs/roadmap-phase5.md` decision 1) |
+
+This is reported metadata. The samples and each component's `width` and
+`height` match OpenJPEG's. Measured through libopenjp2 2.5.0:
+`offset_odd_lossless.j2k` (origin (5, 3)) at reduction 2 gives
+`x0 = 5, y0 = 3` in OpenJPEG and `(2, 1)` here. The window `(11, 7, ...)` at
+reduction 2 gives `x0 = 11, y0 = 7` in OpenJPEG and `(3, 2)` here.
+
+With the origin on the same grid as the size, `x_offset..x_offset + width` is
+the image area, so a caller (the encoder included) can work out each
+component's size, `ceil(x1 / dx) - ceil(x0 / dx)`, and the wavelet's parity
+from the `Image` alone. With OpenJPEG's full-resolution origin, those formulas
+give the wrong sizes.

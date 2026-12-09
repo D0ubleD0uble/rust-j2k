@@ -361,7 +361,8 @@ input is skipped unless its image area gives the whole decode's component
 sizes. When the whole decode gives an image, the part must give one too,
 unless its options are `InvalidOptions` (an area with no sample of a
 component at the reduction, or a component past the image's), and its size,
-and each of its components, must equal the whole decode's, cut to the area. A
+and each of its components, must equal the whole decode's, cut to the area,
+and its origin must be the cut area's corner on the reduced grid. A
 window may start one point before the image area's origin (windows are cut to
 the image area), so an offset image gets one that overlaps its edge. Taking
 the area from `read_header` rather than the first `SOC SIZ` is a possible
