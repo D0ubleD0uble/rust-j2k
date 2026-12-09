@@ -158,6 +158,16 @@
           3578
         ]
       ],
+      "asoc_xml": [
+        [
+          [
+            "gml.data\\x00",
+            "gml.root-instance\\x00"
+          ],
+          1709,
+          "a03cf3bb363f98295bb3579062b902a0dd9d40a73bbd3ef93b3a6337b2863cb3"
+        ]
+      ],
       "file_type": {
         "brand": "jp2 ",
         "minor_version": 0,
@@ -344,6 +354,16 @@
         [
           "b14bf8bd083d4b43a5ae8cd7d5a6ce03",
           348
+        ]
+      ],
+      "asoc_xml": [
+        [
+          [
+            "gml.data\\x00",
+            "gml.root-instance\\x00"
+          ],
+          1756,
+          "1379662ca3f2a8d4644aef5736f4da98dbaa9c968cd7c26ddd597709d32d45e8"
         ]
       ],
       "file_type": {

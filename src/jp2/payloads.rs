@@ -8,8 +8,8 @@ use std::sync::Arc;
 use super::layout::BoxLayout;
 use super::list::MetadataList;
 use super::metadata::{
-    ColorSpecification, FileType, IprBox, Payload, ReaderRequirements, UuidBox, UuidInfo, WHOLE,
-    XmlBox,
+    ColorSpecification, FileType, IprBox, LabeledXml, Payload, ReaderRequirements, UuidBox,
+    UuidInfo, WHOLE, XmlBox,
 };
 
 /// What a read builds the metadata's [`Payload`]s with. The read runs twice
@@ -154,6 +154,10 @@ pub(crate) struct Lists {
     pub(crate) uuid: MetadataList<UuidBox>,
     pub(crate) ipr: MetadataList<IprBox>,
     pub(crate) uuid_info: MetadataList<UuidInfo>,
+    /// The `xml ` boxes inside the `asoc` boxes, and how many boxes the
+    /// bounds left out (see [`asoc`](super::asoc)).
+    pub(crate) asoc: MetadataList<LabeledXml>,
+    pub(crate) asoc_left_out: usize,
     /// The first `rreq` among them, once one is: `None` inside for one that
     /// does not parse.
     pub(crate) rreq: Option<Option<ReaderRequirements>>,

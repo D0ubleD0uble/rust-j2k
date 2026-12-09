@@ -419,6 +419,11 @@ pub struct Jp2Metadata {
     /// `uinf` is left out and never fails a decode, as OpenJPEG skips the box
     /// (see [`UuidInfo`]).
     pub uuid_info: MetadataList<UuidInfo>,
+    /// The `xml ` boxes inside the top-level association (`asoc`) boxes,
+    /// before or after the codestream, each with its label path: GMLJP2's
+    /// GML among them. Read within fixed bounds that never fail a decode
+    /// (see [`AsocXml`]).
+    pub asoc_xml: AsocXml,
     /// The Image Header box's (I.5.3.1) flags `C`, `UnkC` and `IPR`.
     pub image_header: ImageHeader,
     /// Every Colour Specification box (`colr`, I.5.3.3) in file order, the
@@ -676,6 +681,160 @@ pub struct UuidBox {
     /// The identifier, as stored.
     pub id: [u8; 16],
     /// The box contents after the identifier, verbatim.
+    pub payload: Payload,
+}
+
+impl UuidBox {
+    /// The identifier of a GeoJP2 box, `B14BF8BD-083D-4B43-A5AE-8CD7D5A6CE03`,
+    /// as stored. Its payload is a degenerate GeoTIFF file that holds the
+    /// image's georeferencing. This is the UUID GDAL reads GeoJP2 boxes by
+    /// (`msi_uuid2` in `gcore/gdaljp2metadata.cpp`).
+    pub const GEOJP2: [u8; 16] = [
+        0xB1, 0x4B, 0xF8, 0xBD, 0x08, 0x3D, 0x4B, 0x43, 0xA5, 0xAE, 0x8C, 0xD7, 0xD5, 0xA6, 0xCE,
+        0x03,
+    ];
+
+    /// Whether this is a GeoJP2 box: its identifier is [`Self::GEOJP2`].
+    /// The GeoTIFF in its payload is not read.
+    ///
+    /// ```
+    /// use rust_j2k::read_header;
+    ///
+    /// # fn jp2_with_geojp2(codestream: &[u8]) -> Result<Vec<u8>, rust_j2k::Error> {
+    /// #     fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    /// #         let mut out = (8 + payload.len() as u32).to_be_bytes().to_vec();
+    /// #         out.extend_from_slice(kind);
+    /// #         out.extend_from_slice(payload);
+    /// #         out
+    /// #     }
+    /// #     let header = read_header(codestream)?;
+    /// #     let mut ihdr = header.height.to_be_bytes().to_vec();
+    /// #     ihdr.extend_from_slice(&header.width.to_be_bytes());
+    /// #     ihdr.extend_from_slice(&(header.components.len() as u16).to_be_bytes());
+    /// #     ihdr.extend_from_slice(&[header.components[0].bit_depth - 1, 7, 0, 0]);
+    /// #     let mut file = boxed(b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A]);
+    /// #     file.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 "));
+    /// #     let colr = boxed(b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+    /// #     file.extend(boxed(b"jp2h", &[boxed(b"ihdr", &ihdr), colr].concat()));
+    /// #     let geotiff = b"II*\0";
+    /// #     file.extend(boxed(b"uuid", &[&rust_j2k::UuidBox::GEOJP2[..], geotiff].concat()));
+    /// #     file.extend(boxed(b"jp2c", codestream));
+    /// #     Ok(file)
+    /// # }
+    /// # fn main() -> Result<(), rust_j2k::Error> {
+    /// # let codestream = std::fs::read("tests/fixtures/derived_quant_lossy.j2k").unwrap();
+    /// let bytes = jp2_with_geojp2(&codestream)?;
+    /// let jp2 = read_header(&bytes)?.jp2.expect("a JP2 file");
+    /// let geojp2 = jp2.uuid.iter().find(|b| b.is_geojp2()).expect("a GeoJP2 box");
+    /// // The GeoTIFF, for a GeoTIFF reader.
+    /// assert_eq!(&geojp2.payload[..], b"II*\0");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn is_geojp2(&self) -> bool {
+        self.id == Self::GEOJP2
+    }
+}
+
+/// The `xml ` boxes found inside the file's top-level association (`asoc`)
+/// boxes (ISO/IEC 15444-2 M.11.3), each with the labels it sits under. GMLJP2
+/// carries its GML this way: an `asoc` labeled `gml.data` holds one labeled
+/// `gml.root-instance`, which holds the GML as an `xml ` box.
+///
+/// An `asoc` box's first child says what the rest are about. When that child
+/// is a label box (`lbl `), its text is one step of the label path of every
+/// `xml ` box inside that `asoc`, however deep. An `asoc` whose first child is
+/// not a `lbl ` adds no step. Other boxes inside an `asoc` (`nlst`, `roid`
+/// and the like) are skipped. Nothing is parsed: the labels and the XML are
+/// the bytes the boxes hold.
+///
+/// The read is bounded. What it leaves out is counted in
+/// [`left_out`](Self::left_out) and never fails a decode:
+///
+/// - an `asoc` nested more than 8 deep (the top-level one is 1);
+/// - a child box that does not fit inside its `asoc`, and the boxes after it
+///   there;
+/// - every `xml ` box after the first 4096 in the file;
+/// - an `asoc` of length 0 (the last box of the file, running to its end),
+///   which is not read, as its contents change while a stream grows.
+///
+/// ```
+/// use rust_j2k::read_header;
+///
+/// # fn jp2_with_gml(codestream: &[u8]) -> Result<Vec<u8>, rust_j2k::Error> {
+/// #     fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+/// #         let mut out = (8 + payload.len() as u32).to_be_bytes().to_vec();
+/// #         out.extend_from_slice(kind);
+/// #         out.extend_from_slice(payload);
+/// #         out
+/// #     }
+/// #     let header = read_header(codestream)?;
+/// #     let mut ihdr = header.height.to_be_bytes().to_vec();
+/// #     ihdr.extend_from_slice(&header.width.to_be_bytes());
+/// #     ihdr.extend_from_slice(&(header.components.len() as u16).to_be_bytes());
+/// #     ihdr.extend_from_slice(&[header.components[0].bit_depth - 1, 7, 0, 0]);
+/// #     let mut file = boxed(b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A]);
+/// #     file.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 "));
+/// #     let colr = boxed(b"colr", &[1, 0, 0, 0, 0, 0, 17]);
+/// #     file.extend(boxed(b"jp2h", &[boxed(b"ihdr", &ihdr), colr].concat()));
+/// #     let inner = [boxed(b"lbl ", b"gml.root-instance\0"), boxed(b"xml ", b"<gml/>")];
+/// #     let outer = [boxed(b"lbl ", b"gml.data\0"), boxed(b"asoc", &inner.concat())];
+/// #     file.extend(boxed(b"asoc", &outer.concat()));
+/// #     file.extend(boxed(b"jp2c", codestream));
+/// #     Ok(file)
+/// # }
+/// # fn main() -> Result<(), rust_j2k::Error> {
+/// # let codestream = std::fs::read("tests/fixtures/derived_quant_lossy.j2k").unwrap();
+/// let bytes = jp2_with_gml(&codestream)?;
+/// let jp2 = read_header(&bytes)?.jp2.expect("a JP2 file");
+/// let gml = jp2
+///     .asoc_xml
+///     .entries
+///     .iter()
+///     .find(|xml| xml.labels.iter().map(|l| &l[..]).eq([&b"gml.data\0"[..], b"gml.root-instance\0"]))
+///     .expect("GML");
+/// assert_eq!(&gml.payload[..], b"<gml/>");
+/// assert_eq!(jp2.asoc_xml.left_out, 0);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+#[doc(alias = "GMLJP2")]
+pub struct AsocXml {
+    /// Each `xml ` box inside a top-level `asoc`, in file order (depth
+    /// first), including those after the codestream. A clone shares them.
+    pub entries: MetadataList<LabeledXml>,
+    /// How many boxes the bounds left out, whether or not they hold any
+    /// `xml `: one for each `asoc` nested too deep (what is inside it is not
+    /// counted), one for each child box that does not fit inside its `asoc`
+    /// (the boxes after it there are not read or counted), one for each
+    /// `xml ` box past the first 4096, and one for an `asoc` of length 0 at
+    /// the end of the file. Such an `asoc` runs to the end of the input, so
+    /// what it holds changes while a stream grows: it is never read, by any
+    /// read, so
+    /// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
+    /// reports the same as [`read_header`](crate::read_header) and the
+    /// decodes on the same bytes. 0 means the bounds left out nothing.
+    ///
+    /// A top-level `asoc` after the codestream that runs past the end of the
+    /// input is not counted: like an `xml ` box cut short there, it is not
+    /// reported at all.
+    pub left_out: usize,
+}
+
+/// One `xml ` box inside an association (`asoc`) box, and the labels of the
+/// `asoc` boxes around it. See [`AsocXml`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LabeledXml {
+    /// The contents of the label box (`lbl `) that opens each `asoc` around
+    /// the `xml ` box, outermost first, verbatim: a label written with a
+    /// terminating NUL keeps it. Empty when no `asoc` around it opens with
+    /// a `lbl `. A clone shares them.
+    pub labels: MetadataList<Payload>,
+    /// The `xml ` box contents, verbatim, not checked as UTF-8 or XML.
     pub payload: Payload,
 }
 
