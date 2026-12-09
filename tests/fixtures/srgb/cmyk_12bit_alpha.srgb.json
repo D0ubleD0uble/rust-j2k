@@ -1585,8 +1585,8 @@
     }
   ],
   "provenance": {
-    "source": "jp2_cmyk_12bit_alpha.jp2: synthetic planes coded with `opj_compress -i in.raw -o in.j2k -F 24,16,5,12,u -mct 0 -n 3`, wrapped by scripts/gen-jp2-colorspace-fixtures.py with a CMYK colr (EnumCS 12) and a cdef of colors 1 to 4 and an opacity channel",
-    "oracle_command": "opj_decompress -i jp2_cmyk_12bit_alpha.jp2 -o out.pgx",
+    "source": "cmyk_12bit_alpha.jp2: synthetic planes coded with `opj_compress -i in.raw -o in.j2k -F 24,16,5,12,u -mct 0 -n 3`, wrapped by scripts/gen-jp2-colorspace-fixtures.py with a CMYK colr (EnumCS 12) and a cdef of colors 1 to 4 and an opacity channel",
+    "oracle_command": "opj_decompress -i cmyk_12bit_alpha.jp2 -o out.pgx",
     "notes": "OpenJPEG 2.5.0 with LittleCMS 2.14: color_cmyk_to_rgb, three 8-bit planes R, G, B, then the 12-bit opacity channel as coded"
   }
 }

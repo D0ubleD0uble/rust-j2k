@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""Generate the CMYK and CIELab JP2 fixtures and their OpenJPEG oracles.
+"""Generate the CMYK and CIELab JP2 fixtures in tests/fixtures/srgb/ and their
+OpenJPEG oracles.
 
 `opj_compress` writes no CMYK or CIELab `colr` box, so each fixture is a
 lossless codestream that `opj_compress` codes from synthetic planes (`-mct 0`,
 so the planes are coded as given), wrapped here in hand-built JP2 boxes with
 the `colr` under test (the box helpers of scripts/gen-jp2-fixtures.py).
 
-- `jp2_cmyk_8bit`: a 32x24 image of four 8-bit channels, `colr` `EnumCS` 12
+- `cmyk_8bit`: a 32x24 image of four 8-bit channels, `colr` `EnumCS` 12
   (CMYK), no `cdef`.
-- `jp2_cmyk_12bit_alpha`: a 24x16 image of five 12-bit channels, `colr`
+- `cmyk_12bit_alpha`: a 24x16 image of five 12-bit channels, `colr`
   `EnumCS` 12 and a `cdef` of colors 1 to 4 then an opacity channel for the
   whole image, which stays as coded after R, G and B.
-- `jp2_cmyk_mixed_sampling`: a 16x12 image of four 8-bit channels whose K
+- `cmyk_mixed_sampling`: a 16x12 image of four 8-bit channels whose K
   is sub-sampled 2x2, `colr` `EnumCS` 12. `color_cmyk_to_rgb` prints "CAN NOT
   CONVERT" and `opj_decompress -force-rgb` fails, which the script checks, so
   it has no snapshot: sRGB output refuses it.
-- `jp2_lab_8bit`: a 48x32 image of three 8-bit channels, `colr` `EnumCS` 14
+- `lab_8bit`: a 48x32 image of three 8-bit channels, `colr` `EnumCS` 14
   with no range or offset fields (7 bytes), so the defaults apply.
-- `jp2_lab_12bit_explicit`: a 40x24 image of three 12-bit channels, `colr`
+- `lab_12bit_explicit`: a 40x24 image of three 12-bit channels, `colr`
   `EnumCS` 14 with all seven fields (35 bytes): ranges and offsets other than
   the defaults, and the D50 illuminant.
 
@@ -49,6 +50,7 @@ from pathlib import Path
 from oracle_tools import OPENJPEG_VERSION, LCMS_VERSION, require_lcms, require_openjpeg
 
 ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "fixtures" / "srgb"
 SCRIPT = f"scripts/{Path(__file__).name}"
 
 _spec = importlib.util.spec_from_file_location("gen_jp2", ROOT / "scripts" / "gen-jp2-fixtures.py")
@@ -104,7 +106,7 @@ def fixture(name: str, width: int, height: int, components: int, depth: int, col
     converted, log = gen.opj_decode(data, ".jp2")
     if "ERROR" in log:
         sys.exit(f"{name}: opj_decompress failed:\n{log}")
-    (gen.FIXTURES / f"{name}.jp2").write_bytes(data)
+    (OUT / f"{name}.jp2").write_bytes(data)
     snapshot = {
         "image": {"width": width, "height": height},
         "tolerance": {"mode": "exact"},
@@ -116,12 +118,12 @@ def fixture(name: str, width: int, height: int, components: int, depth: int, col
             "notes": f"OpenJPEG {OPENJPEG_VERSION} with LittleCMS {LCMS_VERSION}: {out_note}",
         },
     }
-    (gen.FIXTURES / f"{name}.srgb.json").write_text(json.dumps(snapshot, indent=2) + "\n")
+    (OUT / f"{name}.srgb.json").write_text(json.dumps(snapshot, indent=2) + "\n")
     print(f"wrote {name}.jp2 + {name}.srgb.json ({len(converted)} channels)")
 
 
 def mixed_sampling_fixture() -> None:
-    name, width, height = "jp2_cmyk_mixed_sampling", 16, 12
+    name, width, height = "cmyk_mixed_sampling", 16, 12
     sizes = [(width, height)] * 3 + [(width // 2, height // 2)]
     seed, raw = 55, bytearray()
     for w, h in sizes:
@@ -143,26 +145,27 @@ def mixed_sampling_fixture() -> None:
             capture_output=True, text=True)
         if result.returncode == 0 or "CAN NOT CONVERT" not in result.stderr:
             sys.exit(f"{name}: expected opj_decompress -force-rgb to fail:\n{result.stderr}")
-    (gen.FIXTURES / f"{name}.jp2").write_bytes(data)
+    (OUT / f"{name}.jp2").write_bytes(data)
     print(f"wrote {name}.jp2 (opj_decompress -force-rgb: CAN NOT CONVERT)")
 
 
 def main() -> None:
+    OUT.mkdir(exist_ok=True)
     require_openjpeg("opj_compress", "opj_decompress")
     require_lcms()
-    fixture("jp2_cmyk_8bit", 32, 24, 4, 8, colr_enum(12), [], 11,
+    fixture("cmyk_8bit", 32, 24, 4, 8, colr_enum(12), [], 11,
             "a CMYK colr (EnumCS 12)",
             "color_cmyk_to_rgb, three 8-bit planes R, G, B")
     mixed_sampling_fixture()
-    fixture("jp2_cmyk_12bit_alpha", 24, 16, 5, 12, colr_enum(12),
+    fixture("cmyk_12bit_alpha", 24, 16, 5, 12, colr_enum(12),
             [gen.cdef([(0, 0, 1), (1, 0, 2), (2, 0, 3), (3, 0, 4), (4, 1, 0)])], 22,
             "a CMYK colr (EnumCS 12) and a cdef of colors 1 to 4 and an opacity channel",
             "color_cmyk_to_rgb, three 8-bit planes R, G, B, then the 12-bit opacity "
             "channel as coded")
-    fixture("jp2_lab_8bit", 48, 32, 3, 8, colr_enum(14), [], 33,
+    fixture("lab_8bit", 48, 32, 3, 8, colr_enum(14), [], 33,
             "a CIELab colr (EnumCS 14) of 7 bytes, so the default ranges and offsets",
             "color_cielab_to_rgb, three 16-bit planes R, G, B")
-    fixture("jp2_lab_12bit_explicit", 40, 24, 3, 12,
+    fixture("lab_12bit_explicit", 40, 24, 3, 12,
             colr_enum(14, (90, 100, 200, 1800, 230, 2100, D50)), [], 44,
             "a CIELab colr (EnumCS 14) of 35 bytes: RL 90, OL 100, Ra 200, Oa 1800, "
             "Rb 230, Ob 2100, IL D50",

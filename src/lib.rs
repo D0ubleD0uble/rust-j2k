@@ -22,7 +22,8 @@
 //! channels, and a file with channel definitions puts its color channels in
 //! color order. [`read_header`] and [`read_header_with`] read the same header
 //! without decoding any tile data. Samples come out as coded by default;
-//! [`ColorOutput::Srgb`] converts sYCC and restricted ICC profiles to sRGB.
+//! [`ColorOutput::Srgb`] converts sYCC, CMYK, CIELab and restricted ICC
+//! profiles to sRGB.
 //! The [feature scope](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/scope.md)
 //! maps what is decoded and what is not.
 //!
@@ -689,11 +690,15 @@ pub enum ColorOutput {
     /// matrix/TRC input profile) is applied at its rendering intent, as
     /// OpenJPEG applies it with LittleCMS. sYCC is converted to RGB, with
     /// sub-sampled chroma (2x1 or 2x2) replicated to full resolution first.
+    /// CMYK becomes 8-bit R, G, B in place of C, M, Y, and the K channel is
+    /// dropped, as OpenJPEG's `color_cmyk_to_rgb` computes it. CIELab, with
+    /// its default or stated ranges and offsets, becomes 16-bit R, G, B
+    /// through the same LittleCMS transform OpenJPEG uses.
     /// The color channels are the ones the `cdef` box labels color 1, 2 and
-    /// 3, wherever they sit. Other channels (opacity, say) are untouched. No
-    /// conversion changes a channel's bit depth: a 12-bit file comes out as
-    /// 12-bit sRGB, and a caller who wants 8-bit samples scales them (see the
-    /// example below).
+    /// 3 (to 4 for CMYK), wherever they sit. Other channels (opacity, say)
+    /// are untouched. Only CMYK and CIELab change a channel's bit depth: a
+    /// 12-bit sYCC or ICC file comes out as 12-bit sRGB, and a caller who
+    /// wants 8-bit samples scales them (see the example below).
     ///
     /// These pass through as coded, with the metadata as declared, except a
     /// three-channel 4:2:0 or 4:2:2 image (below):
@@ -713,13 +718,18 @@ pub enum ColorOutput {
     /// Anything else that cannot be converted is [`Error::Unsupported`]:
     ///
     /// - three or more channels with no color space (a raw codestream
-    ///   included) or another enumerated color space;
+    ///   included) or another enumerated color space (YCCK and e-sYCC
+    ///   included);
+    /// - CMYK without four color channels of one sub-sampling, and CIELab
+    ///   on other than three channels of one sub-sampling or under an
+    ///   illuminant other than D50;
     /// - a three-channel 4:2:0 or 4:2:2 image (luma at 1x1, both chroma
     ///   channels at 2x2 or both at 2x1) that is not declared sYCC, which
     ///   OpenJPEG converts as sYCC whatever the file declares;
     /// - color channels that are missing, or that differ in depth, sign or
     ///   sub-sampling outside the cases above;
-    /// - signed sYCC, sYCC in another layout, and samples a profile is not
+    /// - signed sYCC, CMYK or CIELab, CMYK of 31 bits, sYCC in another
+    ///   layout, and samples a profile is not
     ///   applied at (8- or 16-bit unsigned for RGB, 8-bit unsigned for gray);
     /// - a YCbCr profile, a profile LittleCMS would apply through a lookup
     ///   table or the Lab connection space, and a monochrome profile on more
@@ -739,8 +749,9 @@ pub enum ColorOutput {
     /// does. [`read_header`] doesn't predict that; [`read_header_with`] with
     /// the same options does.
     ///
-    /// An ICC conversion matches `opj_decompress -force-rgb` (OpenJPEG 2.5.0
-    /// with LittleCMS 2.14 on x86-64 Linux, glibc 2.39) sample for sample.
+    /// An ICC, CMYK or CIELab conversion matches `opj_decompress -force-rgb`
+    /// (OpenJPEG 2.5.0 with LittleCMS 2.14 on x86-64 Linux, glibc 2.39)
+    /// sample for sample.
     /// The output is the same on every platform whose `fma` is correctly
     /// rounded; CI checks this on x86-64 Linux, macOS on aarch64 and
     /// wasm32-wasip1. MinGW's `fma` (`*-pc-windows-gnu`) may not be correctly

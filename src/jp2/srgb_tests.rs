@@ -41,9 +41,9 @@ const SYCC_420_EVEN_R1: &str = include_str!("../../tests/fixtures/jp2_sycc_420_e
 const SYCC_422_EVEN_R1: &str = include_str!("../../tests/fixtures/jp2_sycc_422_even.srgb_r1.json");
 
 /// Four 8-bit CMYK channels, and four whose K is sub-sampled 2x2.
-const CMYK_8BIT: &[u8] = include_bytes!("../../tests/fixtures/jp2_cmyk_8bit.jp2");
+const CMYK_8BIT: &[u8] = include_bytes!("../../tests/fixtures/srgb/cmyk_8bit.jp2");
 const CMYK_MIXED_SAMPLING: &[u8] =
-    include_bytes!("../../tests/fixtures/jp2_cmyk_mixed_sampling.jp2");
+    include_bytes!("../../tests/fixtures/srgb/cmyk_mixed_sampling.jp2");
 
 /// A CIELab `colr` payload with all seven fields: `RL`, `OL`, `Ra`, `Oa`,
 /// `Rb`, `Ob` and `IL`.

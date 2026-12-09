@@ -1,5 +1,6 @@
-//! sRGB output ([`ColorOutput::Srgb`](crate::ColorOutput::Srgb)): sYCC to
-//! RGB, and a restricted ICC profile (I.5.3.3, `METH` 2) applied to give sRGB.
+//! sRGB output ([`ColorOutput::Srgb`](crate::ColorOutput::Srgb)): sYCC, CMYK
+//! and CIELab to RGB, and a restricted ICC profile (I.5.3.3, `METH` 2)
+//! applied to give sRGB.
 //!
 //! The step runs after the palette and the channel definitions, on the color
 //! channels: the channels labeled color 1, 2, 3 (one for grayscale). Other
@@ -7,7 +8,8 @@
 //! first channels by position instead; the labels follow the standard
 //! (`docs/srgb-output.md`). [`plan`] checks
 //! everything from the header before any tile is decoded; [`SrgbPlan::apply`]
-//! converts the decoded samples. No conversion changes a channel's depth.
+//! converts the decoded samples. Only CMYK (to 8 bits) and CIELab (to 16
+//! bits) change a channel's depth.
 //!
 //! - **sRGB and grayscale** (`EnumCS` 16, 17) pass through, except on a
 //!   three-channel 4:2:0 or 4:2:2 image ([`converted_as_sycc`]).
@@ -37,6 +39,16 @@
 //!   its sRGB output is not neutral, it gives R, G and B in place of the gray
 //!   channel. A monochrome profile on more than two channels is refused:
 //!   OpenJPEG passes the planes to a gray transform as if they were RGB.
+//! - **CMYK** (`EnumCS` 12) on four color channels of one sub-sampling
+//!   becomes 8-bit R, G, B in place of C, M, Y, with K dropped, as
+//!   OpenJPEG's `color_cmyk_to_rgb` computes it in `float`.
+//! - **CIELab** (`EnumCS` 14) on exactly three channels of one sub-sampling
+//!   becomes 16-bit R, G, B: each channel is read with the `colr` box's
+//!   range and offset or the defaults, as `color_cielab_to_rgb` reads them,
+//!   then goes through LittleCMS's Lab to sRGB transform
+//!   ([`super::lcms::LabTransform`]). An illuminant other than D50 is
+//!   refused: OpenJPEG ignores it.
+//! - **YCCK** (`EnumCS` 13) is refused, as OpenJPEG has no conversion for it.
 //!
 //! Some inputs pass through as coded, as OpenJPEG leaves them: one or two
 //! channels in any color space other than a monochrome profile, a profile

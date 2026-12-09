@@ -2919,8 +2919,8 @@
     }
   ],
   "provenance": {
-    "source": "jp2_lab_12bit_explicit.jp2: synthetic planes coded with `opj_compress -i in.raw -o in.j2k -F 40,24,3,12,u -mct 0 -n 3`, wrapped by scripts/gen-jp2-colorspace-fixtures.py with a CIELab colr (EnumCS 14) of 35 bytes: RL 90, OL 100, Ra 200, Oa 1800, Rb 230, Ob 2100, IL D50",
-    "oracle_command": "opj_decompress -i jp2_lab_12bit_explicit.jp2 -o out.pgx",
+    "source": "lab_12bit_explicit.jp2: synthetic planes coded with `opj_compress -i in.raw -o in.j2k -F 40,24,3,12,u -mct 0 -n 3`, wrapped by scripts/gen-jp2-colorspace-fixtures.py with a CIELab colr (EnumCS 14) of 35 bytes: RL 90, OL 100, Ra 200, Oa 1800, Rb 230, Ob 2100, IL D50",
+    "oracle_command": "opj_decompress -i lab_12bit_explicit.jp2 -o out.pgx",
     "notes": "OpenJPEG 2.5.0 with LittleCMS 2.14: color_cielab_to_rgb with the colr's ranges and offsets, three 16-bit planes R, G, B"
   }
 }
