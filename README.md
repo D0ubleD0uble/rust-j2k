@@ -129,9 +129,10 @@ starts no threads and does no I/O: you pass it the bytes. This holds for
 `decode`, `decode_with`, `read_header`, `read_header_with` and the
 `IncrementalDecoder` methods. In async code, call them from
 `spawn_blocking` or on a thread pool of your own, so they don't stall the
-executor. Every public type is `Send` and `Sync`. There is no call to
-cancel a decode once it has started; to bound its time, see [Running a
-decode
+executor. Every public type is `Send` and `Sync`. To stop a decode that
+has started, set a `CancelToken` with `DecodeOptions::with_cancel` and call
+`cancel` on a clone of it from another thread; the decode returns
+`Error::Canceled`. To bound its time, see [Running a decode
 service](https://github.com/D0ubleD0uble/rust-j2k/blob/main/SECURITY.md#running-a-decode-service).
 
 ## What a JPEG 2000 file holds

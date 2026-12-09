@@ -892,8 +892,18 @@ impl TileWalk {
         // it takes is one the decode takes. So a walk short of what the
         // decode has left is refused with it.
         let left = meter.left();
-        let charge = match self.advance(header, tile, left) {
+        let charge = match self.advance(header, tile, left, meter.cancel()) {
             Advanced::Refused => return Err(Refused::Work(WorkRefusal::PacketWalk)),
+            // A cancel is not a fault of the data: the packet it stopped
+            // in is put back whole ([`unwind`](Self::unwind)), to be read
+            // again by the next decode. It is returned before the charge
+            // below, so that a meter short of the walk's visits (the
+            // packets a sparse `POC` sequence skipped, charged here) cannot
+            // turn it into a work refusal. No test reaches that case: on
+            // `pocdup_4x4_1024_31.j2k`, no bound sampled that reaches the
+            // cancel is short of the charge (see
+            // `a_cancel_in_a_kept_sparse_poc_walk_is_canceled_under_every_bound`).
+            Advanced::Failed(error @ Error::Canceled(_), _) => return Err(Refused::Other(error)),
             Advanced::Failed(error, spent) => {
                 let spent = spent.saturating_add(self.skips.saturating_mul(skip));
                 if !meter.try_spend(spent) {
@@ -930,9 +940,16 @@ impl TileWalk {
     }
 
     /// Read the packets the data now holds, spending no more than `left`
-    /// visits on the walk in all.
-    fn advance(&mut self, header: &MainHeader, tile: &Tile<'_>, left: u64) -> Advanced {
-        let meter = Meter::new(left.saturating_sub(self.loops + self.parsed));
+    /// visits on the walk in all, until `cancel` is set.
+    fn advance(
+        &mut self,
+        header: &MainHeader,
+        tile: &Tile<'_>,
+        left: u64,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Advanced {
+        let meter =
+            Meter::new(left.saturating_sub(self.loops + self.parsed)).watching(cancel.cloned());
         loop {
             let id = match self.pending {
                 Some(id) => id,

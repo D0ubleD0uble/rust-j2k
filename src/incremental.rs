@@ -268,7 +268,8 @@ impl IncrementalDecoder {
     }
 
     /// Append `bytes` to the input. This only copies them; the decoding is
-    /// done by [`refine`](Self::refine) and [`finish`](Self::finish).
+    /// done by [`refine`](Self::refine) and [`finish`](Self::finish), so a
+    /// [`CancelToken`](crate::CancelToken) does not stop it.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
@@ -734,6 +735,14 @@ impl IncrementalDecoder {
     /// again ([`RepeatLimit`](Waiting::RepeatLimit)). A
     /// [`WorkLimit`](Waiting::WorkLimit) never stands in for an error.
     ///
+    /// [`Error::Canceled`] says nothing about the bytes: the options'
+    /// [`CancelToken`](crate::CancelToken) stopped the decode. A token stays
+    /// canceled, so once a refine has returned `Canceled`, every later
+    /// `refine` and `finish` returns it too, also after more bytes are fed.
+    /// The decoder is spent; to
+    /// go on, feed [`into_bytes`](Self::into_bytes) to a new decoder with a
+    /// new token.
+    ///
     /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
     pub fn refine(&mut self) -> Result<Refined> {
         if let Some(error) = &self.failed {
@@ -744,7 +753,7 @@ impl IncrementalDecoder {
         if fed < until {
             return Ok(Refined::Waiting(Waiting::MoreBytes { until }));
         }
-        self.tried = fed;
+        let tried = std::mem::replace(&mut self.tried, fed);
         // The ledger lives for the decode alone, so the decoder holds no
         // `Cell` between calls. Only the walks move into it: if the decode
         // panics, the code-block work spent stays, and the walks start
@@ -769,6 +778,12 @@ impl IncrementalDecoder {
             Ok(image) => {
                 self.decoded = fed;
                 return Ok(Refined::Image(image));
+            }
+            // Not kept: the next refine decodes again, without waiting for
+            // the bytes to double.
+            Err(error @ Error::Canceled(_)) => {
+                self.tried = tried;
+                return Err(error);
             }
             // More bytes can complete the header, and raise the work
             // bounds.

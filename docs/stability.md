@@ -21,7 +21,7 @@ A change to any of these that breaks a caller needs a new minor version.
   [`AmountUnit`].
 - The options: [`DecodeOptions`] with its getters, its `with_*` builders and
   `raised_for`, and [`ColorOutput`], [`Region`], [`Window`],
-  [`SampleLimit`] and [`WorkLimit`].
+  [`SampleLimit`], [`WorkLimit`] and [`CancelToken`].
 - The output: [`Image`], [`Component`], [`Header`], [`ComponentInfo`],
   [`TileGrid`], [`DecodeReport`] and [`ReportEntry`].
 - The JP2 metadata types: [`Jp2Metadata`], [`ImageHeader`],
@@ -75,6 +75,13 @@ hidden `__fuzz` feature is not covered (see "What is not covered").
   the file: when a file has more than one fault, or a fix finds a fault that
   was missed before, the error that file gives can change, variant included
   (see "Which fault wins" below).
+- **What a cancel gives.** `Error::Canceled` means the options'
+  `CancelToken` stopped the decode, and nothing else: no fault of the input
+  gives it, and it is never strict-only. A decode whose token is canceled
+  before it starts gives it before it reads the input. Once a decode has
+  started, a fault it meets before its next check wins. Where the decode
+  checks the token, and so how soon it stops, can change in any release, and
+  so can the message of its `ErrorDetail`, which says where it stopped.
 - **Which errors are strict-only.** `Error::is_strict_only` is true only
   for an error that a decode with `strict` off reads past. The report of
   such a decode lists what the damage costs the image it returns, which can
@@ -380,6 +387,7 @@ below the 2^29 floor of the default sample limit. So:
 [`Window`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.Window.html
 [`SampleLimit`]: https://docs.rs/rust-j2k/latest/rust_j2k/enum.SampleLimit.html
 [`WorkLimit`]: https://docs.rs/rust-j2k/latest/rust_j2k/enum.WorkLimit.html
+[`CancelToken`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.CancelToken.html
 [`Image`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.Image.html
 [`Component`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.Component.html
 [`Header`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.Header.html
