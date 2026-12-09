@@ -810,7 +810,12 @@ pub struct AsocXml {
     /// deep (what is inside it is not counted), one for each child box that
     /// does not fit inside its `asoc` (the boxes after it there are not
     /// read or counted), one for each `xml ` box past the first 4096, and
-    /// one for an `asoc` of length 0 at the end of the file.
+    /// one for an `asoc` of length 0 at the end of the file. Such an `asoc`
+    /// runs to the end of the input, so what it holds changes while a
+    /// stream grows: it is never read, by any read, so
+    /// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
+    /// reports the same as [`read_header`](crate::read_header) and the
+    /// decodes on the same bytes.
     /// 0 when every `xml ` box inside the `asoc` boxes is in
     /// [`entries`](Self::entries).
     pub left_out: usize,
