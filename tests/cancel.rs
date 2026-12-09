@@ -69,7 +69,7 @@ fn a_cancel_from_another_thread_stops_a_decode_partway() {
             decode_with(&bytes, &options)
         });
         assert!(
-            matches!(decoded, Err(Error::Canceled)),
+            matches!(decoded, Err(Error::Canceled(_))),
             "strict {strict}: the decode ended before the cancel, after {:?}: {:?}",
             started.elapsed(),
             decoded.map(|image| (image.width, image.height))
@@ -91,7 +91,7 @@ fn a_cancel_from_another_thread_stops_a_refine_partway() {
         decoder.feed(&bytes[..bytes.len() * 3 / 4]);
         decoder.refine().map(|refined| refined.image().is_some())
     });
-    assert!(matches!(refined, Err(Error::Canceled)), "{refined:?}");
+    assert!(matches!(refined, Err(Error::Canceled(_))), "{refined:?}");
     assert!(latency < LATENCY, "{latency:?} to stop");
 }
 

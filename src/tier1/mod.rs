@@ -594,7 +594,12 @@ where
         if block.num_passes == 0 {
             continue;
         }
-        cancel::check(cancel, Site::CodeBlock)?;
+        cancel::check(cancel, Site::CodeBlock, || {
+            format!(
+                "before a code-block of the {:?} band of decomposition level {level}",
+                sb.kind
+            )
+        })?;
         let coeffs = coders.decode(block, sb.kind, level, numbps, scratch)?;
         place_block(&mut data, sb.width, block, coeffs, &convert);
     }

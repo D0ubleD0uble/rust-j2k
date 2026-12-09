@@ -49,7 +49,7 @@ use crate::{Error, Result};
 /// let options = DecodeOptions::default().with_cancel(token);
 /// match decode_with(&bytes, &options) {
 ///     Ok(image) => println!("{} x {}", image.width, image.height),
-///     Err(Error::Canceled) => println!("gave up after 10 s"),
+///     Err(Error::Canceled(_)) => println!("gave up after 10 s"),
 ///     Err(error) => return Err(error.into()),
 /// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -119,11 +119,16 @@ pub(crate) enum Site {
     Wavelet,
 }
 
-/// [`Error::Canceled`] when `token` is set, checked at `site`.
+/// [`Error::Canceled`] when `token` is set, checked at `site`, with the
+/// message `at` gives, built only then.
 #[inline]
-pub(crate) fn check(token: Option<&CancelToken>, site: Site) -> Result<()> {
+pub(crate) fn check<D: fmt::Display>(
+    token: Option<&CancelToken>,
+    site: Site,
+    at: impl FnOnce() -> D,
+) -> Result<()> {
     match token {
-        Some(token) if token.is_canceled() || trip::trips(site) => Err(Error::Canceled),
+        Some(token) if token.is_canceled() || trip::trips(site) => Err(Error::canceled(at())),
         _ => Ok(()),
     }
 }
@@ -233,15 +238,15 @@ mod tests {
 
     #[test]
     fn the_canceled_error_is_not_strict_only_and_names_itself() {
-        let error = Error::Canceled;
+        let error = Error::canceled("before tile 3");
         assert!(!error.is_strict_only());
         assert_eq!(
             error.to_string(),
-            "canceled: the decode was canceled through its `CancelToken`"
+            "canceled: the decode was canceled through its `CancelToken` before tile 3"
         );
         assert_eq!(
             error.message(),
-            "the decode was canceled through its `CancelToken`"
+            "the decode was canceled through its `CancelToken` before tile 3"
         );
     }
 
@@ -253,18 +258,23 @@ mod tests {
         let token = CancelToken::new();
         token.cancel();
         let options = DecodeOptions::default().with_cancel(token);
-        assert!(matches!(
-            decode_with(b"hello", &options),
-            Err(Error::Canceled)
-        ));
+        let Err(Error::Canceled(detail)) = decode_with(b"hello", &options) else {
+            panic!("not canceled");
+        };
+        assert!(
+            detail
+                .message()
+                .ends_with(" before the decode read the input"),
+            "{detail:?}"
+        );
         let blocks = BLOCKS.with(std::cell::Cell::get);
         assert!(matches!(
             decode_with(&tiled(), &options),
-            Err(Error::Canceled)
+            Err(Error::Canceled(_))
         ));
         assert!(matches!(
             decode_with(&tiled(), &options.clone().with_strict(false)),
-            Err(Error::Canceled)
+            Err(Error::Canceled(_))
         ));
         assert_eq!(BLOCKS.with(std::cell::Cell::get), blocks);
     }
@@ -289,10 +299,18 @@ mod tests {
                     trip_at(site, after);
                     let decoded = decode_with(&bytes, &options);
                     clear();
-                    assert!(
-                        matches!(decoded, Err(Error::Canceled)),
-                        "{site:?} after {after} of {checks}, strict {strict}: {decoded:?}"
-                    );
+                    let Err(Error::Canceled(detail)) = &decoded else {
+                        panic!("{site:?} after {after} of {checks}, strict {strict}: {decoded:?}");
+                    };
+                    // Where it stopped.
+                    let at = match site {
+                        Site::Tile => " before tile ",
+                        Site::Packet => " while reading the packets of tile ",
+                        Site::CodeBlock => " before a code-block of the ",
+                        Site::Wavelet => " before the inverse wavelet of component ",
+                        Site::Start => unreachable!(),
+                    };
+                    assert!(detail.message().contains(at), "{site:?}: {detail:?}");
                 }
             }
         }
@@ -307,7 +325,7 @@ mod tests {
             trip_at(site, 0);
             let decoded = decode_with(&bytes, &options);
             clear();
-            assert!(matches!(decoded, Err(Error::Canceled)), "{site:?}");
+            assert!(matches!(decoded, Err(Error::Canceled(_))), "{site:?}");
         }
     }
 
@@ -332,7 +350,7 @@ mod tests {
                     let refined = decoder.refine();
                     clear();
                     assert!(
-                        matches!(refined, Err(Error::Canceled)),
+                        matches!(refined, Err(Error::Canceled(_))),
                         "{site:?} after {after} at {cut}: {refined:?}"
                     );
                     let Refined::Image(image) = decoder.refine().unwrap() else {
@@ -364,8 +382,8 @@ mod tests {
         token.cancel();
         decoder.feed(&bytes[bytes.len() / 2..]);
         for _ in 0..2 {
-            assert!(matches!(decoder.refine(), Err(Error::Canceled)));
-            assert!(matches!(decoder.finish(), Err(Error::Canceled)));
+            assert!(matches!(decoder.refine(), Err(Error::Canceled(_))));
+            assert!(matches!(decoder.finish(), Err(Error::Canceled(_))));
         }
         assert_eq!(decoder.into_bytes(), bytes);
     }
@@ -405,6 +423,6 @@ mod tests {
         trip_at(Site::Packet, checks - 1);
         let refined = counting();
         clear();
-        assert!(matches!(refined, Err(Error::Canceled)), "{refined:?}");
+        assert!(matches!(refined, Err(Error::Canceled(_))), "{refined:?}");
     }
 }

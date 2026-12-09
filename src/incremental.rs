@@ -781,9 +781,9 @@ impl IncrementalDecoder {
             }
             // Not kept: the next refine decodes again, without waiting for
             // the bytes to double.
-            Err(Error::Canceled) => {
+            Err(error @ Error::Canceled(_)) => {
                 self.tried = tried;
-                return Err(Error::Canceled);
+                return Err(error);
             }
             // More bytes can complete the header, and raise the work
             // bounds.

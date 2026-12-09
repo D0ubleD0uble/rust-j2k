@@ -1408,7 +1408,11 @@ impl Meter {
     /// spending nothing and recording no refusal, so the walk fails with
     /// that error ([`Refused::Other`]).
     pub(crate) fn spend(&self, n: usize, why: WorkRefusal) -> Result<()> {
-        crate::cancel::check(self.cancel.as_ref(), crate::cancel::Site::Packet)?;
+        crate::cancel::check(
+            self.cancel.as_ref(),
+            crate::cancel::Site::Packet,
+            || "while reading packets",
+        )?;
         if self.try_spend(n as u64) {
             Ok(())
         } else {

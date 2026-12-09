@@ -1989,7 +1989,7 @@ impl DecodeOptions {
     /// let options = DecodeOptions::default().with_cancel(token.clone());
     /// assert_eq!(options.cancel_token(), Some(&token));
     /// token.cancel();
-    /// assert!(matches!(decode_with(&bytes, &options), Err(Error::Canceled)));
+    /// assert!(matches!(decode_with(&bytes, &options), Err(Error::Canceled(_))));
     /// ```
     #[must_use]
     pub fn with_cancel(mut self, token: CancelToken) -> Self {

@@ -39,7 +39,11 @@ pub(crate) fn decode_metered(
     options: &DecodeOptions,
     ledger: Option<&Ledger>,
 ) -> Result<Image> {
-    cancel::check(options.cancel.as_ref(), Site::Start)?;
+    cancel::check(
+        options.cancel.as_ref(),
+        Site::Start,
+        || "before the decode read the input",
+    )?;
     check_options(options)?;
     // A codestream opens with SOC; anything else that carries the signature
     // box's type is read as a JP2 file, so a damaged signature box is reported
@@ -281,7 +285,9 @@ fn decode_codestream(
         if !reads.get(index).copied().unwrap_or(false) {
             continue;
         }
-        cancel::check(options.cancel.as_ref(), Site::Tile)?;
+        cancel::check(options.cancel.as_ref(), Site::Tile, || {
+            format!("before tile {index}")
+        })?;
         // The tile's own parameters: the main header with this tile's tile-part
         // header resolved over it. A tile with no markers of its own borrows the
         // main header; any other is a copy, sized by the component count, held
@@ -329,7 +335,11 @@ fn decode_codestream(
         let (mut coded, reach) = match walked {
             Ok(walked) => walked,
             // A cancel ends the decode, also while counting.
-            Err(tier2::Refused::Other(Error::Canceled)) => return Err(Error::Canceled),
+            Err(tier2::Refused::Other(Error::Canceled(_))) => {
+                return Err(Error::canceled(format_args!(
+                    "while reading the packets of tile {index}"
+                )));
+            }
             Err(_) if counting.is_some() => break,
             Err(tier2::Refused::Work(work)) => {
                 if let Some(ledger) = ledger {
@@ -535,7 +545,11 @@ fn decode_codestream(
             .map(|(component, (coeffs, footprint))| {
                 coeffs
                     .map(|coeffs| {
-                        cancel::check(options.cancel.as_ref(), Site::Wavelet)?;
+                        cancel::check(options.cancel.as_ref(), Site::Wavelet, || {
+                            format!(
+                                "before the inverse wavelet of component {component} of tile {index}"
+                            )
+                        })?;
                         match footprint {
                             Some(footprint) => dwt::inverse_window(coeffs, footprint),
                             None => dwt::inverse(&header, component, coeffs),

@@ -897,7 +897,7 @@ impl TileWalk {
             // A cancel is not a fault of the data: the packet it stopped
             // in is put back whole ([`unwind`](Self::unwind)), to be read
             // again by the next decode.
-            Advanced::Failed(Error::Canceled, _) => return Err(Refused::Other(Error::Canceled)),
+            Advanced::Failed(error @ Error::Canceled(_), _) => return Err(Refused::Other(error)),
             Advanced::Failed(error, spent) => {
                 let spent = spent.saturating_add(self.skips.saturating_mul(skip));
                 if !meter.try_spend(spent) {
