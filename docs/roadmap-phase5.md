@@ -441,12 +441,13 @@ Settled on 2026-11-17, except where marked proposed.
    code-block styles, markers and tile-parts. Each has its own step and
    oracle below. POC and ROI have the weakest external oracles, and [Oracle
    limits](#oracle-limits) says what a cross-decode can and cannot prove.
-5. **The encoder sits behind an `encode` cargo feature.** Whether it is on by
-   default is proposed, to be confirmed in 0.7: the #515 answer of 2026-11-26
-   does not decide the encoder default. If it is on by default, a decode-only
-   user (fieldglass, or wasm) sets `default-features = false` and compiles
-   none of it. The feature (`encode = []`, in `default` if that is confirmed)
-   is declared before P5.0. Every encode test, bench and `src/fuzz.rs` entry
+5. **The encoder sits behind an `encode` cargo feature, off by default**
+   (decided 2026-12-09). A decode-only user compiles none of it and changes
+   nothing on upgrade; a user who encodes enables `features = ["encode"]`.
+   Adding the feature to `default` later would not break anyone, but taking
+   it out would, so it starts off. docs.rs already builds with every feature
+   (`all-features = true` in `Cargo.toml`), so the encode API is documented
+   there. The feature (`encode = []`) is declared before P5.0. Every encode test, bench and `src/fuzz.rs` entry
    is gated on it; `Error::InvalidImage` is not, so the error enum is the same
    in both builds. CI builds and tests with and without the `encode` feature.
    Code only the encoder calls lives in `src/encode/` or behind the feature,
