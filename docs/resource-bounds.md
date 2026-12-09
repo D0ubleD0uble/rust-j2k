@@ -421,7 +421,8 @@ MiB, whatever the boxes' size, plus their payload bytes and each label's
 bytes once, which count as payload bytes: a label shared by many entries is
 copied once. The walk of an `asoc` enters at most 8 levels, keeps only the
 label path, and steps over each box once. What it leaves out (an `asoc`
-deeper than that, a child that does not fit, an `xml ` past the first 4096)
+deeper than that, a child that does not fit, an `xml ` past the first 4096,
+an `asoc` of length 0 at the end of the file)
 is counted in `AsocXml::left_out` and costs nothing more.
 
 While the boxes are read, the walk's record of 24 bytes a box, in a list

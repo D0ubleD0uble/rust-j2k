@@ -278,7 +278,7 @@ impl From<Payload> for Vec<u8> {
 /// [`MetadataList`]s, so a clone of the metadata shares them.
 /// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
 /// leaves out of [`xml`](Self::xml), [`uuid`](Self::uuid), [`ipr`](Self::ipr),
-/// [`uuid_info`](Self::uuid_info), [`asoc_xml`](Self::asoc_xml) and
+/// [`uuid_info`](Self::uuid_info) and
 /// [`reader_requirements`](Self::reader_requirements) a last box of length 0
 /// after the codestream: it runs to the end of the bytes fed, so its contents
 /// can still change. Every other read reports it whole:
@@ -755,7 +755,9 @@ impl UuidBox {
 /// - an `asoc` nested more than 8 deep (the top-level one is 1);
 /// - a child box that does not fit inside its `asoc`, and the boxes after it
 ///   there;
-/// - every `xml ` box after the first 4096 in the file.
+/// - every `xml ` box after the first 4096 in the file;
+/// - an `asoc` of length 0 (the last box of the file, running to its end),
+///   which is not read, as its contents change while a stream grows.
 ///
 /// ```
 /// use rust_j2k::read_header;
@@ -807,7 +809,8 @@ pub struct AsocXml {
     /// How many boxes the bounds left out: one for each `asoc` nested too
     /// deep (what is inside it is not counted), one for each child box that
     /// does not fit inside its `asoc` (the boxes after it there are not
-    /// read or counted), and one for each `xml ` box past the first 4096.
+    /// read or counted), one for each `xml ` box past the first 4096, and
+    /// one for an `asoc` of length 0 at the end of the file.
     /// 0 when every `xml ` box inside the `asoc` boxes is in
     /// [`entries`](Self::entries).
     pub left_out: usize,

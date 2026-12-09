@@ -1486,17 +1486,19 @@ pub(crate) fn metadata(
         read_before(file, kept)?;
         *before = Some(kept.clone());
     }
-    let open = after.open_last().filter(|_| open_last);
+    // An `asoc` of length 0 is not read (see [`asoc`]): it is counted
+    // whatever bytes follow, so every read counts it alike.
+    let open_asoc = after.last_kind() == Some(*b"asoc");
+    let open = after
+        .open_last()
+        .filter(|_| open_last)
+        .filter(|_| !open_asoc);
     let done = kept.records;
     let built = Copier::twice(|copier| {
         let mut whole = Passthrough::of(kept);
         passthrough(after.whole_from(done)?, copier, &mut whole)?;
         let mut open_boxes = Passthrough {
             rreq_seen: whole.rreq_seen,
-            asoc: asoc::Collected {
-                taken: whole.asoc.taken,
-                ..asoc::Collected::default()
-            },
             ..Passthrough::default()
         };
         passthrough(open.into_iter().map(Ok), copier, &mut open_boxes)?;
@@ -1509,7 +1511,6 @@ pub(crate) fn metadata(
     kept.ipr = whole.ipr.finish();
     kept.uuid_info = whole.uuid_info.finish();
     kept.asoc = whole.asoc.entries.finish();
-    kept.asoc_taken = whole.asoc.taken;
     kept.asoc_left_out = whole.asoc.left_out;
     if kept.rreq.is_none() && whole.rreq_seen {
         kept.rreq = Some(whole.rreq);
@@ -1543,9 +1544,8 @@ pub(crate) fn metadata(
         ipr: with_open(&kept.ipr, open.ipr),
         uuid_info: with_open(&kept.uuid_info, open.uuid_info),
         asoc_xml: AsocXml {
-            entries: with_open(&kept.asoc, open.asoc.entries),
-            // The open box's count starts at 0.
-            left_out: kept.asoc_left_out.saturating_add(open.asoc.left_out),
+            entries: kept.asoc.clone(),
+            left_out: kept.asoc_left_out.saturating_add(usize::from(open_asoc)),
         },
         image_header: ImageHeader {
             compression: ihdr.compression,
@@ -1602,7 +1602,6 @@ fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
     kept.ipr = whole.ipr.finish();
     kept.uuid_info = whole.uuid_info.finish();
     kept.asoc = whole.asoc.entries.finish();
-    kept.asoc_taken = whole.asoc.taken;
     kept.asoc_left_out = whole.asoc.left_out;
     if whole.rreq_seen {
         kept.rreq = Some(whole.rreq);
@@ -1645,7 +1644,8 @@ impl Passthrough {
             uuid_info: Extender::of(kept.uuid_info.clone()),
             asoc: asoc::Collected {
                 entries: Extender::of(kept.asoc.clone()),
-                taken: kept.asoc_taken,
+                // Every `xml ` box taken into kept lists is in them.
+                taken: kept.asoc.len(),
                 left_out: kept.asoc_left_out,
             },
             rreq_seen: kept.rreq.is_some(),

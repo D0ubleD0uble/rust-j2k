@@ -162,15 +162,28 @@ fn hostile() -> Vec<(&'static str, Vec<u8>)> {
             "gml_asoc",
             file(
                 &header,
-                &[gml.clone()],
+                std::slice::from_ref(&gml),
                 &jp2c,
                 &[gml.clone(), xml_after[0].clone()],
             ),
         ),
-        ("deep_asoc", file(&header, &[deep.clone()], &jp2c, &[deep])),
+        (
+            "deep_asoc",
+            file(
+                &header,
+                std::slice::from_ref(&deep),
+                &jp2c,
+                std::slice::from_ref(&deep),
+            ),
+        ),
         (
             "asoc_cut_child",
-            file(&header, &[cut.clone()], &jp2c, &[cut]),
+            file(
+                &header,
+                std::slice::from_ref(&cut),
+                &jp2c,
+                std::slice::from_ref(&cut),
+            ),
         ),
         (
             "colr_2_bytes_after_codestream",

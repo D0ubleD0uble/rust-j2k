@@ -154,11 +154,9 @@ pub(crate) struct Lists {
     pub(crate) uuid: MetadataList<UuidBox>,
     pub(crate) ipr: MetadataList<IprBox>,
     pub(crate) uuid_info: MetadataList<UuidInfo>,
-    /// The `xml ` boxes inside the `asoc` boxes, how many of them the
-    /// bounds counted (those left out not among them), and how many boxes
-    /// the bounds left out (see [`asoc`](super::asoc)).
+    /// The `xml ` boxes inside the `asoc` boxes, and how many boxes the
+    /// bounds left out (see [`asoc`](super::asoc)).
     pub(crate) asoc: MetadataList<LabeledXml>,
-    pub(crate) asoc_taken: usize,
     pub(crate) asoc_left_out: usize,
     /// The first `rreq` among them, once one is: `None` inside for one that
     /// does not parse.

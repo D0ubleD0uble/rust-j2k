@@ -488,7 +488,7 @@ impl IncrementalDecoder {
     /// end of the bytes fed: a `jp2h` is read on from its last whole child, a
     /// `colr`, `pclr`, `cmap` or `cdef` that passed is not read again, and any
     /// other is checked on at most its first 258 bytes. Such a box of a type
-    /// the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, `asoc`, `rreq`) is left
+    /// the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, `rreq`) is left
     /// out of the header, as more bytes can still change it;
     /// [`finish`](Self::finish) and [`refine`](Self::refine) report it. Fed 4
     /// KiB at a time, such a box, or a million small `xml ` boxes, costs the
@@ -535,7 +535,7 @@ impl IncrementalDecoder {
     /// file whose tiles' sizes show them within the caps; otherwise a few
     /// hundred bytes, plus the counts above. In a JP2 file the walks past the
     /// boxes before the codestream are kept from the first call, a change of
-    /// options included, for as long as the decoder lives: 2512 bytes and up to
+    /// options included, for as long as the decoder lives: 2656 bytes and up to
     /// five error messages, 184 bytes for what the walk read of the boxes
     /// before the codestream, the 24-byte records of the header boxes above (at
     /// most 3.2 bytes for each byte of those boxes, plus 128 bytes), and the

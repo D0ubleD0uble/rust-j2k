@@ -185,9 +185,8 @@ fn an_asoc_with_a_child_that_does_not_fit_keeps_what_comes_before_it() {
 }
 
 /// Only the first [`MAX_ENTRIES`] `xml ` boxes inside the `asoc` boxes are
-/// kept, counted over the boxes before and after the codestream, a last box
-/// of length 0 among them; each one past them is counted, and the decode
-/// goes on.
+/// kept, counted over the boxes before and after the codestream; each one
+/// past them is counted, and the decode goes on.
 #[test]
 fn xml_boxes_past_the_entry_bound_are_left_out_and_counted() {
     assert_eq!(MAX_ENTRIES, 4096);
@@ -198,55 +197,55 @@ fn xml_boxes_past_the_entry_bound_are_left_out_and_counted() {
         children.extend((0..n).map(|i| xml(&(i as u32).to_be_bytes())));
         children.concat()
     };
-    let last = [
-        ("whole", bx(b"asoc", &children(after))),
-        ("length 0", open_box(b"asoc", &children(after))),
-    ];
-    for (name, last) in last {
-        let bytes = file(&[
-            jp2_ftyp(),
-            good_jp2h(),
-            bx(b"asoc", &children(before)),
-            jp2c(),
-            last,
-        ]);
-        let metadata = metadata_of(&bytes);
-        let got = &metadata.asoc_xml;
-        assert_eq!(got.entries.len(), MAX_ENTRIES, "{name}");
-        assert_eq!(got.left_out, before + after - MAX_ENTRIES, "{name}");
-        let last = got.entries.last().unwrap();
-        assert_eq!(last.payload, 9u32.to_be_bytes(), "{name}");
-        assert_eq!(last.labels, [Payload::copy_of(b"many")], "{name}");
-    }
+    let bytes = file(&[
+        jp2_ftyp(),
+        good_jp2h(),
+        bx(b"asoc", &children(before)),
+        jp2c(),
+        bx(b"asoc", &children(after)),
+    ]);
+    let metadata = metadata_of(&bytes);
+    let got = &metadata.asoc_xml;
+    assert_eq!(got.entries.len(), MAX_ENTRIES);
+    assert_eq!(got.left_out, before + after - MAX_ENTRIES);
+    let last = got.entries.last().unwrap();
+    assert_eq!(last.payload, 9u32.to_be_bytes());
+    assert_eq!(last.labels, [Payload::copy_of(b"many")]);
 }
 
-/// An `asoc` of length 0, the last box of the file after the codestream, is
-/// read to the end of the file. The incremental decoder's `header` leaves
-/// it out while more bytes can change it, as it does an `xml ` there, and
-/// `finish` reports it.
+/// An `asoc` of length 0, the last box of the file after the codestream,
+/// runs to the end of the input, so its contents change as a stream grows.
+/// It is not read and is counted as one box left out, the same by every
+/// read: `decode`, `read_header`, and the incremental decoder's `header` on
+/// each prefix that holds its type and `finish`.
 #[test]
-fn a_last_asoc_of_length_0_is_read_to_the_end_of_the_file() {
-    let bytes = file(&[
+fn a_last_asoc_of_length_0_is_counted_not_read() {
+    let before = file(&[
         jp2_ftyp(),
         good_jp2h(),
         asoc(&[lbl(b"before"), xml(b"<before/>")]),
         jp2c(),
-        open_box(b"asoc", &[lbl(b"open"), xml(b"<open/>")].concat()),
     ]);
+    let open = open_box(b"asoc", &[lbl(b"open"), xml(b"<open/>")].concat());
+    let bytes = [before.clone(), open.clone()].concat();
     let metadata = metadata_of(&bytes);
-    let want = [
-        entry(&[b"before"], b"<before/>"),
-        entry(&[b"open"], b"<open/>"),
-    ];
-    assert_eq!(entries(&metadata.asoc_xml), want);
+    assert_eq!(
+        entries(&metadata.asoc_xml),
+        [entry(&[b"before"], b"<before/>")]
+    );
+    assert_eq!(metadata.asoc_xml.left_out, 1);
 
     let mut decoder = IncrementalDecoder::new(DecodeOptions::default()).unwrap();
-    decoder.feed(&bytes);
-    let header = decoder.header().unwrap().unwrap();
-    let held = header.jp2.as_ref().unwrap();
-    assert_eq!(entries(&held.asoc_xml), want[..1]);
-    let image = decoder.finish().unwrap();
-    assert_eq!(image.jp2, Some(metadata));
+    decoder.feed(&before);
+    for &byte in &open {
+        decoder.feed(&[byte]);
+        let header = decoder.header().unwrap().unwrap();
+        let held = header.jp2.unwrap().asoc_xml;
+        let typed = decoder.bytes_fed() >= before.len() + 8;
+        assert_eq!(held.entries, metadata.asoc_xml.entries);
+        assert_eq!(held.left_out, usize::from(typed), "{}", decoder.bytes_fed());
+    }
+    assert_eq!(decoder.finish().unwrap().jp2, Some(metadata));
 }
 
 /// Labels and payloads are reported byte for byte: a label's terminating NUL

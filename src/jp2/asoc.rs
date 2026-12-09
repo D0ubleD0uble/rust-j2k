@@ -16,7 +16,13 @@
 //!
 //! The children of an `asoc` are read as inside any superbox ([`Boxes`]): a
 //! child that does not fit ends the walk of that `asoc`, and the boxes read
-//! before it are kept. Every payload is a slice of the input, copied with
+//! before it are kept. An `asoc` of length 0, the last box of the file,
+//! runs to the end of the input, so what it holds changes as bytes are
+//! appended: it is not read, and is counted as one box left out, so that
+//! every read of a stream, [`IncrementalDecoder::header`] included, reports
+//! it alike.
+//!
+//! [`IncrementalDecoder::header`]: crate::IncrementalDecoder::header Every payload is a slice of the input, copied with
 //! the read's [`Copier`], and each label is copied once however many `xml `
 //! boxes it labels, so the bytes copied are bounded by the input.
 

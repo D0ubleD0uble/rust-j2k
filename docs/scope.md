@@ -122,8 +122,9 @@ Limits inside the decoded rows:
 - A file that claims neither `jp2 ` nor `jph ` compatibility (a pure JPX,
   JPM or MJ2 file) is refused.
 - `asoc` boxes are read to 8 levels deep, and the first 4096 `xml ` boxes
-  inside them are kept. The rest are left out and counted
-  (`AsocXml::left_out`), and the decode goes on. The GML and GeoTIFF are
+  inside them are kept. The rest, and an `asoc` of length 0 at the end of
+  the file, are left out and counted (`AsocXml::left_out`), and the decode
+  goes on. The GML and GeoTIFF are
   returned as bytes, not interpreted.
 - A palette channel that looks up another palette column is refused, and so
   is a palette column deeper than 31 bits unsigned or 32 bits signed.

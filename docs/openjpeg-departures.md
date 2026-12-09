@@ -2134,7 +2134,10 @@ from there. The first box of an `asoc` says what the rest are about; when it
 is a `lbl `, its contents are a step of the label path. Nothing in an `asoc`
 can fail a decode, as OpenJPEG never reads it: a child that does not fit
 ends the read of that `asoc` and is counted in `AsocXml::left_out`, as are an
-`asoc` more than 8 deep and each `xml ` box past the first 4096. The boxes are
+`asoc` more than 8 deep, each `xml ` box past the first 4096, and an `asoc`
+of length 0 at the end of the file, which is not read: its contents change as
+a stream grows, and leaving it out of every read keeps
+`IncrementalDecoder::header` the same as `read_header`. The boxes are
 read wherever `xml ` and `uuid` are collected: at the top level before the
 codestream, and after it as far as OpenJPEG's walk there goes.
 
