@@ -41,12 +41,14 @@
 //!
 //! [`inverse`] drives those kernels over the subband layout in [`SubbandCoeffs`].
 //! Per resolution level (coarsest first) it copies the four subbands into one
-//! grid, interleaving the rows by the ISO `yob` parity as it copies: LL and HL
-//! to the low-pass rows, LH and HH to the high-pass rows, with LL and LH on
-//! the left of each row and HL and HH on the right. It then runs the 1-D
-//! synthesis across every row, which it lifts as those two halves and
-//! interleaves by the `xob` parity after, and down every column. The merged
-//! grid is the next finer level's LL; after the last level it is the
+//! grid as four blocks — LL top left, HL top right, LH bottom left, HH bottom
+//! right — then runs the 1-D synthesis across every row and down every column,
+//! interleaving each row and column by the ISO `(xob, yob)` parity: LL to the
+//! low-pass row and column, HL to the low-pass row and high-pass column, LH
+//! the reverse, HH to both high-pass. A row is lifted as its two halves and
+//! interleaved after, and written to its row in image order; the columns are
+//! then lifted in place, a whole row at a time. The merged grid is the next
+//! finer level's LL; after the last level it is the
 //! full-resolution raster of that tile-component (pre level-shift), which
 //! [`crate::image::Canvas`] places into the image.
 //!
@@ -179,17 +181,19 @@ fn reconstruct<S: Synthesis>(bands: Bands<S::Sample>) -> Band<S::Sample> {
 /// The four bands hold the level's `width * height` samples. The grid starts
 /// as zeroed memory, which the operating system maps a page at a time as it
 /// is first written when the allocator takes fresh pages for it, as it does
-/// for a large grid. The bands are copied into the grid one at a time, each
+/// for a large grid. The bands are copied into the grid as four blocks, each
 /// freed once it is copied, so the bands and the grid peak at the level's
 /// size plus its largest band. LL is the largest, a quarter of the level
 /// rounded up to whole rows and columns, so the peak is about 1.25 times the
 /// level's size. Reading the bands straight into the interleave instead would
 /// keep LL and HL alive until the whole top half of the grid is written, and
-/// peak at 1.5 times.
+/// peak at 1.5 times. So would copying the bands' rows straight to their
+/// interleaved rows on a grid whose rows are shorter than a page: each band
+/// would then write to every page of the grid while the others are alive.
 ///
-/// The row pass holds one row, `width` samples, and frees it when it ends.
-/// The column pass lifts the grid in place and holds no buffer. The level's
-/// peak is the grid plus the larger of the largest band and one row.
+/// The row pass holds two rows, `2 * width` samples, and one bit a row; the
+/// column pass lifts the grid in place and holds nothing. The level's peak is
+/// the grid plus the larger of the largest band and the row pass's buffers.
 fn merge_level<S: Synthesis>(
     ll: Band<S::Sample>,
     detail: DetailBands<S::Sample>,
@@ -236,20 +240,14 @@ fn merge_level<S: Synthesis>(
             data: ll.data,
         };
     }
-    // Each band row goes to the grid row of its parity: LL and HL rows are
-    // low-pass, at `2 * r + cas_y`, and LH and HH rows high-pass, at
-    // `2 * r + 1 - cas_y`. LL and LH fill the left of a row, HL and HH the
-    // right. Seen from the band's first row, its rows are every other grid
-    // row, a stride of two rows.
     let mut grid = vec![S::Sample::default(); width * height];
-    for (band, left, parity) in [
-        (ll, 0, cas_y),
-        (hl, low_x, cas_y),
-        (lh, 0, 1 - cas_y),
-        (hh, low_x, 1 - cas_y),
+    for (band, left, top) in [
+        (ll, 0, 0),
+        (hl, low_x, 0),
+        (lh, 0, low_y),
+        (hh, low_x, low_y),
     ] {
-        let rows = &mut grid[parity * width..];
-        blit(rows, 2 * width, &band.data, band.width, left, 0);
+        blit(&mut grid, width, &band.data, band.width, left, top);
     }
 
     // Synthesis is separable, but the 5/3 integer lifting rounds, so the two
@@ -262,20 +260,14 @@ fn merge_level<S: Synthesis>(
     // zero columns. Legal input — a narrow edge tile with enough decomposition
     // levels reaches it. Such a level returned above.
     //
-    // Each row of the grid holds its low-pass samples on the left and its
-    // high-pass samples on the right, which are the two halves the split
-    // kernel lifts in place. The row is then interleaved through `line` and
-    // copied back. The rows are already in image order, so the column pass
-    // lifts the grid in place, a whole row at a time.
-    let mut line = vec![S::Sample::default(); width];
-    for row in grid.chunks_exact_mut(width) {
+    // The row pass also puts the rows in image order (see `rows_in_order`),
+    // so the column pass lifts the grid in place, a whole row at a time.
+    rows_in_order(&mut grid, width, low_y, cas_y, |row, out| {
         let (low, high) = row.split_at_mut(low_x);
         let (even, odd) = if cas_x == 0 { (low, high) } else { (high, low) };
         S::inverse_split(even, odd, cas_x);
-        interleave(&mut line, even, odd);
-        row.copy_from_slice(&line);
-    }
-    drop(line);
+        interleave(out, even, odd);
+    });
     S::inverse_rows(&mut grid, width, 0..width, cas_y);
 
     Band {
@@ -286,7 +278,63 @@ fn merge_level<S: Synthesis>(
     }
 }
 
-/// Write `even` to the even indices of `out` and `odd` to the odd ones.
+/// The row pass of [`merge_level`]: run `lift` on every row of `grid`, `width`
+/// wide, and move the rows from block order to image order.
+///
+/// `lift(row, out)` lifts one row of the grid in place and writes the
+/// reconstructed row to `out`. The grid holds its rows in block order: the
+/// `low_y` low-pass rows first, then the high-pass rows. Low-pass row `r`
+/// belongs at image row `2 * r + cas_y`, and high-pass row `r` at
+/// `2 * r + 1 - cas_y`.
+///
+/// Each row is lifted once, and its result goes straight to its image row:
+/// before it is overwritten, the row already there is lifted into the second
+/// buffer, and its result goes on to its own image row in turn, until the
+/// chain comes back to where it started. So the rows reach image order with
+/// the one copy back that the row pass makes anyway.
+fn rows_in_order<T: Copy + Default>(
+    grid: &mut [T],
+    width: usize,
+    low_y: usize,
+    cas_y: usize,
+    lift: impl Fn(&mut [T], &mut [T]),
+) {
+    let height = grid.len() / width;
+    let image_row = |r: usize| {
+        if r < low_y {
+            2 * r + cas_y
+        } else {
+            2 * (r - low_y) + 1 - cas_y
+        }
+    };
+    let mut line = vec![T::default(); width];
+    let mut next = vec![T::default(); width];
+    // One bit per row: set once its image row holds its lifted result.
+    let mut placed = vec![0u64; height.div_ceil(64)];
+    for start in 0..height {
+        if placed[start / 64] >> (start % 64) & 1 == 1 {
+            continue;
+        }
+        lift(&mut grid[start * width..(start + 1) * width], &mut line);
+        let mut from = start;
+        loop {
+            let to = image_row(from);
+            placed[to / 64] |= 1 << (to % 64);
+            let row = &mut grid[to * width..(to + 1) * width];
+            if to != start {
+                lift(row, &mut next);
+            }
+            row.copy_from_slice(&line);
+            if to == start {
+                break;
+            }
+            std::mem::swap(&mut line, &mut next);
+            from = to;
+        }
+    }
+}
+
+/// Write `even` to the even indices of `out` and `odd` to the odd ones./// Write `even` to the even indices of `out` and `odd` to the odd ones.
 /// `out` holds `even.len() + odd.len()` samples, and `even` has as many as
 /// `odd` or one more.
 fn interleave<T: Copy>(out: &mut [T], even: &[T], odd: &[T]) {

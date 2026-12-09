@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The inverse wavelet's vertical pass lifts whole rows in place instead of
+  copying eight columns at a time out and back. A whole decode retires 0.4%
+  to 3.4% fewer instructions on the conformance and benchmark files, and a
+  tall tile under 16 samples wide no longer holds a buffer as tall as the tile:
+  a one-sample-wide tile of 2^24 samples peaks at about 89 MiB instead of
+  153 MiB. The output does not change (#849).
+
 ## [0.6.0] - 2026-12-07
 
 ### Migrating from 0.5
