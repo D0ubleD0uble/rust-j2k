@@ -749,11 +749,13 @@ impl UuidBox {
 /// and the like) are skipped. Nothing is parsed: the labels and the XML are
 /// the bytes the boxes hold.
 ///
-/// The read is bounded, and what is past a bound is left out and counted in
-/// [`left_out`](Self::left_out), never failing a decode: an `asoc` nested
-/// more than 8 deep (the top-level one is 1) is not read, nor is any box
-/// after one inside an `asoc` that does not fit it, and only the first 4096
-/// `xml ` boxes of the file are kept.
+/// The read is bounded. What it leaves out is counted in
+/// [`left_out`](Self::left_out) and never fails a decode:
+///
+/// - an `asoc` nested more than 8 deep (the top-level one is 1);
+/// - a child box that does not fit inside its `asoc`, and the boxes after it
+///   there;
+/// - every `xml ` box after the first 4096 in the file.
 ///
 /// ```
 /// use rust_j2k::read_header;
@@ -802,9 +804,10 @@ pub struct AsocXml {
     /// Each `xml ` box inside a top-level `asoc`, in file order (depth
     /// first), including those after the codestream. A clone shares them.
     pub entries: MetadataList<LabeledXml>,
-    /// How many boxes the bounds left out: each `asoc` nested too deep,
-    /// each `asoc` whose contents end in a box that does not fit (the boxes
-    /// from there on are not read), and each `xml ` box past the first 4096.
+    /// How many boxes the bounds left out: one for each `asoc` nested too
+    /// deep (what is inside it is not counted), one for each child box that
+    /// does not fit inside its `asoc` (the boxes after it there are not
+    /// read or counted), and one for each `xml ` box past the first 4096.
     /// 0 when every `xml ` box inside the `asoc` boxes is in
     /// [`entries`](Self::entries).
     pub left_out: usize,

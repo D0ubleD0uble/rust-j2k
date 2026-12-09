@@ -185,26 +185,39 @@ fn an_asoc_with_a_child_that_does_not_fit_keeps_what_comes_before_it() {
 }
 
 /// Only the first [`MAX_ENTRIES`] `xml ` boxes inside the `asoc` boxes are
-/// kept, counted over the boxes before and after the codestream; each one
-/// past them is counted, and the decode goes on.
+/// kept, counted over the boxes before and after the codestream, a last box
+/// of length 0 among them; each one past them is counted, and the decode
+/// goes on.
 #[test]
 fn xml_boxes_past_the_entry_bound_are_left_out_and_counted() {
     assert_eq!(MAX_ENTRIES, 4096);
     let before = MAX_ENTRIES - 10;
     let after = 13;
-    let many = |n: usize| {
+    let children = |n: usize| {
         let mut children = vec![lbl(b"many")];
         children.extend((0..n).map(|i| xml(&(i as u32).to_be_bytes())));
-        asoc(&children)
+        children.concat()
     };
-    let bytes = file(&[jp2_ftyp(), good_jp2h(), many(before), jp2c(), many(after)]);
-    let metadata = metadata_of(&bytes);
-    let got = &metadata.asoc_xml;
-    assert_eq!(got.entries.len(), MAX_ENTRIES);
-    assert_eq!(got.left_out, before + after - MAX_ENTRIES);
-    let last = got.entries.last().unwrap();
-    assert_eq!(last.payload, 9u32.to_be_bytes());
-    assert_eq!(last.labels, [Payload::copy_of(b"many")]);
+    let last = [
+        ("whole", bx(b"asoc", &children(after))),
+        ("length 0", open_box(b"asoc", &children(after))),
+    ];
+    for (name, last) in last {
+        let bytes = file(&[
+            jp2_ftyp(),
+            good_jp2h(),
+            bx(b"asoc", &children(before)),
+            jp2c(),
+            last,
+        ]);
+        let metadata = metadata_of(&bytes);
+        let got = &metadata.asoc_xml;
+        assert_eq!(got.entries.len(), MAX_ENTRIES, "{name}");
+        assert_eq!(got.left_out, before + after - MAX_ENTRIES, "{name}");
+        let last = got.entries.last().unwrap();
+        assert_eq!(last.payload, 9u32.to_be_bytes(), "{name}");
+        assert_eq!(last.labels, [Payload::copy_of(b"many")], "{name}");
+    }
 }
 
 /// An `asoc` of length 0, the last box of the file after the codestream, is
