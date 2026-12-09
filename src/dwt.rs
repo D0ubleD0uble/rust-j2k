@@ -312,7 +312,7 @@ fn rows_in_order<T: Copy + Default>(
     // One bit per row: set once its image row holds its lifted result.
     let mut placed = vec![0u64; height.div_ceil(64)];
     for start in 0..height {
-        if placed[start / 64] >> (start % 64) & 1 == 1 {
+        if (placed[start / 64] >> (start % 64)) & 1 == 1 {
             continue;
         }
         lift(&mut grid[start * width..(start + 1) * width], &mut line);
@@ -334,7 +334,7 @@ fn rows_in_order<T: Copy + Default>(
     }
 }
 
-/// Write `even` to the even indices of `out` and `odd` to the odd ones./// Write `even` to the even indices of `out` and `odd` to the odd ones.
+/// Write `even` to the even indices of `out` and `odd` to the odd ones.
 /// `out` holds `even.len() + odd.len()` samples, and `even` has as many as
 /// `odd` or one more.
 fn interleave<T: Copy>(out: &mut [T], even: &[T], odd: &[T]) {
@@ -393,8 +393,8 @@ fn row_and_neighbors<T>(
 /// `s` runs on row `front - s - 1` as the sweep reaches row `front`, after
 /// `prepare` on row `front` and the steps before `s`. By then the rows beside
 /// it have had step `s - 1`, the one below in this same round, and neither
-/// has had step `s + 1` yet, which comes a round later for the row below and
-/// after step `s` in this round for the row above. Each step so reads its
+/// has had step `s + 1` yet, which comes two rounds later for the row below
+/// and after step `s` in this round for the row above. Each step so reads its
 /// neighbors in the state one sweep per step would give it, and the result is
 /// the same sample for sample.
 #[inline(always)]
@@ -476,7 +476,7 @@ fn predict_5_3(t: i32, left: i32, right: i32) -> i32 {
 /// the arithmetic right shifts floor toward negative infinity, matching the
 /// standard's `floor` even for negative operands.
 fn inverse_5_3_rows(grid: &mut [i32], width: usize, columns: Range<usize>, cas: usize) {
-    let n = if width == 0 { 0 } else { grid.len() / width };
+    let n = grid.len().checked_div(width).unwrap_or(0);
     // A lone low-pass sample passes through; a lone high-pass sample is halved
     // (F.3.8.2.1's single-sample case, `tiledp[0] /= 2` in `opj_idwt53_h`). The
     // truncating division is the reference's, not a floor: `/ 2`, not `>> 1`.
@@ -510,7 +510,7 @@ fn inverse_5_3_rows(grid: &mut [i32], width: usize, columns: Range<usize>, cas: 
 /// scaling, then the two update/predict lifting pairs in reverse order (`δ`
 /// update, `γ` predict, `β` update, `α` predict).
 fn inverse_9_7_rows(grid: &mut [f32], width: usize, columns: Range<usize>, cas: usize) {
-    let n = if width == 0 { 0 } else { grid.len() / width };
+    let n = grid.len().checked_div(width).unwrap_or(0);
     // A single sample passes through unchanged whichever band it belongs to —
     // `opj_v8dwt_decode`'s two early returns, which cover `sn <= 1, dn == 0`
     // (a lone low-pass sample) and `sn == 0, dn <= 1` (a lone high-pass one).
@@ -754,36 +754,51 @@ mod edge_extension {
         ((h >> 33) % 20_001) as i64 - 10_000
     }
 
-    /// Run `kernel` over `columns` of an `n`-row grid `width` wide filled
-    /// from [`sample`] through `make`, and check each column against
-    /// `reference` (inside `columns`) or untouched (outside), as bits.
-    fn check<T: Copy + PartialEq + std::fmt::Debug>(
-        n: usize,
-        cas: usize,
-        width: usize,
-        columns: Range<usize>,
+    /// A column kernel and what checks it: how a sample of [`sample`] is
+    /// made, the [`reflect`](reference::reflect) kernel, and the bits to
+    /// compare.
+    struct Filter<T> {
         make: fn(i64) -> T,
         kernel: fn(&mut [T], usize, Range<usize>, usize),
         reference: fn(&mut [T], usize),
         bits: fn(T) -> u32,
-    ) {
+    }
+
+    const F53: Filter<i32> = Filter {
+        make: |v| v as i32,
+        kernel: inverse_5_3_rows,
+        reference: reference::inverse_5_3,
+        bits: |v| v as u32,
+    };
+
+    const F97: Filter<f32> = Filter {
+        make: |v| v as f32 / 7.0,
+        kernel: inverse_9_7_rows,
+        reference: reference::inverse_9_7,
+        bits: f32::to_bits,
+    };
+
+    /// Run the filter's kernel over `columns` of an `n`-row grid `width`
+    /// wide, and check each column against the reference kernel (inside
+    /// `columns`) or untouched (outside), bit for bit.
+    fn check<T: Copy>(f: &Filter<T>, n: usize, cas: usize, width: usize, columns: Range<usize>) {
         let mut grid: Vec<T> = (0..n * width)
-            .map(|at| make(sample(at / width, at % width, n)))
+            .map(|at| (f.make)(sample(at / width, at % width, n)))
             .collect();
         let before = grid.clone();
-        kernel(&mut grid, width, columns.clone(), cas);
+        (f.kernel)(&mut grid, width, columns.clone(), cas);
         for k in 0..width {
             let mut want: Vec<T> = before.iter().skip(k).step_by(width).copied().collect();
             if columns.contains(&k) {
-                reference(&mut want, cas);
+                (f.reference)(&mut want, cas);
             }
             let got: Vec<u32> = grid
                 .iter()
                 .skip(k)
                 .step_by(width)
-                .map(|&v| bits(v))
+                .map(|&v| (f.bits)(v))
                 .collect();
-            let want: Vec<u32> = want.into_iter().map(bits).collect();
+            let want: Vec<u32> = want.into_iter().map(f.bits).collect();
             assert_eq!(
                 got, want,
                 "n {n} cas {cas} width {width} columns {columns:?} column {k}"
@@ -791,38 +806,12 @@ mod edge_extension {
         }
     }
 
-    fn check_5_3(n: usize, cas: usize, width: usize, columns: Range<usize>) {
-        check(
-            n,
-            cas,
-            width,
-            columns,
-            |v| v as i32,
-            inverse_5_3_rows,
-            reference::inverse_5_3,
-            |v| v as u32,
-        );
-    }
-
-    fn check_9_7(n: usize, cas: usize, width: usize, columns: Range<usize>) {
-        check(
-            n,
-            cas,
-            width,
-            columns,
-            |v| v as f32 / 7.0,
-            inverse_9_7_rows,
-            reference::inverse_9_7,
-            f32::to_bits,
-        );
-    }
-
     /// Both filters on one length and first parity: one column, nine
     /// columns, and columns 2 to 7 of nine.
     fn check_all(n: usize, cas: usize) {
         for (width, columns) in [(1, 0..1), (9, 0..9), (9, 2..7)] {
-            check_5_3(n, cas, width, columns.clone());
-            check_9_7(n, cas, width, columns);
+            check(&F53, n, cas, width, columns.clone());
+            check(&F97, n, cas, width, columns);
         }
     }
 
