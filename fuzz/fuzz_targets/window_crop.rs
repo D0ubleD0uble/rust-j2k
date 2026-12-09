@@ -21,9 +21,10 @@
 //! options are refused as [`rust_j2k::Error::InvalidOptions`] (an area with
 //! no sample of a component at the reduction, a component past the image's).
 //! Its size, and each of its components, must equal the whole decode's, cut
-//! to the area. A window may start one point before the image area's origin
-//! (it is cut to the image area), so an offset image gets one that overlaps
-//! its edge.
+//! to the area, and its origin (`Image::x_offset`, `y_offset`) must be that
+//! cut area's corner on the reduced grid. A window may start one point
+//! before the image area's origin (it is cut to the image area), so an offset
+//! image gets one that overlaps its edge.
 
 use libfuzzer_sys::fuzz_target;
 
@@ -186,6 +187,12 @@ fuzz_target!(|input: &[u8]| {
             at(cy1, 1, r).saturating_sub(at(cy0, 1, r))
         ),
         "{options:?}: image size"
+    );
+    // Its origin is the corner of that area, on the same grid (B.5).
+    assert_eq!(
+        (part.x_offset, part.y_offset),
+        (at(cx0, 1, r), at(cy0, 1, r)),
+        "{options:?}: image origin"
     );
     for (i, &c) in picks.iter().enumerate() {
         let (width, expected) = crop(&whole, c, image, area, r);

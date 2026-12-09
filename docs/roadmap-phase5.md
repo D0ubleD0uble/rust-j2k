@@ -539,7 +539,7 @@ P5.13 + P5.15 ─ P5.20 profile presets + rule checker ─┬─ P5.21 cinema 2K
    (P5.21, P5.22 also need P5.9, P5.11, P5.16;         ├─ P5.23 broadcast ─────────────────────────────────────────────┤
     P5.23, P5.24 also need P5.9, P5.10, P5.11)         └─ P5.24 IMF ───────────────────────────────────────────────────┤
 P5.25 fuzz targets + reject matrix (from P5.4, then throughout) ─────────────────────────────────────────────────────────┘
-Before P5.0: the `encode` feature declared. Before P5.7: #254 (the origin on Image). #414 has landed (#447).
+Before P5.0: the `encode` feature declared. #254 (the origin on Image) and #414 (#447) have landed.
 ```
 
 That is 28 steps: P5.0, P5.0b and P5.1 to P5.26. The diagram's right-hand
@@ -1328,9 +1328,10 @@ green with and without the `encode` feature.
 
 ## Prerequisites and open questions
 
-- **#254's origin grid** (#254 lands before P5.7): the
-  origin is on the grid of `width` and `height`, `ceil(XOsiz / 2^r)` under
-  a reduction and the window's corner under `region`.
+- **#254's origin grid** (landed as `Image::x_offset` and
+  `Image::y_offset`): the origin is on the grid of `width` and `height`,
+  `ceil(XOsiz / 2^r)` under a reduction and the window's corner under
+  `region`.
 - **Whether our tier-1 bytes can match OpenJPEG's** is unmeasured (P5.5). It
   decides whether P5.7, P5.10 to P5.12 and P5.16 get byte comparisons or
   only round trips; for 9/7 it also needs P5.1's indices to match.

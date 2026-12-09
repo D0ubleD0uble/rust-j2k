@@ -8,6 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Image::x_offset` and `Image::y_offset` give the image area's top-left
+  corner, on the same grid as `width` and `height`, so
+  `x_offset..x_offset + width` is the image area. A whole decode gives
+  `SIZ`'s `XOsiz` and `YOsiz` (the corner of `Header::image_area`), a
+  resolution reduction of `r` levels gives `ceil(XOsiz / 2^r)`, and a window
+  or tile decode gives that area's corner. Each component's size follows
+  from them: `ceil((x_offset + width) / dx) - ceil(x_offset / dx)`.
+  `Image::new` sets both to 0. `Image`'s `PartialEq` and `Debug` include the
+  origin, so to compare a decode with an image built by `Image::new`, set
+  `x_offset` and `y_offset` on the expected image (#254).
 - `Jp2Metadata::asoc_xml` reports each `xml ` box inside the file's
   association (`asoc`) boxes with the labels of the `asoc` boxes around it,
   so the GML of a GMLJP2 file (under `gml.data` and `gml.root-instance`) is

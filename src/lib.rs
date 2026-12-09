@@ -1284,7 +1284,9 @@ impl DecodeOptions {
     /// `ceil(x1 / 2^r) - ceil(x0 / 2^r)` at a reduction of `r`, and each
     /// component's is the same of `ceil(x0 / dx)` and `ceil(x1 / dx)` for its
     /// sub-sampling `dx` ([`ComponentInfo::width`] gives the formula for the
-    /// whole image). The samples are those of a whole decode at the same
+    /// whole image). [`Image::x_offset`] and [`Image::y_offset`] report the
+    /// window's origin on that grid: `ceil(x0 / 2^r)` and `ceil(y0 / 2^r)`.
+    /// The samples are those of a whole decode at the same
     /// position. [`ColorOutput::Srgb`] from sYCC with sub-sampled chroma is
     /// [`Error::Unsupported`] when the window, cut to the image area, does not
     /// cover all of it, as the chroma replication depends on where the

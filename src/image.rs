@@ -10,11 +10,13 @@ use crate::{DecodeReport, Error, Jp2Metadata, Result};
 
 /// A decoded image: the image area on the reference grid, plus its components.
 ///
+/// [`x_offset`](Self::x_offset), [`y_offset`](Self::y_offset),
 /// [`width`](Self::width) and [`height`](Self::height) describe the *reference
-/// grid* image area (`Xsiz - XOsiz` by `Ysiz - YOsiz`), which is the coordinate
+/// grid* image area (`XOsiz..Xsiz` by `YOsiz..Ysiz`), which is the coordinate
 /// space the components are registered against. Under a resolution reduction
-/// of `r` levels they are that area at the reduced resolution:
-/// `ceil(Xsiz / 2^r) - ceil(XOsiz / 2^r)` by the same in y. A sub-sampled component covers
+/// of `r` levels they are that area at the reduced resolution,
+/// `ceil(XOsiz / 2^r)..ceil(Xsiz / 2^r)` by the same in y, so the width is
+/// `ceil(Xsiz / 2^r) - ceil(XOsiz / 2^r)`. A sub-sampled component covers
 /// that same area with fewer samples, so its own
 /// [`Component::width`]/[`Component::height`] can be smaller. With unit
 /// sub-sampling, the common case, they are equal. A decode of part of the
@@ -42,6 +44,32 @@ pub struct Image {
     pub width: u32,
     /// The image area's height, as [`width`](Self::width).
     pub height: u32,
+    /// The image area's left edge, on the grid of [`width`](Self::width):
+    /// `x_offset..x_offset + width` is the image area.
+    ///
+    /// For a whole decode it is `XOsiz`, the `x0` of
+    /// [`Header::image_area`](crate::Header::image_area). Under a resolution
+    /// reduction of `r` levels it is `ceil(XOsiz / 2^r)`. For a decode of
+    /// part of the image (a window or a tile in
+    /// [`region`](crate::DecodeOptions::region)) it is the part's left edge,
+    /// reduced the same way: a window is first cut to the image area, so one
+    /// that starts left of `XOsiz` starts at `XOsiz`.
+    ///
+    /// Each component's samples sit on this grid as the `SIZ` marker places
+    /// them (ISO/IEC 15444-1 B.2). With `x1 = x_offset + width` and `dx` the
+    /// component's [`x_sampling`](Component::x_sampling), the component is
+    /// `ceil(x1 / dx) - ceil(x_offset / dx)` samples wide, and its first
+    /// sample is at `ceil(x_offset / dx) * dx`. That holds for
+    /// [`ComponentInfo::width`](crate::ComponentInfo::width) too. A JP2
+    /// palette or sRGB output that changes a channel's sub-sampling gives the
+    /// channel's new size by the same formula.
+    ///
+    /// [`Image::new`] sets it to 0.
+    pub x_offset: u32,
+    /// The image area's top edge, as [`x_offset`](Self::x_offset) in y: `YOsiz`
+    /// for a whole decode, `ceil(YOsiz / 2^r)` under a reduction, the part's
+    /// top edge for a window or a tile.
+    pub y_offset: u32,
     /// One entry per output channel, or per entry of
     /// [`components`](crate::DecodeOptions::components) when it is set. For a
     /// raw codestream, and for a JP2 file
@@ -107,7 +135,10 @@ pub struct Component {
 
 impl Image {
     /// Package `components` with the reference-grid image area they are
-    /// registered against, and no JP2 metadata ([`jp2`](Self::jp2) is `None`).
+    /// registered against, at origin `(0, 0)` ([`x_offset`](Self::x_offset)
+    /// and [`y_offset`](Self::y_offset) are 0), and no JP2 metadata
+    /// ([`jp2`](Self::jp2) is `None`). Set the origin on the result to place
+    /// the area elsewhere.
     /// The values are stored as given; only [`decode`](crate::decode) vouches
     /// for their consistency.
     #[must_use]
@@ -115,6 +146,8 @@ impl Image {
         Self {
             width,
             height,
+            x_offset: 0,
+            y_offset: 0,
             components,
             jp2: None,
             report: DecodeReport::default(),
@@ -476,7 +509,14 @@ pub(crate) fn assemble_over(
     // At a reduction the image area shrinks with its components, by the same
     // halve-and-round-up per dropped level.
     let (image_width, image_height) = area.image_extent_at(reduction);
-    Ok(Image::new(image_width, image_height, components))
+    // The origin is on the same grid: the area's top-left corner, rounded
+    // up per dropped level as each bound is (B.5).
+    let origin = area.image_rect().reduced(reduction);
+    Ok(Image {
+        x_offset: origin.x0,
+        y_offset: origin.y0,
+        ..Image::new(image_width, image_height, components)
+    })
 }
 
 /// Set tile `tile`'s samples to 0 in every component of `image`, a decode at
