@@ -8,18 +8,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Jp2Metadata::asoc_xml` reports each `xml ` box inside the file's
+  association (`asoc`) boxes with the labels of the `asoc` boxes around it,
+  so the GML of a GMLJP2 file (under `gml.data` and `gml.root-instance`) is
+  no longer lost. The read is bounded: an `asoc` nested more than 8 deep,
+  any `xml ` box past the first 4096 and an `asoc` of length 0 at the end of
+  the file are left out and counted in `AsocXml::left_out`, and never fail a
+  decode (#852).
+- `UuidBox::is_geojp2` and `UuidBox::GEOJP2` recognize a GeoJP2 `uuid`
+  box. The GeoTIFF inside it is not read (#852).
 - `DecodeOptions::with_cancel` takes a `CancelToken`, and `cancel` on any
   clone of the token stops a running decode from another thread. The decode
   returns the new `Error::Canceled`, whose `ErrorDetail` message says where
   it stopped (before which tile, in which tile's packets, before which
   band's code-block or which component's inverse wavelet). It is not
-  strict-only. It checks the
-  token before it reads the input, before each tile, packet and code-block,
-  and before each component's inverse wavelet; a decode with no token does
-  not check. `DecodeOptions::cancel_token` reads the token back.
-  `IncrementalDecoder::refine` and `finish` return `Canceled` too, and a
-  decoder whose token is canceled stays so: make a new one with a new token. `Error` is `#[non_exhaustive]`, so a
-  `match` with a `_` arm needs no change (#850).
+  strict-only. It checks the token before it reads the input, before each
+  tile, packet and code-block, and before each component's inverse wavelet;
+  a decode with no token does not check. `DecodeOptions::cancel_token` reads
+  the token back. `IncrementalDecoder::refine` and `finish` return
+  `Canceled` too, and a decoder whose token is canceled stays so: make a new
+  one with a new token. `Error` is `#[non_exhaustive]`, so a `match` with a
+  `_` arm needs no change (#850).
 
 ## [0.6.0] - 2026-12-07
 

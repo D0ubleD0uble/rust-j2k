@@ -371,7 +371,7 @@ figure of 750 bytes is from #583's probes and is not isolated here.
 
 The JP2 box walk keeps a 24-byte record (a type and a slice or range of the
 input) for each top-level box before the codestream that the metadata reports
-(`xml `, `uuid`, `jp2i`, `uinf` and the first `rreq`), for each `jp2h` child it
+(`xml `, `uuid`, `jp2i`, `uinf`, `asoc` and the first `rreq`), for each `jp2h` child it
 reads (`colr`, `bpcc`, `pclr`, `cmap`, `cdef`, `res `) and each box of those
 types but `res ` misplaced at the top level after `jp2h`, and for each box after
 the codestream that the metadata reports (the same types as before it, `uuid`
@@ -398,7 +398,7 @@ entry and the color space that share it. These sizes are those of a 64-bit
 target. On a 32-bit one a `Payload` and an `xml ` or `jp2i` entry are 20
 bytes, a `colr` 24, and a `uuid` or `uinf` 36, so a box costs as much or less.
 
-The first `rreq` is the one box that can cost more for its size. Its masks
+The first `rreq` is one box that can cost more for its size. Its masks
 are `Payload`s, held as the payloads above, and its features are entries in
 two lists: 32 bytes for a standard feature, which takes 2 bytes of the box
 and its mask, and 40 for a vendor feature, which takes 16 and its mask (24
@@ -411,6 +411,19 @@ metadata boxes, and about 4.6 MiB more for the first `rreq`. The box is read
 once, in the pass that keeps what it builds: the pass before it only checks
 the box, and walks it again only for masks long enough to share an
 allocation, so the box peaks at what it holds.
+
+The `xml ` boxes inside the top-level `asoc` boxes are the other entries
+whose number is capped rather than tied to their bytes. Each is a 64-byte
+entry and a list of the labels above it, at most 8 `Payload`s behind a
+16-byte header (24 and 20 bytes less on a 32-bit target), so up to about 270
+bytes an entry. Only the first 4096 are kept, so they hold at most about 1.1
+MiB, whatever the boxes' size, plus their payload bytes and each label's
+bytes once, which count as payload bytes: a label shared by many entries is
+copied once. The walk of an `asoc` enters at most 8 levels, keeps only the
+label path, and steps over each box once. What it leaves out (an `asoc`
+deeper than that, a child that does not fit, an `xml ` past the first 4096,
+an `asoc` of length 0 at the end of the file)
+is counted in `AsocXml::left_out` and costs nothing more.
 
 While the boxes are read, the walk's record of 24 bytes a box, in a list
 that grows by doubling, comes on top, and the lists are built as the

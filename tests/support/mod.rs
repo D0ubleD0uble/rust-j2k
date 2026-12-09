@@ -123,6 +123,16 @@ pub struct Jp2Snapshot {
     /// location's byte length, in file order. Absent in a record means none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uuid_info: Vec<(Vec<String>, usize)>,
+    /// Each `xml ` box inside a top-level `asoc` box, depth first: its label
+    /// path (each label as text, `\xNN` for a byte outside printable ASCII),
+    /// its payload length and its payload's SHA-256. Absent in a record means
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asoc_xml: Vec<(Vec<String>, usize, String)>,
+    /// How many boxes the `asoc` read left out. The box walker refuses a file
+    /// with any, so a record never holds it, and it must be 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub asoc_left_out: usize,
     /// The `ftyp` box.
     pub file_type: FileTypeSnapshot,
     /// The `ihdr` fields that are not taken from the codestream.
@@ -188,12 +198,22 @@ pub struct ReaderRequirementsSnapshot {
     pub vendor_features: Vec<(String, String)>,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 fn hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn code_text(code: &[u8; 4]) -> String {
-    code.iter()
+    text(code)
+}
+
+/// Bytes as text, `\xNN` for a byte outside printable ASCII.
+fn text(bytes: &[u8]) -> String {
+    bytes
+        .iter()
         .map(|&b| {
             if (0x20..=0x7e).contains(&b) {
                 char::from(b).to_string()
@@ -336,6 +356,19 @@ impl Jp2Snapshot {
                 .iter()
                 .map(|u| (u.ids.iter().map(hex).collect(), u.location.len()))
                 .collect(),
+            asoc_xml: metadata
+                .asoc_xml
+                .entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.labels.iter().map(|l| text(l)).collect(),
+                        e.payload.len(),
+                        jp2::sha256_hex(&e.payload),
+                    )
+                })
+                .collect(),
+            asoc_left_out: metadata.asoc_xml.left_out,
         }
     }
 }

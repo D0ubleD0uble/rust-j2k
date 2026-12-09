@@ -15,6 +15,7 @@ use crate::{
 use synth::bx;
 
 mod after;
+mod asoc;
 mod channels;
 mod cut;
 mod matrix;
@@ -215,6 +216,7 @@ fn a_jp2_decode_carries_the_metadata_skeleton() {
             uuid: Default::default(),
             ipr: Default::default(),
             uuid_info: Default::default(),
+            asoc_xml: Default::default(),
             image_header: ImageHeader {
                 compression: 7,
                 unknown_color_space: 0,
@@ -1369,8 +1371,9 @@ fn a_resolution_box_at_the_top_level_is_not_read() {
 }
 
 /// Every top-level `xml ` and `uuid` box comes back verbatim in file order,
-/// before and after the codestream. Ones nested in a skipped superbox
-/// (`asoc`), or inside `jp2h`, are not top-level and are not collected. A
+/// before and after the codestream. Ones nested in a superbox (`asoc`,
+/// whose `xml ` boxes are in `asoc_xml`), or inside `jp2h`, are not
+/// top-level and are not collected here. A
 /// `uuid` shorter than its identifier is skipped (OpenJPEG decodes such a
 /// file; measured with `opj_decompress`).
 #[test]

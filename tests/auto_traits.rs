@@ -9,14 +9,14 @@
 #[cfg(feature = "__fuzz")]
 use rust_j2k::fuzz::RepeatWork;
 use rust_j2k::{
-    AmountUnit, Association, CancelToken, ChannelDefinition, ChannelDefinitionEntry,
+    AmountUnit, AsocXml, Association, CancelToken, ChannelDefinition, ChannelDefinitionEntry,
     ChannelMapping, ChannelType, ColorOutput, ColorSpace, ColorSpecification, Component,
     ComponentInfo, DecodeOptions, DecodeReport, Error, ErrorDetail, FileType, Header, Image,
-    ImageHeader, IncrementalDecoder, IprBox, Jp2Metadata, LimitDetail, LimitKind, MappingKind,
-    MetadataList, MetadataListIntoIter, MetadataListIter, Palette, PaletteColumn, Payload, Raise,
-    Ratio, ReaderRequirements, Refined, RefusedAt, Region, ReportEntry, Res, Resolution,
-    SampleLimit, StandardFeature, TileGrid, UuidBox, UuidInfo, VendorFeature, Waiting, Window,
-    WorkLimit, XmlBox,
+    ImageHeader, IncrementalDecoder, IprBox, Jp2Metadata, LabeledXml, LimitDetail, LimitKind,
+    MappingKind, MetadataList, MetadataListIntoIter, MetadataListIter, Palette, PaletteColumn,
+    Payload, Raise, Ratio, ReaderRequirements, Refined, RefusedAt, Region, ReportEntry, Res,
+    Resolution, SampleLimit, StandardFeature, TileGrid, UuidBox, UuidInfo, VendorFeature, Waiting,
+    Window, WorkLimit, XmlBox,
 };
 
 // Used only in `const _` blocks, which Rust 1.87 does not count as a use.
@@ -72,6 +72,9 @@ const _: () = {
     holds::<IprBox>();
     holds::<UuidBox>();
     holds::<UuidInfo>();
+    holds::<AsocXml>();
+    holds::<LabeledXml>();
+    holds::<MetadataList<LabeledXml>>();
     holds::<Payload>();
     holds::<ChannelDefinition>();
     holds::<ChannelDefinitionEntry>();
