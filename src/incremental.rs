@@ -744,7 +744,7 @@ impl IncrementalDecoder {
         if fed < until {
             return Ok(Refined::Waiting(Waiting::MoreBytes { until }));
         }
-        self.tried = fed;
+        let tried = std::mem::replace(&mut self.tried, fed);
         // The ledger lives for the decode alone, so the decoder holds no
         // `Cell` between calls. Only the walks move into it: if the decode
         // panics, the code-block work spent stays, and the walks start
@@ -769,6 +769,12 @@ impl IncrementalDecoder {
             Ok(image) => {
                 self.decoded = fed;
                 return Ok(Refined::Image(image));
+            }
+            // Not kept: the next refine decodes again, without waiting for
+            // the bytes to double.
+            Err(Error::Canceled) => {
+                self.tried = tried;
+                return Err(Error::Canceled);
             }
             // More bytes can complete the header, and raise the work
             // bounds.

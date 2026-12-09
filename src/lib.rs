@@ -259,6 +259,7 @@
 // the stages private lets each one evolve freely
 // (the roadmap widens all of them) without churning the crate's committed
 // surface, and keeps the docs.rs page to what a caller can actually use.
+pub(crate) mod cancel;
 pub(crate) mod codestream;
 pub(crate) mod dwt;
 pub(crate) mod error;
@@ -284,6 +285,7 @@ pub(crate) mod window;
 #[doc(hidden)]
 pub mod fuzz;
 
+pub use cancel::CancelToken;
 pub use error::{AmountUnit, Error, ErrorDetail, LimitDetail, LimitKind, RefusedAt, Result};
 pub use header::{ComponentInfo, Header, TileGrid};
 pub use image::{Component, Image};
@@ -869,6 +871,7 @@ pub struct DecodeOptions {
     code_block_work_limit: WorkLimit,
     sample_limit: SampleLimit,
     strict: bool,
+    cancel: Option<CancelToken>,
     /// The fuzz targets' cap on the code-block work bound, set only by
     /// `fuzz::with_code_block_work_cap`; `None` everywhere else.
     pub(crate) code_block_work_cap: Option<u64>,
@@ -890,6 +893,7 @@ impl std::fmt::Debug for DecodeOptions {
             code_block_work_limit,
             sample_limit,
             strict,
+            cancel,
             code_block_work_cap,
         } = self;
         let mut s = f.debug_struct("DecodeOptions");
@@ -903,6 +907,9 @@ impl std::fmt::Debug for DecodeOptions {
             .field("code_block_work_limit", code_block_work_limit)
             .field("sample_limit", sample_limit)
             .field("strict", strict);
+        if let Some(cancel) = cancel {
+            s.field("cancel", cancel);
+        }
         if let Some(cap) = code_block_work_cap {
             s.field("code_block_work_cap", cap);
         }
@@ -925,6 +932,7 @@ impl Default for DecodeOptions {
             code_block_work_limit: WorkLimit::default(),
             sample_limit: SampleLimit::default(),
             strict: true,
+            cancel: None,
             code_block_work_cap: None,
         }
     }
@@ -1736,6 +1744,13 @@ impl DecodeOptions {
     pub fn strict(&self) -> bool {
         self.strict
     }
+
+    /// The token that cancels a decode under these options, if one was set
+    /// with [`with_cancel`](Self::with_cancel). The default has none.
+    #[must_use]
+    pub fn cancel_token(&self) -> Option<&CancelToken> {
+        self.cancel.as_ref()
+    }
 }
 
 impl DecodeOptions {
@@ -1948,6 +1963,30 @@ impl DecodeOptions {
     #[doc(alias = "allow_partial")]
     pub fn with_strict(mut self, strict: bool) -> Self {
         self.strict = strict;
+        self
+    }
+
+    /// These options with `token` to cancel a decode: once
+    /// [`token.cancel()`](CancelToken::cancel) is called, from any thread, a
+    /// decode under them stops and returns [`Error::Canceled`]. See
+    /// [`CancelToken`] for where it checks.
+    ///
+    /// ```
+    /// use rust_j2k::{CancelToken, DecodeOptions, Error, decode_with};
+    ///
+    /// # let bytes = include_bytes!(concat!(
+    /// #     env!("CARGO_MANIFEST_DIR"),
+    /// #     "/tests/fixtures/jpeg2000_regular_latlon.j2k"
+    /// # )).to_vec();
+    /// let token = CancelToken::new();
+    /// let options = DecodeOptions::default().with_cancel(token.clone());
+    /// assert_eq!(options.cancel_token(), Some(&token));
+    /// token.cancel();
+    /// assert!(matches!(decode_with(&bytes, &options), Err(Error::Canceled)));
+    /// ```
+    #[must_use]
+    pub fn with_cancel(mut self, token: CancelToken) -> Self {
+        self.cancel = Some(token);
         self
     }
 }

@@ -1321,12 +1321,14 @@ impl From<Refused> for Error {
 /// packet, so this bounds the work where the other limits cannot.
 ///
 /// It also carries the decode's sample limit, which sets the precincts and
-/// code-blocks each tile's walk may build ([`Budget::within`]).
+/// code-blocks each tile's walk may build ([`Budget::within`]), and its
+/// [`CancelToken`](crate::CancelToken), which [`spend`](Self::spend) checks.
 pub(crate) struct Meter {
     first: u64,
     left: Cell<u64>,
     refusal: Cell<Option<WorkRefusal>>,
     cap: crate::samples::Cap,
+    cancel: Option<crate::CancelToken>,
 }
 
 impl Meter {
@@ -1338,7 +1340,19 @@ impl Meter {
             left: Cell::new(first),
             refusal: Cell::new(None),
             cap: crate::samples::cap(&crate::SampleLimit::Default, 0),
+            cancel: None,
         }
+    }
+
+    /// This meter, with [`spend`](Self::spend) failing as
+    /// [`Error::Canceled`] once `cancel` is set.
+    pub(crate) fn watching(self, cancel: Option<crate::CancelToken>) -> Self {
+        Meter { cancel, ..self }
+    }
+
+    /// The token this meter checks.
+    pub(crate) fn cancel(&self) -> Option<&crate::CancelToken> {
+        self.cancel.as_ref()
     }
 
     /// This meter under the sample limit `cap`.
@@ -1390,7 +1404,11 @@ impl Meter {
     }
 
     /// Spend `n` visits, or refuse the walk for `why` when fewer are left.
+    /// Once the decode is canceled, fail as [`Error::Canceled`] instead,
+    /// spending nothing and recording no refusal, so the walk fails with
+    /// that error ([`Refused::Other`]).
     pub(crate) fn spend(&self, n: usize, why: WorkRefusal) -> Result<()> {
+        crate::cancel::check(self.cancel.as_ref(), crate::cancel::Site::Packet)?;
         if self.try_spend(n as u64) {
             Ok(())
         } else {

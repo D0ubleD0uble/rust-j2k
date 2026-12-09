@@ -275,7 +275,16 @@ pub enum Error {
     /// A decoder invariant was violated (declared geometry and decoded state
     /// disagreed where they never should); please file a bug.
     Inconsistent(ErrorDetail),
+    /// The caller canceled the decode through the
+    /// [`CancelToken`](crate::CancelToken) its options hold
+    /// ([`DecodeOptions::with_cancel`](crate::DecodeOptions::with_cancel)).
+    /// It says nothing about the input: the same decode without the token
+    /// may succeed or fail.
+    Canceled,
 }
+
+/// The message of [`Error::Canceled`].
+const CANCELED: &str = "the decode was canceled through its `CancelToken`";
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -288,6 +297,7 @@ impl fmt::Display for Error {
             Error::Limit(d) => write!(f, "limit: {d}"),
             Error::InvalidOptions(d) => write!(f, "invalid options: {d}"),
             Error::Inconsistent(d) => write!(f, "decoder bug (please report it): {d}"),
+            Error::Canceled => write!(f, "canceled: {CANCELED}"),
         }
     }
 }
@@ -315,6 +325,7 @@ impl Error {
             | Error::InvalidOptions(d)
             | Error::Inconsistent(d) => d.message(),
             Error::Limit(d) => d.message(),
+            Error::Canceled => CANCELED,
         }
     }
 
@@ -331,7 +342,8 @@ impl Error {
     /// skip, such as the packets of resolutions a reduction drops.
     ///
     /// It is false for every error that a decode with `strict` off can give
-    /// as well: any [`Error::Limit`] or [`Error::Incomplete`], damage or an
+    /// as well: any [`Error::Limit`], [`Error::Incomplete`] or
+    /// [`Error::Canceled`], damage or an
     /// unsupported feature that the input holds in full, and any error from
     /// a decode with `strict` off. A strict-only error is usually
     /// [`Error::Codestream`], but a fault in a tile-part header that the
@@ -377,7 +389,7 @@ impl Error {
             | Error::Unsupported(d)
             | Error::InvalidOptions(d)
             | Error::Inconsistent(d) => d.strict_only,
-            Error::Limit(_) => false,
+            Error::Limit(_) | Error::Canceled => false,
         }
     }
 
@@ -385,7 +397,8 @@ impl Error {
     /// [`is_strict_only`](Self::is_strict_only)), with [`STRICT_ONLY_HINT`]
     /// added to its message. Call it only where a decode with `strict` off
     /// lists a [`ReportEntry`](crate::ReportEntry) and reads on instead. An
-    /// [`Error::Limit`], which has no mark, is returned as it is.
+    /// [`Error::Limit`] or [`Error::Canceled`], which has no mark, is
+    /// returned as it is.
     pub(crate) fn strict_only(self) -> Error {
         fn mark(mut d: ErrorDetail) -> ErrorDetail {
             if !d.strict_only {
@@ -395,7 +408,10 @@ impl Error {
             d
         }
         debug_assert!(
-            !matches!(self, Error::Incomplete(_) | Error::Inconsistent(_)),
+            !matches!(
+                self,
+                Error::Incomplete(_) | Error::Inconsistent(_) | Error::Canceled
+            ),
             "{self:?}"
         );
         match self {
@@ -407,6 +423,7 @@ impl Error {
             Error::InvalidOptions(d) => Error::InvalidOptions(mark(d)),
             Error::Inconsistent(d) => Error::Inconsistent(mark(d)),
             Error::Limit(d) => Error::Limit(d),
+            Error::Canceled => Error::Canceled,
         }
     }
 

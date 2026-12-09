@@ -10,6 +10,7 @@
 pub(crate) mod ebcot;
 mod ht;
 
+use crate::cancel::{self, CancelToken, Site};
 use crate::codestream::MainHeader;
 use crate::codestream::markers::Transform;
 use crate::pipeline::{Band, Bands, DetailBands, SubbandCoeffs};
@@ -248,6 +249,7 @@ pub fn decode_code_blocks(
     coded: &CodedData<'_>,
     reduction: u8,
     wanted: &[bool],
+    cancel: Option<&CancelToken>,
 ) -> Result<Vec<Option<SubbandCoeffs>>> {
     coded
         .components
@@ -275,6 +277,7 @@ pub fn decode_code_blocks(
                     index,
                     component,
                     reduction,
+                    cancel,
                     |_| Ok(|q| q / 2),
                 )?))),
                 // On the irreversible arm the half bit must survive into the
@@ -289,6 +292,7 @@ pub fn decode_code_blocks(
                     index,
                     component,
                     reduction,
+                    cancel,
                     |band| {
                         let half_step = quant::half_step(header, index, band)?;
                         Ok(move |q| q as f32 * half_step)
@@ -400,6 +404,7 @@ fn assemble<'a, T, F, G>(
     comp: usize,
     coded: &ComponentCoded<'a>,
     reduction: u8,
+    cancel: Option<&CancelToken>,
     convert_for: G,
 ) -> Result<Bands<T>>
 where
@@ -447,6 +452,7 @@ where
             numbps(header, comp, band)?,
             coders,
             &mut scratch,
+            cancel,
             convert_for(band)?,
         )
     };
@@ -575,6 +581,7 @@ fn decode_subband<'a, T, F>(
     numbps: u32,
     coders: Coders,
     scratch: &mut Scratch<'a>,
+    cancel: Option<&CancelToken>,
     convert: F,
 ) -> Result<Band<T>>
 where
@@ -587,6 +594,7 @@ where
         if block.num_passes == 0 {
             continue;
         }
+        cancel::check(cancel, Site::CodeBlock)?;
         let coeffs = coders.decode(block, sb.kind, level, numbps, scratch)?;
         place_block(&mut data, sb.width, block, coeffs, &convert);
     }
@@ -672,6 +680,7 @@ mod tests {
             MAX_BIT_PLANES + 1,
             default_params(),
             &mut Scratch::default(),
+            None,
             |q| q,
         )
         .expect_err("must reject");
@@ -691,6 +700,7 @@ mod tests {
             MAX_BIT_PLANES,
             params,
             &mut Scratch::default(),
+            None,
             |q| q,
         )
         .expect_err("MAX_BIT_PLANES + 1 planes");
@@ -703,6 +713,7 @@ mod tests {
             MAX_BIT_PLANES - 1,
             params,
             &mut Scratch::default(),
+            None,
             |q| q,
         )
         .expect("in range");
@@ -714,9 +725,16 @@ mod tests {
     #[test]
     fn excess_zero_bit_planes_decodes_to_zeros() {
         let sb = one_block_subband(1, 5);
-        let band =
-            decode_subband::<i32, _>(&sb, 1, 4, default_params(), &mut Scratch::default(), |q| q)
-                .expect("saturates to zero coded planes, as the oracle does");
+        let band = decode_subband::<i32, _>(
+            &sb,
+            1,
+            4,
+            default_params(),
+            &mut Scratch::default(),
+            None,
+            |q| q,
+        )
+        .expect("saturates to zero coded planes, as the oracle does");
         assert!(band.data.iter().all(|&c| c == 0));
     }
 
@@ -730,6 +748,7 @@ mod tests {
             MAX_BIT_PLANES,
             default_params(),
             &mut Scratch::default(),
+            None,
             |q| q,
         )
         .expect("in range");
@@ -801,13 +820,14 @@ mod tests {
             numbps(&header, 0, 0).unwrap(),
             default_params(),
             &mut Scratch::default(),
+            None,
             |q| q,
         )
         .unwrap()
         .data[0];
         assert_ne!(q, 0);
 
-        let out = decode_code_blocks(&header, &coded, 0, &[true]).unwrap();
+        let out = decode_code_blocks(&header, &coded, 0, &[true], None).unwrap();
         let Some(SubbandCoeffs::Irreversible(bands)) = &out[0] else {
             panic!("expected the irreversible arm");
         };
@@ -869,12 +889,12 @@ mod tests {
             mixed: true,
         };
         let mut sb = one_block_subband(1, 0);
-        decode_subband::<i32, _>(&sb, 1, 1, coders, &mut Scratch::default(), |q| q)
+        decode_subband::<i32, _>(&sb, 1, 1, coders, &mut Scratch::default(), None, |q| q)
             .expect("a Part 1 block");
         sb.blocks[0].coder = Coder::Ht;
         let passes = sb.blocks[0].segments.first().unwrap().passes;
         sb.blocks[0].segments = [(passes, [&[0, 0][..]])].into_iter().collect();
-        let err = decode_subband::<i32, _>(&sb, 1, 1, coders, &mut Scratch::default(), |q| q)
+        let err = decode_subband::<i32, _>(&sb, 1, 1, coders, &mut Scratch::default(), None, |q| q)
             .expect_err("an HT block");
         let Error::Codestream(message) = &err else {
             panic!("got {err:?}")
@@ -895,7 +915,7 @@ mod tests {
             mixed: false,
             ..coders
         };
-        let err = decode_subband::<i32, _>(&sb, 1, 1, plain, &mut Scratch::default(), |q| q)
+        let err = decode_subband::<i32, _>(&sb, 1, 1, plain, &mut Scratch::default(), None, |q| q)
             .expect_err("an HT block");
         let Error::Codestream(message) = &err else {
             panic!("got {err:?}")
@@ -1233,9 +1253,16 @@ mod tests {
                 .map(|(&(at, shape), data)| shaped_block(at, shape, Coder::Part1, data))
                 .collect(),
         };
-        let band =
-            decode_subband::<i32, _>(&sb, 1, BUSY_PLANES, coders, &mut Scratch::default(), |q| q)
-                .unwrap();
+        let band = decode_subband::<i32, _>(
+            &sb,
+            1,
+            BUSY_PLANES,
+            coders,
+            &mut Scratch::default(),
+            None,
+            |q| q,
+        )
+        .unwrap();
         let mut expected = vec![0; 36 * 37];
         for block in &sb.blocks {
             let alone = coders
