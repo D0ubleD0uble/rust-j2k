@@ -112,6 +112,8 @@ The decoder decodes every quality layer unless a decode caps them (see
 | Palette (pclr), component mapping (cmap), channel definition (cdef) | Yes, with limits |
 | Resolution (res), capture and display | Yes |
 | xml and uuid boxes, passed through as bytes | Yes |
+| GeoJP2 uuid box, recognized; its GeoTIFF passed through as bytes | Yes |
+| xml boxes inside association (asoc) boxes, with their label paths (GMLJP2) | Yes, with limits |
 | IPR (jp2i) passed through as bytes; UUID info (uinf) read | Yes |
 | Reader requirements (rreq), file type (ftyp) and every colr box, reported | Yes |
 
@@ -119,6 +121,10 @@ Limits inside the decoded rows:
 
 - A file that claims neither `jp2 ` nor `jph ` compatibility (a pure JPX,
   JPM or MJ2 file) is refused.
+- `asoc` boxes are read to 8 levels deep, and the first 4096 `xml ` boxes
+  inside them are kept. The rest are left out and counted
+  (`AsocXml::left_out`), and the decode goes on. The GML and GeoTIFF are
+  returned as bytes, not interpreted.
 - A palette channel that looks up another palette column is refused, and so
   is a palette column deeper than 31 bits unsigned or 32 bits signed.
 - sRGB output handles sYCC and the restricted ICC profiles. With three or

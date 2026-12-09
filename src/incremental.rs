@@ -463,7 +463,7 @@ impl IncrementalDecoder {
     /// what that walk read, or the fault it found there, which it gives again.
     /// The `ftyp` codes, the `pclr`, `cmap` and `cdef` tables, the `colr`
     /// payloads and the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
-    /// `uinf` and its UUIDs, the first `rreq`) are read once, by the first call
+    /// `uinf` and its UUIDs, `asoc`, the first `rreq`) are read once, by the first call
     /// that finds the `jp2c` box, and each later header shares their lists
     /// ([`MetadataList`](crate::MetadataList)), tables and payloads
     /// ([`Payload`](crate::Payload)). Under
@@ -488,7 +488,7 @@ impl IncrementalDecoder {
     /// end of the bytes fed: a `jp2h` is read on from its last whole child, a
     /// `colr`, `pclr`, `cmap` or `cdef` that passed is not read again, and any
     /// other is checked on at most its first 258 bytes. Such a box of a type
-    /// the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, `rreq`) is left
+    /// the metadata reports (`xml `, `uuid`, `jp2i`, `uinf`, `asoc`, `rreq`) is left
     /// out of the header, as more bytes can still change it;
     /// [`finish`](Self::finish) and [`refine`](Self::refine) report it. Fed 4
     /// KiB at a time, such a box, or a million small `xml ` boxes, costs the

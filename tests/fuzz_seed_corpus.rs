@@ -9,7 +9,9 @@
 //! of 1024 entries, a `colr` of 2 bytes after the codestream, a valid `colr`
 //! in `jp2h` and a cut one after the codestream, a `jp2c` with an `XLBox`, with
 //! length 0, and a second one, a `bpcc` of the wrong length, a `SIZ` with
-//! `Csiz` 0, and 300 `xml ` boxes before the codestream.
+//! `Csiz` 0, 300 `xml ` boxes before the codestream, and `asoc` trees: a
+//! GMLJP2 one before and after the codestream, one nested past the depth
+//! bound, and one whose child does not fit.
 //!
 //! - `jp2_boxes` takes a variant byte, then the `body`. Each file is one seed
 //!   with variant `0x30` (no pinned prefix, the three-component 8-bit
@@ -108,6 +110,11 @@ fn palette_and_short_cmap() -> Vec<Vec<u8>> {
     vec![synth::bx(b"pclr", &pclr), synth::bx(b"cmap", &[0, 0, 1, 0])]
 }
 
+/// An `asoc` box of these children.
+fn asoc_tree(children: &[Vec<u8>]) -> Vec<u8> {
+    synth::bx(b"asoc", &children.concat())
+}
+
 /// The hostile files, by name.
 fn hostile() -> Vec<(&'static str, Vec<u8>)> {
     let cs = codestream();
@@ -133,8 +140,38 @@ fn hostile() -> Vec<(&'static str, Vec<u8>)> {
     let mut no_components = cs.clone();
     no_components[40..42].copy_from_slice(&[0, 0]);
 
+    // `asoc` trees: GMLJP2's labels and GML, a chain 10 deep (two past the
+    // depth bound), and a child that runs past its `asoc`.
+    let gml = asoc_tree(&[
+        synth::bx(b"lbl ", b"gml.data\0"),
+        asoc_tree(&[
+            synth::bx(b"lbl ", b"gml.root-instance\0"),
+            synth::bx(b"xml ", b"<gml/>"),
+        ]),
+    ]);
+    let deep = (0..10).fold(synth::bx(b"xml ", b"<deep/>"), |inner, _| {
+        asoc_tree(&[synth::bx(b"lbl ", b"d"), inner])
+    });
+    let mut overrun = 100u32.to_be_bytes().to_vec();
+    overrun.extend(b"xml ");
+    let cut = asoc_tree(&[synth::bx(b"lbl ", b"cut"), overrun]);
+
     vec![
         ("short_cmap", file(&short_cmap, &[], &jp2c, &[])),
+        (
+            "gml_asoc",
+            file(
+                &header,
+                &[gml.clone()],
+                &jp2c,
+                &[gml.clone(), xml_after[0].clone()],
+            ),
+        ),
+        ("deep_asoc", file(&header, &[deep.clone()], &jp2c, &[deep])),
+        (
+            "asoc_cut_child",
+            file(&header, &[cut.clone()], &jp2c, &[cut]),
+        ),
         (
             "colr_2_bytes_after_codestream",
             file(&header, &[], &jp2c, &[synth::bx(b"colr", &[1, 0])]),
@@ -281,6 +318,15 @@ fn seeds() -> Seeds {
         "many_xml_form3".into(),
         prefixed(&[0x3F], &synth::bx(b"xml ", &[]).repeat(300)),
     );
+    // In `jp2h` the `asoc` is skipped; after the codestream it is read.
+    let gml = asoc_tree(&[
+        synth::bx(b"lbl ", b"gml.data\0"),
+        asoc_tree(&[
+            synth::bx(b"lbl ", b"gml.root-instance\0"),
+            synth::bx(b"xml ", b"<gml/>"),
+        ]),
+    ]);
+    put(boxes, "gml_asoc_form3".into(), prefixed(&[0x3F], &gml));
     put(
         boxes,
         "short_cmap_form0".into(),

@@ -51,6 +51,16 @@ subject to these checks.
   identifiers and the length of the `url ` payload after its 4-byte version
   and flags. All in file order, before or after the codestream. `ipr` and
   `uuid_info` are left out when empty.
+- `asoc_xml`: every `xml ` box inside a top-level `asoc` box (ISO/IEC
+  15444-2 M.11.3), before or after the codestream, depth first, as its label
+  path, its payload length and its payload's SHA-256. The label path is the
+  payload of the `lbl ` box that is the first child of each `asoc` around the
+  `xml `, outermost first, written as text with `\\xNN` for a byte outside
+  printable ASCII (so a terminating NUL shows as `\\x00`). Left out when
+  empty. The walker refuses an `asoc` nested more than 8 deep, an `asoc`
+  whose children do not fill it exactly, and more than 4096 such `xml `
+  boxes: the decoder leaves those out and counts them, which this record
+  does not model.
 
 - `file_type`: the first top-level `ftyp` box.
 - `image_header`: `C`, `UnkC` and `IPR` of the first `ihdr` in the first
@@ -241,6 +251,43 @@ def code(four: bytes) -> str:
     return "".join(chr(b) if 0x20 <= b <= 0x7E else f"\\x{b:02x}" for b in four)
 
 
+def text(data: bytes) -> str:
+    return "".join(chr(b) if 0x20 <= b <= 0x7E else f"\\x{b:02x}" for b in data)
+
+
+def asoc_xml(payload: bytes, labels: list[str], depth: int, out: list) -> None:
+    """Append [labels, length, sha256] for each `xml ` box inside an `asoc`
+    box's contents, `depth` deep, depth first."""
+    if depth > 8:
+        sys.exit("an asoc nested more than 8 deep")
+    at = 0
+    first = True
+    while at < len(payload):
+        if at + 8 > len(payload):
+            sys.exit("an asoc whose children do not fill it")
+        (lbox,) = struct.unpack(">I", payload[at : at + 4])
+        kind = payload[at + 4 : at + 8]
+        header = 8
+        if lbox == 1:
+            if at + 16 > len(payload):
+                sys.exit("an asoc whose children do not fill it")
+            (lbox,) = struct.unpack(">Q", payload[at + 8 : at + 16])
+            header = 16
+        if lbox < header or at + lbox > len(payload):
+            sys.exit("an asoc whose children do not fill it")
+        body = payload[at + header : at + lbox]
+        if first and kind == b"lbl ":
+            labels = labels + [text(body)]
+        elif kind == b"xml ":
+            if len(out) == 4096:
+                sys.exit("more than 4096 xml boxes inside asoc boxes")
+            out.append([labels, len(body), hashlib.sha256(body).hexdigest()])
+        elif kind == b"asoc":
+            asoc_xml(body, labels, depth + 1, out)
+        first = False
+        at += lbox
+
+
 def rreq(payload: bytes):
     """The ISO/IEC 15444-2 M.11.1 layout, or None when it does not fit exactly."""
     at = 0
@@ -381,6 +428,7 @@ def walk(data: bytes, strict: bool = False) -> tuple[dict, dict]:
     cdef = None
     capture = display = None
     xml, uuid, ipr, uuid_info = [], [], [], []
+    asoc = []
     colors = []
     palette = False
     bpcc = []
@@ -406,6 +454,8 @@ def walk(data: bytes, strict: bool = False) -> tuple[dict, dict]:
             if len(payload) < 16:
                 sys.exit("malformed uuid")
             uuid.append([payload[:16].hex(), len(payload) - 16])
+        elif strict and kind == b"asoc":
+            asoc_xml(payload, [], 1, asoc)
         elif strict and kind == b"jp2i":
             ipr.append(len(payload))
         elif strict and kind == b"uinf":
@@ -471,6 +521,7 @@ def walk(data: bytes, strict: bool = False) -> tuple[dict, dict]:
         "uuid": uuid,
         "ipr": ipr,
         "uuid_info": uuid_info,
+        "asoc_xml": asoc,
     }
     return boxes_found, extra
 
@@ -502,6 +553,8 @@ def snapshot(data: bytes) -> dict:
         record["ipr"] = extra["ipr"]
     if extra["uuid_info"]:
         record["uuid_info"] = extra["uuid_info"]
+    if extra["asoc_xml"]:
+        record["asoc_xml"] = extra["asoc_xml"]
     return {**record, **found}
 
 

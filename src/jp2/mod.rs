@@ -11,11 +11,13 @@
 //! ```
 //!
 //! Other boxes are skipped without being descended into: the JPX boxes
-//! (`jpch`, `jplh`, `asoc`, `lbl `, `ftbl`) and anything unknown. Only
-//! `jp2h`, `res ` and `uinf` are entered. The top-level `xml `, `uuid` and
-//! `jp2i` boxes are passed through verbatim, and the well-formed top-level
-//! `uinf` boxes are read (see [`uuid_info`]), including those after the
-//! codestream, as is the first top-level `rreq` (see [`rreq`]).
+//! (`jpch`, `jplh`, `ftbl`) and anything unknown. Only `jp2h`, `res `,
+//! `uinf` and `asoc` are entered. The top-level `xml `, `uuid` and `jp2i`
+//! boxes are passed through verbatim, the well-formed top-level `uinf` boxes
+//! are read (see [`uuid_info`]), and so are the `xml ` boxes inside the
+//! top-level `asoc` boxes, with their labels, within fixed bounds (see
+//! [`asoc`]), including those after the codestream, as is the first
+//! top-level `rreq` (see [`rreq`]).
 //!
 //! [`parse`] walks the boxes up to the first `jp2c` and hands back the
 //! codestream slice with the header boxes. The rest runs before any tile data
@@ -52,6 +54,7 @@
 //! [`Error::Unsupported`].
 
 mod after;
+mod asoc;
 mod boxes;
 mod channels;
 mod color;
@@ -82,8 +85,8 @@ pub(crate) use after::check as check_after_codestream;
 use list::Extender;
 pub use list::{MetadataList, MetadataListIntoIter, MetadataListIter};
 pub use metadata::{
-    Association, ChannelDefinition, ChannelDefinitionEntry, ChannelType, ColorSpace,
-    ColorSpecification, FileType, ImageHeader, IprBox, Jp2Metadata, Payload, Ratio,
+    AsocXml, Association, ChannelDefinition, ChannelDefinitionEntry, ChannelType, ColorSpace,
+    ColorSpecification, FileType, ImageHeader, IprBox, Jp2Metadata, LabeledXml, Payload, Ratio,
     ReaderRequirements, Res, Resolution, StandardFeature, UuidBox, UuidInfo, VendorFeature, XmlBox,
 };
 pub use palette::{ChannelMapping, MappingKind, Palette, PaletteColumn};
@@ -259,7 +262,7 @@ impl Reported {
     /// Whether to keep a box of type `kind`, met in file order.
     fn keeps(&mut self, kind: [u8; 4]) -> bool {
         match &kind {
-            b"xml " | b"uuid" | b"jp2i" | b"uinf" => true,
+            b"xml " | b"uuid" | b"jp2i" | b"uinf" | b"asoc" => true,
             b"rreq" => !core::mem::replace(&mut self.rreq, true),
             _ => false,
         }
@@ -1490,6 +1493,10 @@ pub(crate) fn metadata(
         passthrough(after.whole_from(done)?, copier, &mut whole)?;
         let mut open_boxes = Passthrough {
             rreq_seen: whole.rreq_seen,
+            asoc: asoc::Collected {
+                taken: whole.asoc.taken,
+                ..asoc::Collected::default()
+            },
             ..Passthrough::default()
         };
         passthrough(open.into_iter().map(Ok), copier, &mut open_boxes)?;
@@ -1501,6 +1508,9 @@ pub(crate) fn metadata(
     kept.uuid = whole.uuid.finish();
     kept.ipr = whole.ipr.finish();
     kept.uuid_info = whole.uuid_info.finish();
+    kept.asoc = whole.asoc.entries.finish();
+    kept.asoc_taken = whole.asoc.taken;
+    kept.asoc_left_out = whole.asoc.left_out;
     if kept.rreq.is_none() && whole.rreq_seen {
         kept.rreq = Some(whole.rreq);
     }
@@ -1532,6 +1542,11 @@ pub(crate) fn metadata(
         uuid: with_open(&kept.uuid, open.uuid),
         ipr: with_open(&kept.ipr, open.ipr),
         uuid_info: with_open(&kept.uuid_info, open.uuid_info),
+        asoc_xml: AsocXml {
+            entries: with_open(&kept.asoc, open.asoc.entries),
+            // The open box's count starts at 0.
+            left_out: kept.asoc_left_out.saturating_add(open.asoc.left_out),
+        },
         image_header: ImageHeader {
             compression: ihdr.compression,
             unknown_color_space: ihdr.unknown_colorspace,
@@ -1586,6 +1601,9 @@ fn read_before(file: &Jp2File<'_>, kept: &mut Lists) -> Result<()> {
     kept.uuid = whole.uuid.finish();
     kept.ipr = whole.ipr.finish();
     kept.uuid_info = whole.uuid_info.finish();
+    kept.asoc = whole.asoc.entries.finish();
+    kept.asoc_taken = whole.asoc.taken;
+    kept.asoc_left_out = whole.asoc.left_out;
     if whole.rreq_seen {
         kept.rreq = Some(whole.rreq);
     }
@@ -1607,6 +1625,9 @@ struct Passthrough {
     uuid: Extender<UuidBox>,
     ipr: Extender<IprBox>,
     uuid_info: Extender<UuidInfo>,
+    /// The `xml ` boxes inside the `asoc` boxes, and the counts the bounds
+    /// keep (see [`asoc`]).
+    asoc: asoc::Collected,
     /// Whether the first `rreq` has been met, among the boxes or in the
     /// lists they start from: a later one is not read.
     rreq_seen: bool,
@@ -1622,6 +1643,11 @@ impl Passthrough {
             uuid: Extender::of(kept.uuid.clone()),
             ipr: Extender::of(kept.ipr.clone()),
             uuid_info: Extender::of(kept.uuid_info.clone()),
+            asoc: asoc::Collected {
+                entries: Extender::of(kept.asoc.clone()),
+                taken: kept.asoc_taken,
+                left_out: kept.asoc_left_out,
+            },
             rreq_seen: kept.rreq.is_some(),
             rreq: None,
         }
@@ -1671,6 +1697,7 @@ fn passthrough<'a>(
                     out.uuid_info.push(info);
                 }
             }
+            b"asoc" => asoc::read(item.payload, copier, &mut out.asoc),
             b"rreq" if !out.rreq_seen => {
                 out.rreq_seen = true;
                 out.rreq = rreq::read(item.payload, copier);
