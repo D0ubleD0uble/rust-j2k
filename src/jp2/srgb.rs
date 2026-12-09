@@ -630,7 +630,7 @@ fn check_conversion_inputs(colors: &[usize], outputs: &[ComponentInfo], what: &s
 /// as if it were D50.
 fn lab_fields(colr: Option<&[u8]>) -> Result<Option<[f64; 6]>> {
     let Some(fields) = colr
-        .filter(|payload| payload.len() == 32)
+        .filter(|payload| payload.len() == 32 && payload[..4] == CIELAB.to_be_bytes())
         .map(|payload| &payload[4..])
     else {
         return Ok(None);
@@ -1428,8 +1428,9 @@ impl SrgbPlan {
 /// (a palette entry can be) is clamped to 0..=255 after the conversion.
 fn cmyk_to_rgb(cmyk: [&Component; 4]) -> Result<[Component; 3]> {
     same_grid(&cmyk)?;
-    // `1.0F / (float)((1 << prec) - 1)`; the plan holds the depth to 30 bits.
-    let scale = cmyk.map(|c| 1.0_f32 / ((1_i32 << c.bit_depth) - 1) as f32);
+    // `1.0F / (float)((1 << prec) - 1)`. The plan holds the depth to 30
+    // bits, where `i64` gives C's `int` result.
+    let scale = cmyk.map(|c| 1.0_f32 / ((1_i64 << c.bit_depth.min(62)) - 1) as f32);
     let mut rgb = [cmyk[0], cmyk[1], cmyk[2]].map(|c| Component {
         bit_depth: 8,
         signed: false,

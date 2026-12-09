@@ -82,6 +82,8 @@ After a conversion `Image::jp2` reports what the samples now are, as OpenJPEG
 does (#165, 2026-11-01): `ColorSpace::Srgb`, or `ColorSpace::Grayscale` for a
 monochrome profile, with no ICC profile. A tinted monochrome output is reported
 as `ColorSpace::Srgb` ([rows 20 and 24](#rows-20-and-24-profiles-that-convert)).
+CMYK output has no K channel, so its channel definition is dropped too
+([rows 26 and 27](#rows-26-and-27-cmyk)).
 A pass-through, the default `AsCoded` decode and `read_header` report the
 color space the file declares.
 

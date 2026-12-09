@@ -1388,22 +1388,8 @@ impl LabTransform {
     /// One CIELab pixel (L*, a*, b*) to 16-bit sRGB.
     pub(crate) fn lab16(&self, [l, a, b]: [f64; 3]) -> [u16; 3] {
         // `cmsFloat2LabEncoded`: clamped to L* 0..100 and a*, b* -128..127.
-        let l = if l < 0.0 {
-            0.0
-        } else if l > 100.0 {
-            100.0
-        } else {
-            l
-        };
-        let ab = |v: f64| {
-            if v < -128.0 {
-                -128.0
-            } else if v > 127.0 {
-                127.0
-            } else {
-                v
-            }
-        };
+        let l = l.clamp(0.0, 100.0);
+        let ab = |v: f64| v.clamp(-128.0, 127.0);
         let encoded = [
             saturate_word(l * 655.35),
             saturate_word((ab(a) + 128.0) * 257.0),

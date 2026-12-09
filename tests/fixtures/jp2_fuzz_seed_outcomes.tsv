@@ -1,7 +1,7 @@
 # seed<TAB>sRGB outcome (tests/fuzz_seed_outcomes.rs)
 ci_crash_gray_icc	ok Srgb 3
 enum_cmyk_one	ok Enumerated(12) 1
-enum_cmyk_three	Unsupported: sRGB output from the enumerated color space 12; only sRGB, grayscale, sYCC and restricted ICC profiles are converted
+enum_cmyk_three	Unsupported: sRGB output from CMYK (enumerated color space 12) needs color channels 1 to 4; the file has 3
 file1_jp2h	ok Srgb 3
 file1_prefix	ok Srgb 3
 file2_jp2h	ok Srgb 3
