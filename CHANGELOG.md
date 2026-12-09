@@ -18,6 +18,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Image::new` sets both to 0. `Image`'s `PartialEq` and `Debug` include the
   origin, so to compare a decode with an image built by `Image::new`, set
   `x_offset` and `y_offset` on the expected image (#254).
+- `Jp2Metadata::asoc_xml` reports each `xml ` box inside the file's
+  association (`asoc`) boxes with the labels of the `asoc` boxes around it,
+  so the GML of a GMLJP2 file (under `gml.data` and `gml.root-instance`) is
+  no longer lost. The read is bounded: an `asoc` nested more than 8 deep,
+  any `xml ` box past the first 4096 and an `asoc` of length 0 at the end of
+  the file are left out and counted in `AsocXml::left_out`, and never fail a
+  decode (#852).
+- `UuidBox::is_geojp2` and `UuidBox::GEOJP2` recognize a GeoJP2 `uuid`
+  box. The GeoTIFF inside it is not read (#852).
 
 ## [0.6.0] - 2026-12-07
 

@@ -69,7 +69,8 @@ so they share the status in Rights above.
 
 `metadata.json` records what each file's header says, in the `jp2` snapshot
 schema of `tests/fixtures/README.md`, for every file: color, channels,
-resolution, the top-level `xml ` and `uuid` boxes, and the four box-dump
+resolution, the top-level `xml ` and `uuid` boxes, the `xml ` boxes inside
+`asoc` boxes with their label paths (`asoc_xml`), and the four box-dump
 fields `file_type` (`ftyp`), `image_header` (`ihdr`), `color_specifications`
 (every `colr`) and `reader_requirements` (`rreq`). Every value, and the file
 itself, is written by `scripts/gen-jp2-box-snapshots.py`, a standalone box
@@ -80,3 +81,43 @@ it reads every `*.jp2` here, builds each record, and overwrites
 it cannot record with certainty, the walker exits with an error naming it, and
 leaves `metadata.json` as it was. `read_header` must report the values, and so
 must `decode` for each file it decodes.
+
+## GMLJP2 and GeoJP2 boxes
+
+Every file but `stefan_full_rgba.jp2` has a GeoJP2 `uuid` box (identifier
+`B14BF8BD-083D-4B43-A5AE-8CD7D5A6CE03`, GDAL's `msi_uuid2` in
+`gcore/gdaljp2metadata.cpp`); `byte_with_xmp.jp2` also has an XMP one
+(`BE7ACFCB-97A9-42E8-9C71-999491E3AFAC`). `UuidBox::is_geojp2` must be true
+for exactly the GeoJP2 ones (`tests/jp2_real.rs`).
+
+Two files carry GMLJP2: GML in an `xml ` box under the labels `gml.data` and
+`gml.root-instance`. This is their box tree, from a standalone Python walk of
+the box headers (offset and length of each box, header included; the label
+boxes' contents as Python bytes; `jp2h` children left out):
+
+```text
+byte_with_xmp.jp2
+asoc @97 len=1776
+  lbl  @105 len=17 b'gml.data\x00'
+  asoc @122 len=1751
+    lbl  @130 len=26 b'gml.root-instance\x00'
+    xml  @156 len=1717   payload 1709 bytes at 164, sha256 a03cf3bb363f98295bb3579062b902a0dd9d40a73bbd3ef93b3a6337b2863cb3
+uuid @1873 len=372 B14BF8BD083D4B43A5AE8CD7D5A6CE03
+uuid @2245 len=3602 BE7ACFCB97A942E89C71999491E3AFAC
+jp2c @5847 len=267
+
+small_200ppcm.jp2
+asoc @103 len=1823
+  lbl  @111 len=17 b'gml.data\x00'
+  asoc @128 len=1798
+    lbl  @136 len=26 b'gml.root-instance\x00'
+    xml  @162 len=1764   payload 1756 bytes at 170, sha256 1379662ca3f2a8d4644aef5736f4da98dbaa9c968cd7c26ddd597709d32d45e8
+uuid @1926 len=372 B14BF8BD083D4B43A5AE8CD7D5A6CE03
+jp2c @2298 len=868
+```
+
+The labels keep their terminating NUL. The same labels, lengths and SHA-256
+values are in `metadata.json` (`asoc_xml`, from the snapshot walker), and
+`tests/jp2_real.rs` compares the decoder's `Jp2Metadata::asoc_xml` with both:
+the record whole, and each payload byte for byte with the file at the offset
+above.

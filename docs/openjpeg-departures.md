@@ -64,6 +64,7 @@ refusal under `ColorOutput::Srgb`).
 | [The JP2 box layer](#the-jp2-box-layer) | `ftyp` without `jp2 ` or `jph `, bytes after `Psot = 0`, deep or mixed-sampling palettes, `cdef` labels, `cdef` `Typ` 3 | 1, 3 |
 | [The `jp2i` and `uinf` boxes](#the-jp2i-and-uinf-boxes) | read from the standard; OpenJPEG skips them | 1 |
 | [The `rreq` box](#the-rreq-box) | read from the standard; OpenJPEG skips it | 1 |
+| [The `asoc` box](#the-asoc-box) | its `xml ` boxes reported with their labels, within bounds; OpenJPEG skips it | 1 |
 | [Some of the components, under the color transform](#some-of-the-components-under-the-color-transform) | applies the transform; OpenJPEG skips it under `-c` | 1 |
 | [sRGB from sub-sampled sYCC in a window](#srgb-from-sub-sampled-sycc-in-a-window) | refuses; OpenJPEG converts the window on its own | 3 |
 | [Streams `opj_compress` writes that OpenJPEG then decodes wrong](#streams-opj_compress-writes-that-openjpeg-then-decodes-wrong) | refuses `-TP` with mixed sub-sampling and a stream of over 255 tile-parts; OpenJPEG returns a wrong image | 3 |
@@ -2116,6 +2117,30 @@ left over gives `None` and the decode goes on, as in OpenJPEG:
 `ML` to 255, to the same samples as the unmodified file. The values (an `ML`
 outside 1, 2, 4 and 8, an unknown feature) are reported, not checked. Files 5
 and 7 of the Part 4 set carry an `rreq`.
+
+## The `asoc` box
+
+| | |
+| - | - |
+| This decoder | reports each `xml ` box inside a top-level `asoc` as `Jp2Metadata::asoc_xml`, with the labels of the `asoc` boxes around it |
+| OpenJPEG 2.5.0 | skips it |
+| Standard | ISO/IEC 15444-2 M.11.3 (association box), M.11.13 (label box) |
+| Rule | 1; the samples are not affected |
+| Tests and fixtures | `src/jp2/tests/asoc.rs`; `byte_with_xmp.jp2` and `small_200ppcm.jp2` in `tests/fixtures/jp2_real` |
+| Decided | 2026-12-09 (#852) |
+
+GMLJP2 puts its GML in an `xml ` box inside an `asoc` labeled
+`gml.root-instance`, itself inside one labeled `gml.data`, and GDAL reads it
+from there. The first box of an `asoc` says what the rest are about; when it
+is a `lbl `, its contents are a step of the label path. Nothing in an `asoc`
+can fail a decode, as OpenJPEG never reads it: a child that does not fit
+ends the read of that `asoc` and is counted in `AsocXml::left_out`, as are an
+`asoc` more than 8 deep, each `xml ` box past the first 4096, and an `asoc`
+of length 0 at the end of the file, which is not read: its contents change as
+a stream grows, and leaving it out of every read keeps
+`IncrementalDecoder::header` the same as `read_header`. The boxes are
+read wherever `xml ` and `uuid` are collected: at the top level before the
+codestream, and after it as far as OpenJPEG's walk there goes.
 
 ## Some of the components, under the color transform
 

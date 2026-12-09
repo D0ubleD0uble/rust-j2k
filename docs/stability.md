@@ -30,7 +30,8 @@ A change to any of these that breaks a caller needs a new minor version.
   [`Resolution`], [`Res`], [`Ratio`], [`ChannelDefinition`],
   [`ChannelDefinitionEntry`], [`ChannelType`], [`Association`],
   [`Palette`], [`PaletteColumn`], [`ChannelMapping`], [`MappingKind`],
-  [`XmlBox`], [`IprBox`], [`UuidBox`], [`UuidInfo`], [`Payload`],
+  [`XmlBox`], [`IprBox`], [`UuidBox`], [`UuidInfo`], [`AsocXml`],
+  [`LabeledXml`], [`Payload`],
   [`MetadataList`], [`MetadataListIter`] and [`MetadataListIntoIter`].
 - The incremental decoder: [`IncrementalDecoder`] (`new`, `feed`, `refine`,
   `header`, `finish`, `set_resolution_reduction`, `set_max_quality_layers`,
@@ -45,6 +46,7 @@ A change to any of these that breaks a caller needs a new minor version.
   `LimitKind::is_adjustable`, `RefusedAt::tile`, `amount` and `unit`,
   `Palette::columns`, `entry_count` and `entry`,
   `Ratio::grid_points_per_meter`, `UuidInfo::location_str`,
+  `UuidBox::is_geojp2` and the `UuidBox::GEOJP2` constant,
   `Error::is_strict_only`, and `message` on `Error`, `ErrorDetail` and
   `LimitDetail`. Every other
   public method is covered too.
@@ -415,3 +417,5 @@ below the 2^29 floor of the default sample limit. So:
 [`MetadataListIntoIter`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.MetadataListIntoIter.html
 [`UuidBox`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.UuidBox.html
 [`UuidInfo`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.UuidInfo.html
+[`AsocXml`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.AsocXml.html
+[`LabeledXml`]: https://docs.rs/rust-j2k/latest/rust_j2k/struct.LabeledXml.html

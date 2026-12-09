@@ -64,3 +64,14 @@ hdr_jp2c_open="\x00\x00\x00\x00jp2c"
 # follows), and a whole `url ` with VERS and FLAG 0 and an empty location.
 hdr_ulst_one="\x00\x00\x00\x1aulst\x00\x01"
 url_empty="\x00\x00\x00\x0curl \x00\x00\x00\x00"
+
+# The association box's children as GMLJP2 writes them: whole label boxes
+# for `gml.data` and `gml.root-instance` (each with its terminating NUL), and
+# an `xml ` header with no contents.
+lbl_gml_data="\x00\x00\x00\x11lbl gml.data\x00"
+lbl_gml_root="\x00\x00\x00\x1albl gml.root-instance\x00"
+hdr_asoc="\x00\x00\x00\x08asoc"
+hdr_xml_empty="\x00\x00\x00\x08xml "
+
+# The GeoJP2 `uuid` identifier.
+uuid_geojp2="\xb1\x4b\xf8\xbd\x08\x3d\x4b\x43\xa5\xae\x8c\xd7\xd5\xa6\xce\x03"

@@ -203,7 +203,7 @@ fn header_leaves_out_a_last_box_of_length_0_that_finish_and_read_header_with_rep
                 assert_eq!(whole.uuid_info.len(), 3, "{what}");
                 let open = &whole.uuid_info[2];
                 assert_eq!(open.location_str(), Some("https://example.com/"), "{what}");
-                without_last(&text, "uuid_info", "image_header", &whole.uuid_info)
+                without_last(&text, "uuid_info", "asoc_xml", &whole.uuid_info)
             }
             _ => {
                 let rreq = format!("reader_requirements: {:?}", whole.reader_requirements);

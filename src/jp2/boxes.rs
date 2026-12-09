@@ -351,7 +351,7 @@ pub(crate) const READ_BY_OPENJPEG: [&[u8; 4]; 9] = [
 /// codestream comes before any here, so a later one is never read.
 fn reported_after(kind: [u8; 4], payload: &[u8], rreq_seen: bool) -> bool {
     match &kind {
-        b"xml " | b"jp2i" | b"uinf" => true,
+        b"xml " | b"jp2i" | b"uinf" | b"asoc" => true,
         b"uuid" => payload.len() >= 16,
         b"rreq" => !rreq_seen,
         _ => false,

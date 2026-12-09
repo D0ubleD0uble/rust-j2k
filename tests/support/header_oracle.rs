@@ -80,7 +80,8 @@ pub fn oracle(prefix: &[u8], options: &DecodeOptions) -> String {
 /// under `lenient`, less the reported box a byte more changes: `header()`
 /// leaves out a box whose contents are not final. A box after the
 /// codestream of length 0 runs to the end of the input, so one byte
-/// appended joins its contents: the last `xml `, `uuid` or `jp2i` entry
+/// appended joins its contents (an `asoc` of length 0 is never read, so it
+/// reads the same): the last `xml `, `uuid` or `jp2i` entry
 /// gains it, a `uinf` gains it or turns malformed, and an `rreq` turns
 /// malformed. A box read whole by its length reads the same. So an entry is
 /// left out where it is the last of its list and the read of `prefix` and a
@@ -118,7 +119,7 @@ pub fn without_open_box(header: &Header, prefix: &[u8], lenient: &DecodeOptions)
         ("ipr", "uuid_info", changed(&jp2.ipr, &grown.ipr)),
         (
             "uuid_info",
-            "image_header",
+            "asoc_xml",
             changed(&jp2.uuid_info, &grown.uuid_info),
         ),
     ];

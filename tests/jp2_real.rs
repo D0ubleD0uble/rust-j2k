@@ -343,3 +343,67 @@ fn every_reference_is_used() {
     listed.sort();
     assert_eq!(on_disk, listed);
 }
+
+/// The GMLJP2 files (ECW SDK and Kakadu output) report their GML, the one
+/// `xml ` box under `gml.data` and `gml.root-instance`, through
+/// `read_header` and `decode`. `every_fixture_decodes_like_its_oracle`
+/// already holds it to the box dump in `metadata.json` (labels, length,
+/// SHA-256); here the label path is spelled out and the payload is compared
+/// byte for byte with the file at the offset the README's box dump gives.
+#[test]
+fn the_gmljp2_files_report_their_gml_with_its_label_path() {
+    if support::skip::excluded() {
+        return;
+    }
+    // The file, and where its GML `xml ` box's payload starts and how long
+    // it is (README, "GMLJP2 and GeoJP2 boxes").
+    for (name, at, len) in [
+        ("byte_with_xmp.jp2", 164, 1709),
+        ("small_200ppcm.jp2", 170, 1756),
+    ] {
+        let bytes = std::fs::read(dir().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let gml = &bytes[at..at + len];
+        assert!(gml.starts_with(b"<gml:FeatureCollection"), "{name}");
+        let header = read_header(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let image = decode(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for jp2 in [header.jp2.unwrap(), image.jp2.unwrap()] {
+            let asoc = &jp2.asoc_xml;
+            assert_eq!(asoc.left_out, 0, "{name}");
+            assert_eq!(asoc.entries.len(), 1, "{name}");
+            let entry = &asoc.entries[0];
+            let labels: Vec<&[u8]> = entry.labels.iter().map(|l| &l[..]).collect();
+            assert_eq!(
+                labels,
+                [&b"gml.data\0"[..], b"gml.root-instance\0"],
+                "{name}"
+            );
+            assert_eq!(&entry.payload[..], gml, "{name}");
+        }
+    }
+}
+
+/// Every `uuid` box whose identifier the box dump records as GeoJP2's is
+/// reported as GeoJP2, and no other: eight of the nine files carry one, and
+/// `byte_with_xmp.jp2` also carries an XMP `uuid`, which is not GeoJP2.
+#[test]
+fn geojp2_uuid_boxes_are_recognized() {
+    if support::skip::excluded() {
+        return;
+    }
+    const GEOJP2: &str = "b14bf8bd083d4b43a5ae8cd7d5a6ce03";
+    let recorded = metadata();
+    let mut geojp2 = 0;
+    for (name, want) in &recorded.files {
+        let bytes = std::fs::read(dir().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let jp2 = read_header(&bytes).unwrap().jp2.unwrap();
+        let got: Vec<bool> = jp2.uuid.iter().map(|u| u.is_geojp2()).collect();
+        let expected: Vec<bool> = want.uuid.iter().map(|(id, _)| id == GEOJP2).collect();
+        assert_eq!(got, expected, "{name}");
+        geojp2 += got.iter().filter(|&&g| g).count();
+    }
+    assert_eq!(geojp2, 8);
+    let bytes = std::fs::read(dir().join("byte.jp2")).unwrap();
+    let jp2 = read_header(&bytes).unwrap().jp2.unwrap();
+    assert!(jp2.uuid[0].is_geojp2());
+    assert_eq!(jp2.uuid[0].id, rust_j2k::UuidBox::GEOJP2);
+}

@@ -1332,6 +1332,8 @@ checked against it by hand.
 | `uuid`            | array[]  | `[id as lowercase hex, payload length]` per top-level `uuid` box.    |
 | `ipr`             | int[], optional | Length of the contents of each top-level `jp2i` box; left out when none. |
 | `uuid_info`       | array[], optional | `[[ids as lowercase hex], LOC length (the `url ` payload minus 4 bytes for VERS and FLAG)]` per well-formed top-level `uinf` box; left out when none. |
+| `asoc_xml`        | array[], optional | `[[labels], payload length, payload SHA-256]` per `xml ` box inside a top-level `asoc` box, depth first; each label is the text of the `lbl ` box that opens an `asoc` around it, outermost first, `\xNN` for a byte outside printable ASCII; left out when none. |
+| `asoc_left_out`   | int, optional | `AsocXml::left_out`; left out when 0, which every record is (the walker refuses a file it would not be 0 for). |
 | `file_type`, `image_header`, `color_specifications`, `reader_requirements` | objects | The box fields below. |
 
 ### `jp2_boxes` and the box fields

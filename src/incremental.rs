@@ -463,7 +463,7 @@ impl IncrementalDecoder {
     /// what that walk read, or the fault it found there, which it gives again.
     /// The `ftyp` codes, the `pclr`, `cmap` and `cdef` tables, the `colr`
     /// payloads and the boxes the metadata reports (`xml `, `uuid`, `jp2i`,
-    /// `uinf` and its UUIDs, the first `rreq`) are read once, by the first call
+    /// `uinf` and its UUIDs, `asoc`, the first `rreq`) are read once, by the first call
     /// that finds the `jp2c` box, and each later header shares their lists
     /// ([`MetadataList`](crate::MetadataList)), tables and payloads
     /// ([`Payload`](crate::Payload)). Under
@@ -535,7 +535,7 @@ impl IncrementalDecoder {
     /// file whose tiles' sizes show them within the caps; otherwise a few
     /// hundred bytes, plus the counts above. In a JP2 file the walks past the
     /// boxes before the codestream are kept from the first call, a change of
-    /// options included, for as long as the decoder lives: 2512 bytes and up to
+    /// options included, for as long as the decoder lives: 2656 bytes and up to
     /// five error messages, 184 bytes for what the walk read of the boxes
     /// before the codestream, the 24-byte records of the header boxes above (at
     /// most 3.2 bytes for each byte of those boxes, plus 128 bytes), and the
