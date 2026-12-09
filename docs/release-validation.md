@@ -72,10 +72,11 @@ CI (`.github/workflows/ci.yml`) runs these, plus `cargo test --doc`, the
 small-stack sRGB test at opt-level 0 (`CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo
 test --test srgb_small_stack`), a `cargo check` on the minimum Rust version,
 a semver check against the newest release on crates.io (`cargo
-semver-checks check-release --default-features`), the package hygiene check
-and packaged tests ([layer 7](#7-package-contents)), the fuzz smoke ([layer 3](#3-fuzzing)), `cargo test`
-on macOS aarch64, and on `wasm32-wasip1` the library tests (`--lib`) and the
-`jp2_icc`, `sample_limit` and `limit_32bit` test binaries.
+semver-checks check-release`, every feature but the `_`-prefixed ones), the
+package hygiene check and packaged tests ([layer 7](#7-package-contents)), the
+fuzz smoke ([layer 3](#3-fuzzing)), `cargo test` on macOS aarch64, and on
+`wasm32-wasip1` the library tests (`--lib`) and the `jp2_icc`,
+`sample_limit` and `limit_32bit` test binaries.
 Coverage, CodeQL and Semgrep run in their own workflows. Semgrep's rule packs
 (`--config p/...`) are fetched at run time and float on purpose, while the
 Semgrep image is pinned by digest.
@@ -184,7 +185,9 @@ version check, the semver check or the dry run of the release cut.
 - Run `cargo semver-checks check-release --baseline-version <last release>`
   before the version bump, so it reports every break, and check that the
   CHANGELOG lists each one. CI runs the same check on every PR, so a break
-  found here should already be a planned one.
+  found here should already be a planned one. semver-checks cannot see a
+  case moved to another `Error`, `Waiting` or `ReportEntry` variant; the
+  one-unit-test-per-reject convention covers those.
 - Do the documentation currency pass (step 4 of the same section), which
   checks each doc against the code being released.
 - Dry-run "Cutting a release" on a scratch branch: the CHANGELOG section,
