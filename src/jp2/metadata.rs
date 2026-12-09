@@ -816,7 +816,7 @@ pub struct AsocXml {
     /// read, so
     /// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
     /// reports the same as [`read_header`](crate::read_header) and the
-    /// decodes on the same bytes. 0 means nothing was left out.
+    /// decodes on the same bytes. 0 means the bounds left out nothing.
     ///
     /// A top-level `asoc` after the codestream that runs past the end of the
     /// input is not counted: like an `xml ` box cut short there, it is not
