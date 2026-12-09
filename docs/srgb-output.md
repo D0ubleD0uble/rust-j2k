@@ -1,7 +1,7 @@
 # sRGB output
 
-`ColorOutput::Srgb` converts sYCC and the two restricted ICC profile forms
-(I.5.3.3) to sRGB. The default output is as coded and is unaffected by
+`ColorOutput::Srgb` converts sYCC, CMYK, CIELab and the two restricted ICC
+profile forms (I.5.3.3) to sRGB. The default output is as coded and is unaffected by
 everything here. The measured error against the ISO references and against
 `opj_decompress -p 8S -force-rgb` is tabulated per channel in
 [`tests/fixtures/conformance/README.md`](https://github.com/D0ubleD0uble/rust-j2k/blob/main/tests/fixtures/conformance/README.md).
@@ -53,10 +53,12 @@ evidence for that row.
 | [23](#rows-19-and-23-sample-depths-littlecms-would-scale-wrongly) | An RGB profile on samples other than 8- or 16-bit unsigned | scaled from the wrong range | `Unsupported` | rule 3 |
 | [24](#rows-20-and-24-profiles-that-convert) | An RGB profile otherwise | converts positions 0 to 2 | the same samples when the colors come first; the colors are picked by label | rule 1 |
 | [25](#row-25-ycbcr-profiles) | A YCbCr profile on three or more channels | converted as 16-bit YCbCr (8-bit crashes) | `Unsupported` | rule 3 |
-| [26](#rows-26-to-29-color-spaces-without-a-conversion) | CMYK (`EnumCS` 12) on four or more channels of one sampling | converted to three RGB planes | `Unsupported` | rule 3 |
-| [27](#rows-26-to-29-color-spaces-without-a-conversion) | CIELab (`EnumCS` 14) on three channels of one size | converted to 16-bit RGB | `Unsupported` | rule 3 |
-| [28](#rows-26-to-29-color-spaces-without-a-conversion) | e-sYCC (`EnumCS` 24) on three channels of one sampling | converted | `Unsupported` | rule 3 |
-| [29](#rows-26-to-29-color-spaces-without-a-conversion) | Any other enumerated space, or no `colr`, on three or more channels | fails, written as coded | `Unsupported` | rule 3 |
+| [26](#rows-26-and-27-cmyk) | CMYK (`EnumCS` 12) without colors 1 to 4, with colors that differ in sub-sampling, signed, or deeper than 30 bits | fewer than four, or a differing sub-sampling: fails; signed: converted as unsigned; 31 bits: undefined in C | `Unsupported` | rule 3 |
+| [27](#rows-26-and-27-cmyk) | CMYK otherwise | converted to three 8-bit RGB planes, K dropped | the same, sample for sample | matches OpenJPEG |
+| [28](#rows-28-and-29-cielab) | CIELab (`EnumCS` 14) on other than three channels, at 4:2:0 or 4:2:2, without colors 1 to 3, with colors that differ in sub-sampling, signed, or under an illuminant other than D50 | various: see row 28 | `Unsupported` | rule 3 |
+| [29](#rows-28-and-29-cielab) | CIELab otherwise | converted to 16-bit RGB | the same, sample for sample | matches OpenJPEG |
+| [30](#rows-30-and-31-color-spaces-without-a-conversion) | e-sYCC (`EnumCS` 24) on three channels of one sampling | converted | `Unsupported` | rule 3 |
+| [31](#rows-30-and-31-color-spaces-without-a-conversion) | YCCK (`EnumCS` 13), any other enumerated space, or no `colr`, on three or more channels | fails, written as coded | `Unsupported` | rule 3 |
 
 In rows whose OpenJPEG column does not mention 4:2:0 or 4:2:2, OpenJPEG
 converts such a three-channel file as sYCC (row 5).
@@ -72,7 +74,7 @@ When `opj_decompress` leaves the samples as coded (and `-force-rgb` fails),
   converted (rows 13 to 16; rule 2, #199);
 - anything else is refused: an enumerated space this decoder has no
   conversion for, no color space on three or more channels, or color
-  channels the conversion cannot take (rows 7, 10 and 29; rule 3).
+  channels the conversion cannot take (rows 7, 10 and 31; rule 3).
 
 ## What the metadata reports
 
@@ -80,6 +82,8 @@ After a conversion `Image::jp2` reports what the samples now are, as OpenJPEG
 does (#165, 2026-11-01): `ColorSpace::Srgb`, or `ColorSpace::Grayscale` for a
 monochrome profile, with no ICC profile. A tinted monochrome output is reported
 as `ColorSpace::Srgb` ([rows 20 and 24](#rows-20-and-24-profiles-that-convert)).
+CMYK output has no K channel, so its channel definition is dropped too
+([rows 26 and 27](#rows-26-and-27-cmyk)).
 A pass-through, the default `AsCoded` decode and `read_header` report the
 color space the file declares.
 
@@ -491,17 +495,89 @@ converts 16-bit samples and crashes on 8-bit ones. The refusal is a deviation at
 two channels, or where LittleCMS refuses the profile (intent 4, a missing tag),
 it passes through as in OpenJPEG (`refusals_are_ordered_as_in_openjpeg`).
 
-### Rows 26 to 29: color spaces without a conversion
+### Rows 26 and 27: CMYK
+
+CMYK converts as `color_cmyk_to_rgb` (`color.c:1004-1065`) computes it, in
+`float`: each of C, M, Y and K is scaled to 0..1 by its own depth
+(`1.0F / ((1 << prec) - 1)`) and inverted, then `R = (int)(255 C K)`,
+`G = (int)(255 M K)`, `B = (int)(255 Y K)`, truncated. R, G and B are 8-bit and
+take the places of C, M and Y; the K channel is dropped, and channels after it
+stay as coded, as `opj_decompress` writes them. The metadata then reports sRGB,
+without K's channel definition; a non-color channel associated with K is
+associated with the whole image. `opj_decompress` calls it for every CMYK
+file unless it writes TIFF (`opj_decompress.c:1630-1632`).
+
+The colors are picked by their labels, colors 1 to 4 (rows 8 and 21).
+`color_cmyk_to_rgb` takes the first four positions, and fails ("CAN NOT
+CONVERT") on fewer than four components or when they differ in sub-sampling;
+`-force-rgb` then fails, so those files are refused (row 26), as is CMYK on
+three channels. Two more refusals are this decoder's (rule 3): signed samples,
+which OpenJPEG reads as unsigned (CMYK is defined on unsigned samples), and a
+depth of 31 bits, where `1 << prec` overflows a C `int`. Depths may differ
+between the colors, as in OpenJPEG.
+
+Checked against `opj_decompress` 2.5.0, sample for sample, on the fixtures in
+`tests/fixtures/srgb/`: `cmyk_8bit` (four 8-bit channels) and
+`cmyk_12bit_alpha` (four 12-bit colors and a 12-bit opacity channel in a
+`cdef`, which stays as coded after R, G, B); and during development on a
+million random pixels at 8 and at 13 bits. Tolerance: 0, measured.
+`cmyk_mixed_sampling` (K at 2x2) is refused. Tests: `cmyk_and_cielab_fixtures_match_openjpeg_exactly`,
+`cmyk_drops_k_and_keeps_the_opacity_channel` (`tests/jp2_srgb_cmyk_lab.rs`)
+and the reject matrix.
+
+### Rows 28 and 29: CIELab
+
+CIELab converts as `color_cielab_to_rgb` (`color.c:842-1000`) computes it.
+Each channel is read on its axis, in double:
+`min = -(R O) / (2^depth - 1)`, `max = min + R`, and
+`value = min + sample (max - min) / (2^depth - 1)`, with the range `R` and
+offset `O` of the CIELab parameters in ISO/IEC 15444-2. OpenJPEG reads them
+from a `colr` box of 35 bytes (`RL`, `OL`, `Ra`, `Oa`, `Rb`, `Ob`, `IL` after
+`EnumCS`, each taken as a C `int`), and otherwise uses the defaults: L* 0 to 100 (`RL` 100,
+`OL` 0), a* over 170 offset by `2^(depth-1)`, b* over 200 offset by
+`2^(depth-2) + 2^(depth-3)`. So does this decoder; a box of another length
+takes the defaults too (`opj_jp2_read_colr`). The L*a*b* value goes through
+LittleCMS 2.14 as OpenJPEG calls it: `cmsCreateLab4Profile(NULL)` to
+`cmsCreate_sRGBProfile()`, `TYPE_Lab_DBL` to `TYPE_RGB_16`, perceptual. lcms
+encodes the value as 16-bit Lab v4 (clamping L* to 0..100 and a*, b* to
+-128..127), then, as no optimization applies to a floating-point input, runs
+Lab to XYZ and sRGB's matrix and curves in `float`. `src/jp2/lcms.rs` ports
+that path (`LabTransform`). The output is three 16-bit channels and the
+metadata reports sRGB.
+
+`color_cielab_to_rgb` converts only an image of exactly three components of
+one sub-sampling, and `opj_decompress` converts a 4:2:0 or 4:2:2 one as sYCC
+before it (rows 3 and 5); a file it does not convert makes `-force-rgb` fail,
+and is refused here. Three more refusals are this decoder's (rule 3):
+
+- signed samples, which OpenJPEG reads as if unsigned;
+- colors not labeled 1 to 3 (rows 8 and 21);
+- an illuminant (`IL`) other than D50. OpenJPEG ignores `IL` and converts the
+  values as if they were relative to D50 (the Lab v4 profile). ISO/IEC
+  15444-2 makes them relative to the illuminant the field names, so for
+  another one the output is not the file's colors. The two real CIELab files of OpenJPEG's test
+  data, `issue559-eci-090-CIELab.jp2` and `issue559-eci-091-CIELab.jp2`, are
+  marked D65; against a colorimetric conversion of their D65 values to sRGB,
+  OpenJPEG's output is off by up to about 6 (mean 0.7) in 8-bit units.
+
+Checked against `opj_decompress` 2.5.0 with LittleCMS 2.14, sample for
+sample, on the fixtures in `tests/fixtures/srgb/`: `lab_8bit` (default
+fields) and `lab_12bit_explicit` (a 35-byte box with other ranges and
+offsets); and during development on every 8-bit (L*, a*, b*) triple (2^24
+pixels) and on a million random 16-bit pixels with explicit fields. Tolerance: 0, measured. Test:
+`cmyk_and_cielab_fixtures_match_openjpeg_exactly`; the refusals are rows of
+the reject matrix.
+
+### Rows 30 and 31: color spaces without a conversion
 
 Three or more channels with an enumerated color space other than sRGB,
-grayscale or sYCC, or with no `colr`, and a raw codestream of three or more
-components, which declares no color space, are refused (rule 3). For most such
-spaces at one sampling `opj_decompress -force-rgb` fails too; at 4:2:0 or 4:2:2
-it converts them as sYCC, which rows 3 and 29 refuse. Three spaces it does
-convert: CMYK (12) on four channels gives three RGB planes
-(`color_cmyk_to_rgb`), CIELab (14) on three gives 16-bit RGB
-(`color_cielab_to_rgb`), and e-sYCC (24) on three converts
-(`color_esycc_to_rgb`). This decoder has no such conversion (they are out of
-scope for JP2,
+grayscale, sYCC, CMYK or CIELab, or with no `colr`, and a raw codestream of
+three or more components, which declares no color space, are refused (rule
+3). For most such spaces at one sampling `opj_decompress -force-rgb` fails
+too; at 4:2:0 or 4:2:2 it converts them as sYCC, which rows 3 and 31 refuse.
+YCCK (13) is one of them: `opj_jp2_decode` maps it to no OpenJPEG color
+space, so nothing converts it (checked: `-force-rgb` fails on a four-channel
+YCCK file). One space it does convert: e-sYCC (24) on three channels
+(`color_esycc_to_rgb`). This decoder has no such conversion (out of scope,
 [roadmap-phase3.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/roadmap-phase3.md));
 without one, sRGB output would be a wrong image.

@@ -296,6 +296,25 @@ source codestream and the oracle command.
 
 They are ours, built over the Apache-2.0 / synthetic codestreams above.
 
+### CMYK and CIELab files (`srgb/`)
+
+`tests/fixtures/srgb/` holds JP2 files in color spaces `opj_compress` cannot
+declare, for `ColorOutput::Srgb`. `scripts/gen-jp2-colorspace-fixtures.py`
+codes synthetic planes with `opj_compress -F <w>,<h>,<n>,<depth>,u -mct 0 -n 3`
+(the round trip checked) and wraps them in hand-built boxes. Each
+`<name>.srgb.json` is `opj_decompress -i <name>.jp2 -o out.pgx` (OpenJPEG
+2.5.0 with LittleCMS 2.14), graded exactly by `tests/jp2_srgb_cmyk_lab.rs`.
+
+| Fixture | Planes | Boxes under test | Oracle |
+| ------- | ------ | ---------------- | ------ |
+| `cmyk_8bit` | 32x24, four 8-bit | `colr` CMYK (`EnumCS` 12) | three 8-bit planes from `color_cmyk_to_rgb` |
+| `cmyk_12bit_alpha` | 24x16, five 12-bit | `colr` CMYK; `cdef` of colors 1 to 4 and an opacity channel | three 8-bit planes, then the opacity channel as coded |
+| `cmyk_mixed_sampling` | 16x12, four 8-bit, K at 2x2 (`-F 16,12,4,8,u@1x1:1x1:1x1:2x2 -n 2`) | `colr` CMYK | none: `opj_decompress -force-rgb` fails ("CAN NOT CONVERT"), which the script checks; sRGB output refuses it |
+| `lab_8bit` | 48x32, three 8-bit | `colr` CIELab (`EnumCS` 14) of 7 bytes: the default ranges and offsets | three 16-bit planes from `color_cielab_to_rgb` |
+| `lab_12bit_explicit` | 40x24, three 12-bit | `colr` CIELab of 35 bytes: `RL` 90, `OL` 100, `Ra` 200, `Oa` 1800, `Rb` 230, `Ob` 2100, `IL` D50 | three 16-bit planes |
+
+They are ours, from synthetic planes.
+
 ### Channel fixture
 
 `channels/third_subsampled.j2k` (302 bytes) is three 8x8 8-bit components with

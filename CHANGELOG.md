@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `ColorOutput::Srgb` converts CMYK and CIELab files, which it refused
+  before, to the samples `opj_decompress` gives (#851). CMYK becomes 8-bit
+  R, G, B in place of C, M, Y, and the K channel is dropped. CIELab, with
+  its default or stated ranges and offsets, becomes 16-bit R, G, B. CIELab
+  under an illuminant other than D50 stays refused: OpenJPEG converts it as
+  if it were D50. YCCK stays refused, as OpenJPEG has no conversion for it.
+
 ## [0.6.0] - 2026-12-07
 
 ### Migrating from 0.5

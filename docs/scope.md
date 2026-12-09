@@ -108,7 +108,7 @@ The decoder decodes every quality layer unless a decode caps them (see
 | Image header (ihdr), bits-per-component (bpcc) | Yes |
 | Enumerated color spaces (sRGB, grayscale, sYCC), reported as metadata | Yes |
 | Restricted ICC profile (colr), passed through as bytes | Yes |
-| Opt-in sRGB output: sYCC to RGB, restricted ICC to sRGB | Yes, with limits |
+| Opt-in sRGB output: sYCC, CMYK and CIELab to RGB, restricted ICC to sRGB | Yes, with limits |
 | Palette (pclr), component mapping (cmap), channel definition (cdef) | Yes, with limits |
 | Resolution (res), capture and display | Yes |
 | xml and uuid boxes, passed through as bytes | Yes |
@@ -121,9 +121,10 @@ Limits inside the decoded rows:
   JPM or MJ2 file) is refused.
 - A palette channel that looks up another palette column is refused, and so
   is a palette column deeper than 31 bits unsigned or 32 bits signed.
-- sRGB output handles sYCC and the restricted ICC profiles. With three or
-  more color channels, other color spaces (CMYK, CIELab, e-sYCC and so on) are
-  refused under that option; one or two channels pass through as gray. An ICC
+- sRGB output handles sYCC, CMYK, CIELab and the restricted ICC profiles.
+  With three or more color channels, other color spaces (YCCK, e-sYCC and so
+  on) are refused under that option, and so is CIELab under an illuminant
+  other than D50; one or two channels pass through as gray. An ICC
   profile that LittleCMS would apply through a lookup table or the Lab
   connection space is refused: a monochrome profile always, an RGB profile
   only on three or more channels (on one or two it passes through, as above).

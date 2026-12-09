@@ -189,8 +189,9 @@ The API docs use the standard's names for the parts of a codestream:
   palette and puts the color channels in order, and reports the rest on
   `Image::jp2`.
 - It can **convert to sRGB** if you ask (`ColorOutput::Srgb`). It converts
-  sYCC, and the restricted ICC profiles JP2 allows (gray, or RGB defined by a
-  matrix and curves), giving the same samples as OpenJPEG with LittleCMS.
+  sYCC, CMYK, CIELab, and the restricted ICC profiles JP2 allows (gray, or
+  RGB defined by a matrix and curves), giving the same samples as OpenJPEG
+  with LittleCMS.
 - It can **decode a smaller image**. Each resolution level you drop about
   halves the width and height (`DecodeOptions::with_resolution_reduction`).
 - It can **decode fewer quality layers**, for a coarser image at full size in
@@ -223,9 +224,10 @@ The API docs use the standard's names for the parts of a codestream:
 - It doesn't **read unsigned 32-bit channels** or channels deeper than 32 bits,
   because they don't fit an `i32`. The standard allows up to 38. These are
   refused with `Error::Unsupported`.
-- It doesn't **convert every color space to sRGB**. CMYK, CIELab, e-sYCC, and
-  ICC profiles that work through a lookup table or through Lab, are refused with
-  `Error::Unsupported` when you ask for sRGB. Decoding without the option still
+- It doesn't **convert every color space to sRGB**. YCCK, e-sYCC, CIELab
+  under an illuminant other than D50, and ICC profiles that work through a
+  lookup table or through Lab, are refused with `Error::Unsupported` when you
+  ask for sRGB. Decoding without the option still
   gives you the values as stored.
   [docs/srgb-output.md](https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/srgb-output.md#every-input-and-its-result)
   lists every case.
