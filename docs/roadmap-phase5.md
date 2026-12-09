@@ -449,10 +449,10 @@ Settled on 2026-11-17, except where marked proposed.
    (`all-features = true` in `Cargo.toml`), so the encode API is documented
    there. The feature (`encode = []`) is declared before P5.0. Every encode
    test, bench and `src/fuzz.rs` entry is gated on it; `Error::InvalidImage`
-   is not, so the error enum is the same in both builds. CI builds and tests with and without the `encode` feature.
-   Code only the encoder calls lives in `src/encode/` or behind the feature,
-   so a decode-only build has no dead code. The `Cargo.toml` and CI edits are
-   the maintainer's.
+   is not, so the error enum is the same in both builds. CI builds and tests
+   with and without the `encode` feature. Code only the encoder calls lives
+   in `src/encode/` or behind the feature, so a decode-only build has no dead
+   code. The `Cargo.toml` and CI edits are the maintainer's.
 6. **The reference tools are OpenJPEG, Grok and jpylyzer.** OpenJPEG 2.5.0 is
    the gate. Grok (20.4.25, built for performance.md) is a second decoder in a
    release round. `grk_compress -U` is the field-level oracle for the
