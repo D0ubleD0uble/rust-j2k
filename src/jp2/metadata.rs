@@ -806,18 +806,21 @@ pub struct AsocXml {
     /// Each `xml ` box inside a top-level `asoc`, in file order (depth
     /// first), including those after the codestream. A clone shares them.
     pub entries: MetadataList<LabeledXml>,
-    /// How many boxes the bounds left out: one for each `asoc` nested too
-    /// deep (what is inside it is not counted), one for each child box that
-    /// does not fit inside its `asoc` (the boxes after it there are not
-    /// read or counted), one for each `xml ` box past the first 4096, and
-    /// one for an `asoc` of length 0 at the end of the file. Such an `asoc`
-    /// runs to the end of the input, so what it holds changes while a
-    /// stream grows: it is never read, by any read, so
+    /// How many boxes the bounds left out, whether or not they hold any
+    /// `xml `: one for each `asoc` nested too deep (what is inside it is not
+    /// counted), one for each child box that does not fit inside its `asoc`
+    /// (the boxes after it there are not read or counted), one for each
+    /// `xml ` box past the first 4096, and one for an `asoc` of length 0 at
+    /// the end of the file. Such an `asoc` runs to the end of the input, so
+    /// what it holds changes while a stream grows: it is never read, by any
+    /// read, so
     /// [`IncrementalDecoder::header`](crate::IncrementalDecoder::header)
     /// reports the same as [`read_header`](crate::read_header) and the
-    /// decodes on the same bytes.
-    /// 0 when every `xml ` box inside the `asoc` boxes is in
-    /// [`entries`](Self::entries).
+    /// decodes on the same bytes. 0 means nothing was left out.
+    ///
+    /// A top-level `asoc` after the codestream that runs past the end of the
+    /// input is not counted: like an `xml ` box cut short there, it is not
+    /// reported at all.
     pub left_out: usize,
 }
 

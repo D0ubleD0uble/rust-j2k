@@ -7,7 +7,7 @@
 //! OpenJPEG skips `asoc`, so nothing here can fail a decode. Every `xml ` box
 //! inside a top-level `asoc` is reported with the labels of the `asoc` boxes
 //! around it ([`LabeledXml`]), within two bounds, and what is past them is
-//! left out and counted ([`AsocXml::left_out`]):
+//! left out and counted ([`AsocXml::left_out`](super::AsocXml::left_out)):
 //!
 //! - an `asoc` more than [`MAX_DEPTH`] deep is not entered, so the walk's
 //!   recursion and its label path are at most that deep;
@@ -22,9 +22,11 @@
 //! every read of a stream, [`IncrementalDecoder::header`] included, reports
 //! it alike.
 //!
-//! [`IncrementalDecoder::header`]: crate::IncrementalDecoder::header Every payload is a slice of the input, copied with
-//! the read's [`Copier`], and each label is copied once however many `xml `
-//! boxes it labels, so the bytes copied are bounded by the input.
+//! Every payload is a slice of the input, copied with the read's
+//! [`Copier`], and each label is copied once however many `xml ` boxes it
+//! labels, so the bytes copied are bounded by the input.
+//!
+//! [`IncrementalDecoder::header`]: crate::IncrementalDecoder::header
 
 use super::boxes::Boxes;
 use super::list::{Extender, MetadataList};
