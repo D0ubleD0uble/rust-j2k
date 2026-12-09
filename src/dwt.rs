@@ -15,12 +15,11 @@
 //!
 //! Each filter has two kernels, with the same arithmetic in the same order.
 //!
-//! - The column kernels operate on *interleaved* subband columns in place (the
-//!   array the standard calls `a(i)` after the implicit deinterleave). On
-//!   return the slice holds the reconstructed samples. They take `L` signals at
-//!   once, as a slice of `[T; L]` with one entry per index, and run the same
-//!   arithmetic on each lane: the column pass runs eight columns per batch so
-//!   the compiler can vectorize across them.
+//! - The column kernels lift every column of a row-major grid at once, in
+//!   place. The grid's rows are already in image order (the array the standard
+//!   calls `a(i)` after the implicit deinterleave), so each lifting step
+//!   updates a whole row from the two rows beside it, which it does not write.
+//!   The loop runs along the row and vectorizes.
 //! - The row kernels take one row *split* by index parity, its even-index
 //!   samples and its odd-index samples as two slices, and lift them in place.
 //!   Each lifting step updates one slice from the other, which it does not
@@ -42,13 +41,12 @@
 //!
 //! [`inverse`] drives those kernels over the subband layout in [`SubbandCoeffs`].
 //! Per resolution level (coarsest first) it copies the four subbands into one
-//! grid as four blocks — LL top left, HL top right, LH bottom left, HH bottom
-//! right — then runs the 1-D synthesis across every row and down every column,
-//! interleaving each row or column by the ISO `(xob, yob)` parity: LL to the
-//! low-pass row and column, HL to the low-pass row and high-pass column, LH
-//! the reverse, HH to both high-pass. A row is lifted as its two halves and
-//! interleaved after; a column is interleaved as it is read. The merged grid
-//! is the next finer level's LL; after the last level it is the
+//! grid, interleaving the rows by the ISO `yob` parity as it copies: LL and HL
+//! to the low-pass rows, LH and HH to the high-pass rows, with LL and LH on
+//! the left of each row and HL and HH on the right. It then runs the 1-D
+//! synthesis across every row, which it lifts as those two halves and
+//! interleaves by the `xob` parity after, and down every column. The merged
+//! grid is the next finer level's LL; after the last level it is the
 //! full-resolution raster of that tile-component (pre level-shift), which
 //! [`crate::image::Canvas`] places into the image.
 //!
@@ -61,6 +59,7 @@ use crate::codestream::MainHeader;
 use crate::codestream::markers::Transform;
 use crate::image::blit;
 use crate::pipeline::{Band, Bands, DetailBands, Samples, SubbandCoeffs};
+use std::ops::Range;
 
 mod partial;
 
@@ -106,48 +105,45 @@ pub fn inverse(header: &MainHeader, comp: usize, coeffs: SubbandCoeffs) -> Resul
     }
 }
 
-/// A 1-D synthesis filter. [`Synthesis::inverse`] runs it over `L` signals in
-/// lockstep, where `signals[i][k]` is sample `i` of signal `k`: the column
-/// pass runs [`LANES`] columns at once, then the rest one at a time.
-/// [`Synthesis::inverse_split`] runs it over one row split by index parity.
+/// A 1-D synthesis filter. [`Synthesis::inverse_rows`] runs it down columns
+/// of a grid, lifting whole rows at a time; [`Synthesis::inverse_split`] runs
+/// it over one row split by index parity.
 trait Synthesis {
     type Sample: Copy + Default;
-    fn inverse<const L: usize>(signals: &mut [[Self::Sample; L]], cas: usize);
+    /// The filter down each column in `columns` of the row-major `grid`,
+    /// `width` samples wide, in place. The grid's first row has the parity
+    /// `cas`. The samples outside `columns` are left as they are.
+    fn inverse_rows(grid: &mut [Self::Sample], width: usize, columns: Range<usize>, cas: usize);
     /// The same filter over one signal held as its even-index samples `even`
     /// and its odd-index samples `odd` (see [`lift_split`]).
     fn inverse_split(even: &mut [Self::Sample], odd: &mut [Self::Sample], cas: usize);
 }
 
-/// The reversible 5/3 filter, [`inverse_5_3`].
+/// The reversible 5/3 filter, [`inverse_5_3_rows`].
 struct Reversible53;
 
 impl Synthesis for Reversible53 {
     type Sample = i32;
-    fn inverse<const L: usize>(signals: &mut [[i32; L]], cas: usize) {
-        inverse_5_3(signals, cas);
+    fn inverse_rows(grid: &mut [i32], width: usize, columns: Range<usize>, cas: usize) {
+        inverse_5_3_rows(grid, width, columns, cas);
     }
     fn inverse_split(even: &mut [i32], odd: &mut [i32], cas: usize) {
         inverse_5_3_split(even, odd, cas);
     }
 }
 
-/// The irreversible 9/7 filter, [`inverse_9_7`].
+/// The irreversible 9/7 filter, [`inverse_9_7_rows`].
 struct Irreversible97;
 
 impl Synthesis for Irreversible97 {
     type Sample = f32;
-    fn inverse<const L: usize>(signals: &mut [[f32; L]], cas: usize) {
-        inverse_9_7(signals, cas);
+    fn inverse_rows(grid: &mut [f32], width: usize, columns: Range<usize>, cas: usize) {
+        inverse_9_7_rows(grid, width, columns, cas);
     }
     fn inverse_split(even: &mut [f32], odd: &mut [f32], cas: usize) {
         inverse_9_7_split(even, odd, cas);
     }
 }
-
-/// Columns per batch in the vertical pass. Eight `f32` or `i32` lanes fill two
-/// 128-bit SSE2 vectors (or one AVX vector), and the compiler vectorizes the
-/// per-lane loops by itself.
-const LANES: usize = 8;
 
 /// Merge the subband pyramid into the full-resolution band, coarsest level
 /// first. Each level combines the running LL with its three detail bands via
@@ -183,7 +179,7 @@ fn reconstruct<S: Synthesis>(bands: Bands<S::Sample>) -> Band<S::Sample> {
 /// The four bands hold the level's `width * height` samples. The grid starts
 /// as zeroed memory, which the operating system maps a page at a time as it
 /// is first written when the allocator takes fresh pages for it, as it does
-/// for a large grid. The bands are copied into the grid as four blocks, each
+/// for a large grid. The bands are copied into the grid one at a time, each
 /// freed once it is copied, so the bands and the grid peak at the level's
 /// size plus its largest band. LL is the largest, a quarter of the level
 /// rounded up to whole rows and columns, so the peak is about 1.25 times the
@@ -191,22 +187,9 @@ fn reconstruct<S: Synthesis>(bands: Bands<S::Sample>) -> Band<S::Sample> {
 /// keep LL and HL alive until the whole top half of the grid is written, and
 /// peak at 1.5 times.
 ///
-/// Each pass sizes its own working buffer and frees it when it ends, so none
-/// is alive during the copy, and no two at once:
-///
-/// - The row pass holds one row, `width` samples.
-/// - The column pass holds a batch of [`LANES`] columns, `LANES * height`
-///   samples, only when the grid is at least `2 * LANES` wide, so the batch is
-///   at most half the grid. The columns after the last full batch, or all of
-///   them on a narrower grid, go one at a time through a buffer of `height`
-///   samples, allocated after the batch buffer is freed. The column pass so
-///   holds at most `LANES * height` samples, `8 / 17` of the grid at width 17
-///   and less on wider grids. On a grid narrower than `2 * LANES` it holds
-///   `height` samples, which is the whole grid at width 1 and half of it at
-///   width 2.
-///
-/// The level's peak is the grid plus the largest of these: the largest band,
-/// one row, or the column buffers.
+/// The row pass holds one row, `width` samples, and frees it when it ends.
+/// The column pass lifts the grid in place and holds no buffer. The level's
+/// peak is the grid plus the larger of the largest band and one row.
 fn merge_level<S: Synthesis>(
     ll: Band<S::Sample>,
     detail: DetailBands<S::Sample>,
@@ -253,77 +236,53 @@ fn merge_level<S: Synthesis>(
             data: ll.data,
         };
     }
+    // Each band row goes to the grid row of its parity: LL and HL rows are
+    // low-pass, at `2 * r + cas_y`, and LH and HH rows high-pass, at
+    // `2 * r + 1 - cas_y`. LL and LH fill the left of a row, HL and HH the
+    // right. Seen from the band's first row, its rows are every other grid
+    // row, a stride of two rows.
     let mut grid = vec![S::Sample::default(); width * height];
-    for (band, left, top) in [
-        (ll, 0, 0),
-        (hl, low_x, 0),
-        (lh, 0, low_y),
-        (hh, low_x, low_y),
+    for (band, left, parity) in [
+        (ll, 0, cas_y),
+        (hl, low_x, cas_y),
+        (lh, 0, 1 - cas_y),
+        (hh, low_x, 1 - cas_y),
     ] {
-        blit(&mut grid, width, &band.data, band.width, left, top);
+        let rows = &mut grid[parity * width..];
+        blit(rows, 2 * width, &band.data, band.width, left, 0);
     }
 
     // Synthesis is separable, but the 5/3 integer lifting rounds, so the two
     // passes do not commute: match OpenJPEG's order — horizontal (rows) first,
     // then vertical (columns) — so the reversible path is bit-exact.
     //
-    // A resolution can be *empty* on an axis, which is why the width is checked
-    // rather than assumed: a one-sample-wide tile-component at an odd origin has
-    // `ceil(u0/2) == ceil(u1/2)`, so its low-pass band holds nothing and a
-    // coarse enough resolution collapses to zero columns. Legal input — a narrow
-    // edge tile with enough decomposition levels reaches it — and unreachable
-    // for a single tile at the canvas origin, which is why it only surfaces now.
-    // With no columns, the column pass below runs no batch either.
+    // A resolution can be *empty* on an axis: a one-sample-wide
+    // tile-component at an odd origin has `ceil(u0/2) == ceil(u1/2)`, so its
+    // low-pass band holds nothing and a coarse enough resolution collapses to
+    // zero columns. Legal input — a narrow edge tile with enough decomposition
+    // levels reaches it. Such a level returned above.
     //
     // Each row of the grid holds its low-pass samples on the left and its
     // high-pass samples on the right, which are the two halves the split
     // kernel lifts in place. The row is then interleaved through `line` and
-    // copied back. The rows stay in block order: the low-pass rows on top, the
-    // high-pass rows below. The column pass interleaves them as it reads each
-    // batch of columns and writes the batch back in image order.
-    if width > 0 {
-        let mut line = vec![S::Sample::default(); width];
-        for row in grid.chunks_exact_mut(width) {
-            let (low, high) = row.split_at_mut(low_x);
-            let (even, odd) = if cas_x == 0 { (low, high) } else { (high, low) };
-            S::inverse_split(even, odd, cas_x);
-            interleave(&mut line, even, odd);
-            row.copy_from_slice(&line);
-        }
+    // copied back. The rows are already in image order, so the column pass
+    // lifts the grid in place, a whole row at a time.
+    let mut line = vec![S::Sample::default(); width];
+    for row in grid.chunks_exact_mut(width) {
+        let (low, high) = row.split_at_mut(low_x);
+        let (even, odd) = if cas_x == 0 { (low, high) } else { (high, low) };
+        S::inverse_split(even, odd, cas_x);
+        interleave(&mut line, even, odd);
+        row.copy_from_slice(&line);
     }
-    // The columns in batches of `LANES`, then the rest one at a time. Each
-    // column gets the same per-sample arithmetic either way.
-    let full = batched_columns(width);
-    if full > 0 {
-        let mut columns = vec![[S::Sample::default(); LANES]; height];
-        for x0 in (0..full).step_by(LANES) {
-            column_batch::<S, LANES>(&mut grid, width, x0, low_y, cas_y, &mut columns);
-        }
-    }
-    if full < width {
-        let mut column = vec![[S::Sample::default(); 1]; height];
-        for x0 in full..width {
-            column_batch::<S, 1>(&mut grid, width, x0, low_y, cas_y, &mut column);
-        }
-    }
+    drop(line);
+    S::inverse_rows(&mut grid, width, 0..width, cas_y);
 
     Band {
         origin: (u0, v0),
         width,
         height,
         data: grid,
-    }
-}
-
-/// How many of a grid's `width` columns the column pass runs in batches of
-/// [`LANES`]: every full batch once the grid is at least two batches wide, and
-/// none below that, where a batch buffer would be more than half the grid (and
-/// below `LANES` columns, up to `LANES` times its size).
-fn batched_columns(width: usize) -> usize {
-    if width >= 2 * LANES {
-        width - width % LANES
-    } else {
-        0
     }
 }
 
@@ -341,118 +300,169 @@ fn interleave<T: Copy>(out: &mut [T], even: &[T], odd: &[T]) {
     }
 }
 
-/// The column pass over the `L` columns that start at `x0` of a grid `width`
-/// wide (`x0 + L <= width`): gather them into `buf`, which has one entry per
-/// row, interleaving the first `low_y` (low-pass) rows with the rest by the
-/// parity `cas_y`; run the filter down all `L` at once; and write them back in
-/// image order.
-fn column_batch<S: Synthesis, const L: usize>(
-    grid: &mut [S::Sample],
+/// Row `i` of the row-major `grid`, `width` wide, to write, with rows `left`
+/// and `right` to read. Neither of those is row `i`; they may be the same row.
+fn row_and_neighbors<T>(
+    grid: &mut [T],
     width: usize,
-    x0: usize,
-    low_y: usize,
-    cas_y: usize,
-    buf: &mut [[S::Sample; L]],
-) {
-    for (row, src) in grid.chunks_exact(width).enumerate() {
-        let y = if row < low_y {
-            2 * row + cas_y
+    i: usize,
+    left: usize,
+    right: usize,
+) -> (&mut [T], &[T], &[T]) {
+    debug_assert!(left != i && right != i);
+    let (before, rest) = grid.split_at_mut(i * width);
+    let (target, after) = rest.split_at_mut(width);
+    let (before, after) = (&*before, &*after);
+    let row = |j: usize| {
+        if j < i {
+            &before[j * width..(j + 1) * width]
         } else {
-            2 * (row - low_y) + 1 - cas_y
-        };
-        buf[y].copy_from_slice(&src[x0..x0 + L]);
-    }
-    S::inverse(buf, cas_y);
-    for (dst, lanes) in grid.chunks_exact_mut(width).zip(buf.iter()) {
-        dst[x0..x0 + L].copy_from_slice(lanes);
-    }
-}
-
-/// One lifting sweep over every sample of the parity `start` selects, in all
-/// `L` lanes: `s[i] = step(s[i], s[i - 1], s[i + 1])` lane by lane, in index
-/// order. `signals` holds at least two samples.
-///
-/// The neighbors come from whole-sample symmetric (mirror) extension (ISO/IEC
-/// 15444-1 F.3.6), which reflects about the edge samples without repeating
-/// them. A lifting step reaches only one sample past either edge, so only the
-/// two end samples need it: at `i == 0` the left neighbor `-1` mirrors to `1`,
-/// and at `i == n - 1` the right neighbor `n` mirrors to `n - 2`. Every other
-/// sample reads its neighbors directly.
-#[inline(always)]
-fn lift<T: Copy, const L: usize>(
-    signals: &mut [[T; L]],
-    start: usize,
-    step: impl Fn(T, T, T) -> T,
-) {
-    let n = signals.len();
-    debug_assert!(n >= 2 && start <= 1);
-    let apply = |target: &mut [T; L], left: &[T; L], right: &[T; L]| {
-        for k in 0..L {
-            target[k] = step(target[k], left[k], right[k]);
+            &after[(j - i - 1) * width..(j - i) * width]
         }
     };
-    let mut i = start;
-    if i == 0 {
-        let right = signals[1];
-        apply(&mut signals[0], &right, &right);
-        i = 2;
-    }
-    while i + 1 < n {
-        let (left, right) = (signals[i - 1], signals[i + 1]);
-        apply(&mut signals[i], &left, &right);
-        i += 2;
-    }
-    if i == n - 1 {
-        let left = signals[n - 2];
-        apply(&mut signals[i], &left, &left);
+    (target, row(left), row(right))
+}
+
+/// The lifting steps of a 1-D filter down each column in `columns` of the
+/// row-major `grid`, `width` wide, in place, a whole row at a time. The grid
+/// holds at least two rows; its first row has the parity `cas`, so row `i` is
+/// low-pass when `i ≡ cas (mod 2)`.
+///
+/// `prepare` runs once on each row before any step reads it, with `true` for
+/// a low-pass row. Then `step(s, target, left, right)` runs step `s` of
+/// `steps` on every row it updates: the low-pass rows for even `s`, the
+/// high-pass rows for odd `s`. `left` and `right` are the rows above and
+/// below `target` after step `s - 1`.
+///
+/// The neighbors come from whole-sample symmetric (mirror) extension (ISO/IEC
+/// 15444-1 F.3.6), which reflects about the edge rows without repeating them.
+/// A lifting step reaches only one row past either edge: at row 0 the row
+/// above, `-1`, mirrors to `1`, and at row `n - 1` the row below, `n`, mirrors
+/// to `n - 2`.
+///
+/// The steps run in one sweep down the grid rather than one sweep per step,
+/// so the rows a step works on are still in cache from the step before. Step
+/// `s` runs on row `front - s - 1` as the sweep reaches row `front`, after
+/// `prepare` on row `front` and the steps before `s`. By then the rows beside
+/// it have had step `s - 1`, the one below in this same round, and neither
+/// has had step `s + 1` yet, which comes a round later for the row below and
+/// after step `s` in this round for the row above. Each step so reads its
+/// neighbors in the state one sweep per step would give it, and the result is
+/// the same sample for sample.
+#[inline(always)]
+fn lift_rows<T: Copy>(
+    grid: &mut [T],
+    width: usize,
+    columns: Range<usize>,
+    cas: usize,
+    steps: usize,
+    prepare: impl Fn(&mut [T], bool),
+    step: impl Fn(usize, &mut [T], &[T], &[T]),
+) {
+    let n = grid.len() / width;
+    debug_assert!(n >= 2 && cas <= 1 && columns.end <= width);
+    for front in 0..n + steps {
+        if front < n {
+            let row = &mut grid[front * width..(front + 1) * width];
+            prepare(&mut row[columns.clone()], front % 2 == cas);
+        }
+        for s in 0..steps {
+            let Some(i) = front.checked_sub(s + 1) else {
+                break;
+            };
+            if i >= n || i % 2 != (cas + s) % 2 {
+                continue;
+            }
+            let left = if i == 0 { 1 } else { i - 1 };
+            let right = if i + 1 == n { n - 2 } else { i + 1 };
+            let (target, left, right) = row_and_neighbors(grid, width, i, left, right);
+            step(
+                s,
+                &mut target[columns.clone()],
+                &left[columns.clone()],
+                &right[columns.clone()],
+            );
+        }
     }
 }
 
-/// One-dimensional inverse 5/3 reversible lifting over `signals` in place
-/// (F.3.8.2), on each of the `L` lanes. Exact integer arithmetic: the
-/// arithmetic right shifts floor toward negative infinity, matching the
-/// standard's `floor` even for negative operands.
+/// `target[k] = step(target[k], left[k], right[k])` for every `k`.
+///
+/// `left` and `right` are cut to the length of `target` and indexed by
+/// position. Written so, the compiler vectorizes the loop, the 5/3 steps'
+/// `i64` sums and saturation included; as a three-way `zip` it leaves both
+/// filters' loops scalar or poorly vectorized (measured on rustc 1.100).
+#[inline(always)]
+fn lift_row<T: Copy>(target: &mut [T], left: &[T], right: &[T], step: impl Fn(T, T, T) -> T) {
+    let n = target.len();
+    let (left, right) = (&left[..n], &right[..n]);
+    for (k, t) in target.iter_mut().enumerate() {
+        *t = step(*t, left[k], right[k]);
+    }
+}
+
+/// The inverse 5/3 update step (F.3.8.2), which the low-pass samples take
+/// first.
 ///
 /// The lifting sums run in `i64`: Tier-1 admits double-scale magnitudes near
 /// `2^30`, so on a hostile codestream `left + right` (of already-lifted
 /// samples) and the `±` on the target can leave `i32` — a debug build would
 /// panic on the overflow. Saturating back preserves bit-exactness for every
 /// in-range (legal) input, exactly as [`crate::mct`] does for RCT.
-fn inverse_5_3<const L: usize>(signals: &mut [[i32; L]], cas: usize) {
-    let n = signals.len();
+#[inline(always)]
+fn update_5_3(t: i32, left: i32, right: i32) -> i32 {
+    crate::mct::saturate(t as i64 - ((left as i64 + right as i64 + 2) >> 2))
+}
+
+/// The inverse 5/3 predict step (F.3.8.2), which the high-pass samples take
+/// second.
+#[inline(always)]
+fn predict_5_3(t: i32, left: i32, right: i32) -> i32 {
+    crate::mct::saturate(t as i64 + ((left as i64 + right as i64) >> 1))
+}
+
+/// One-dimensional inverse 5/3 reversible lifting (F.3.8.2) down each column
+/// in `columns` of `grid`, as [`Synthesis::inverse_rows`]: undo the update
+/// step on the low-pass samples first, then the predict step on the
+/// high-pass samples, the forward order reversed. Exact integer arithmetic:
+/// the arithmetic right shifts floor toward negative infinity, matching the
+/// standard's `floor` even for negative operands.
+fn inverse_5_3_rows(grid: &mut [i32], width: usize, columns: Range<usize>, cas: usize) {
+    let n = if width == 0 { 0 } else { grid.len() / width };
     // A lone low-pass sample passes through; a lone high-pass sample is halved
     // (F.3.8.2.1's single-sample case, `tiledp[0] /= 2` in `opj_idwt53_h`). The
     // truncating division is the reference's, not a floor: `/ 2`, not `>> 1`.
     if n <= 1 {
         if n == 1 && cas == 1 {
-            for v in &mut signals[0] {
+            for v in &mut grid[columns] {
                 *v /= 2;
             }
         }
         return;
     }
-    let saturate = crate::mct::saturate;
-    // Undo the update step on the low-pass samples first, then undo the predict
-    // step on the high-pass samples — the forward order reversed. A sample is
-    // low-pass when its *absolute* coordinate is even, which is local index
-    // `i ≡ cas (mod 2)`.
-    lift(signals, cas, |t, left, right| {
-        saturate(t as i64 - ((left as i64 + right as i64 + 2) >> 2))
-    });
-    lift(signals, 1 - cas, |t, left, right| {
-        saturate(t as i64 + ((left as i64 + right as i64) >> 1))
-    });
+    lift_rows(
+        grid,
+        width,
+        columns,
+        cas,
+        2,
+        |_, _| {},
+        |s, target, left, right| {
+            if s == 0 {
+                lift_row(target, left, right, update_5_3);
+            } else {
+                lift_row(target, left, right, predict_5_3);
+            }
+        },
+    );
 }
 
-/// One-dimensional inverse 9/7 irreversible lifting over `signals` in place
-/// (F.3.8.1), on each of the `L` lanes: undo the scaling, then the two
-/// update/predict lifting pairs in reverse order (`δ` update, `γ` predict,
-/// `β` update, `α` predict).
-///
-/// `cas` is the parity of the signal's first absolute coordinate: low-pass
-/// samples sit at local index `i ≡ cas (mod 2)`, high-pass at the other parity.
-fn inverse_9_7<const L: usize>(signals: &mut [[f32; L]], cas: usize) {
-    let n = signals.len();
+/// One-dimensional inverse 9/7 irreversible lifting (F.3.8.1) down each
+/// column in `columns` of `grid`, as [`Synthesis::inverse_rows`]: undo the
+/// scaling, then the two update/predict lifting pairs in reverse order (`δ`
+/// update, `γ` predict, `β` update, `α` predict).
+fn inverse_9_7_rows(grid: &mut [f32], width: usize, columns: Range<usize>, cas: usize) {
+    let n = if width == 0 { 0 } else { grid.len() / width };
     // A single sample passes through unchanged whichever band it belongs to —
     // `opj_v8dwt_decode`'s two early returns, which cover `sn <= 1, dn == 0`
     // (a lone low-pass sample) and `sn == 0, dn <= 1` (a lone high-pass one).
@@ -462,7 +472,6 @@ fn inverse_9_7<const L: usize>(signals: &mut [[f32; L]], cas: usize) {
     if n <= 1 {
         return;
     }
-    let (low, high) = (cas, 1 - cas);
     // Undo scaling: low-pass by K, high-pass by 2/K. The extra factor of two
     // over the ISO `1/K` carries the subband gain, which dequantization leaves
     // out of the step (see [`crate::quant`]): every high-pass filtering
@@ -473,35 +482,37 @@ fn inverse_9_7<const L: usize>(signals: &mut [[f32; L]], cas: usize) {
     // nominal gain (#126). Written `2.0 * (1/K)` so the doubling is exact and
     // the ordinary case stays bit-for-bit identical to the old form.
     let two_inv_k = 2.0 * (1.0 / K);
-    for i in (low..n).step_by(2) {
-        for v in &mut signals[i] {
-            *v *= K;
-        }
-    }
-    for i in (high..n).step_by(2) {
-        for v in &mut signals[i] {
-            *v *= two_inv_k;
-        }
-    }
-    // Each lifting step adjusts one parity using its two immediate neighbors of
-    // the other parity, swept across the whole signal before the next step runs.
-    lift_9_7(signals, low, -DELTA); // s'_n = s_n - δ(d_{n-1} + d_n)
-    lift_9_7(signals, high, -GAMMA); // d'_n = d_n - γ(s'_n + s'_{n+1})
-    lift_9_7(signals, low, -BETA); // x_2n  = s'_n - β(d'_{n-1} + d'_n)
-    lift_9_7(signals, high, -ALPHA); // x_2n+1 = d'_n - α(x_2n + x_2n+2)
+    // Each lifting step adjusts one parity using its two immediate neighbors
+    // of the other parity:
+    //   s'_n   = s_n  - δ(d_{n-1} + d_n)
+    //   d'_n   = d_n  - γ(s'_n + s'_{n+1})
+    //   x_2n   = s'_n - β(d'_{n-1} + d'_n)
+    //   x_2n+1 = d'_n - α(x_2n + x_2n+2)
+    let coeffs = [-DELTA, -GAMMA, -BETA, -ALPHA];
+    lift_rows(
+        grid,
+        width,
+        columns,
+        cas,
+        coeffs.len(),
+        |row, low| {
+            let scale = if low { K } else { two_inv_k };
+            for v in row {
+                *v *= scale;
+            }
+        },
+        |s, target, left, right| {
+            let coeff = coeffs[s];
+            lift_row(target, left, right, |t, l, r| t + coeff * (l + r));
+        },
+    );
 }
 
-/// One 9/7 lifting sweep: add `coeff * (neighbor_left + neighbor_right)` to
-/// every sample of the parity `start` selects.
-#[inline(always)]
-fn lift_9_7<const L: usize>(signals: &mut [[f32; L]], start: usize, coeff: f32) {
-    lift(signals, start, |t, left, right| t + coeff * (left + right));
-}
-
-/// [`lift`] over one signal held split by index parity: `even` holds samples
-/// `0, 2, 4, ...` and `odd` holds `1, 3, 5, ...`, so `even` has as many as
-/// `odd` or one more, and together at least two. `parity` picks the samples
-/// the sweep updates: `even` when 0, `odd` when 1.
+/// One lifting sweep over one signal held split by index parity: `even`
+/// holds samples `0, 2, 4, ...` and `odd` holds `1, 3, 5, ...`, so `even` has
+/// as many as `odd` or one more, and together at least two. `parity` picks
+/// the samples the sweep updates, `even` when 0 and `odd` when 1, and each
+/// becomes `step(sample, left neighbor, right neighbor)`.
 ///
 /// The neighbors of even sample `2i` are odd samples `i - 1` and `i`, and the
 /// neighbors of odd sample `2i + 1` are even samples `i` and `i + 1`. The
@@ -532,7 +543,7 @@ fn lift_split<T: Copy>(even: &mut [T], odd: &mut [T], parity: usize, step: impl 
     }
 }
 
-/// [`inverse_5_3`] over one signal held split by index parity, as in
+/// [`inverse_5_3_rows`] over one signal held split by index parity, as in
 /// [`lift_split`]. The arithmetic is the same, sample for sample.
 fn inverse_5_3_split(even: &mut [i32], odd: &mut [i32], cas: usize) {
     if odd.is_empty() {
@@ -544,16 +555,11 @@ fn inverse_5_3_split(even: &mut [i32], odd: &mut [i32], cas: usize) {
         }
         return;
     }
-    let saturate = crate::mct::saturate;
-    lift_split(even, odd, cas, |t, left, right| {
-        saturate(t as i64 - ((left as i64 + right as i64 + 2) >> 2))
-    });
-    lift_split(even, odd, 1 - cas, |t, left, right| {
-        saturate(t as i64 + ((left as i64 + right as i64) >> 1))
-    });
+    lift_split(even, odd, cas, update_5_3);
+    lift_split(even, odd, 1 - cas, predict_5_3);
 }
 
-/// [`inverse_9_7`] over one signal held split by index parity, as in
+/// [`inverse_9_7_rows`] over one signal held split by index parity, as in
 /// [`lift_split`]. The arithmetic is the same, sample for sample.
 fn inverse_9_7_split(even: &mut [f32], odd: &mut [f32], cas: usize) {
     if odd.is_empty() {
@@ -584,9 +590,9 @@ fn inverse_9_7_split(even: &mut [f32], odd: &mut [f32], cas: usize) {
 }
 
 /// The scalar kernels as they were before the edge-only extension and the
-/// column batches, kept as the oracle for the kernels above: they look up
-/// every neighbor through [`reflect`]. Also the scalar entry points the 1-D
-/// tests call.
+/// whole-row column pass, kept as the oracle for the kernels above: they look
+/// up every neighbor through [`reflect`]. Also the scalar entry points the
+/// 1-D tests call.
 #[cfg(test)]
 mod reference {
     use super::{ALPHA, BETA, DELTA, GAMMA, K};
@@ -664,35 +670,34 @@ mod reference {
         }
     }
 
-    /// [`super::inverse_5_3`] on one signal: the shipped kernel at one lane.
+    /// [`super::inverse_5_3_rows`] on one signal: the shipped column kernel
+    /// on a grid one sample wide.
     pub(super) fn lane_5_3(signal: &mut [i32], cas: usize) {
-        let mut lanes: Vec<[i32; 1]> = signal.iter().map(|&v| [v]).collect();
-        super::inverse_5_3(&mut lanes, cas);
-        signal.copy_from_slice(lanes.as_flattened());
+        super::inverse_5_3_rows(signal, 1, 0..1, cas);
     }
 
-    /// [`super::inverse_9_7`] on one signal: the shipped kernel at one lane.
+    /// [`super::inverse_9_7_rows`] on one signal: the shipped column kernel
+    /// on a grid one sample wide.
     pub(super) fn lane_9_7(signal: &mut [f32], cas: usize) {
-        let mut lanes: Vec<[f32; 1]> = signal.iter().map(|&v| [v]).collect();
-        super::inverse_9_7(&mut lanes, cas);
-        signal.copy_from_slice(lanes.as_flattened());
+        super::inverse_9_7_rows(signal, 1, 0..1, cas);
     }
 }
 
 /// The edge-only kernels against the [`reflect`](reference::reflect) ones,
 /// bit for bit, on every length from 0 to 40 (so `n = 1, 2, 3` and both
-/// parities of the last sample), both parities of the first sample, and both
-/// at one lane and at [`LANES`](super::LANES) lanes with a different signal in
-/// each lane.
+/// parities of the last sample) and both parities of the first sample. The
+/// column kernels run on grids one and several columns wide, with a different
+/// signal in each column, over all the columns and over a range of them.
 #[cfg(test)]
 mod edge_extension {
     use super::{
-        LANES, interleave, inverse_5_3, inverse_5_3_split, inverse_9_7, inverse_9_7_split,
+        interleave, inverse_5_3_rows, inverse_5_3_split, inverse_9_7_rows, inverse_9_7_split,
         reference,
     };
+    use std::ops::Range;
 
-    /// A fixed, lane- and index-dependent sample pattern with large swings, so
-    /// a wrong neighbor changes the result.
+    /// A fixed, column- and index-dependent sample pattern with large swings,
+    /// so a wrong neighbor changes the result.
     fn sample(i: usize, lane: usize, n: usize) -> i64 {
         let h = (i as u64 + 1)
             .wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -701,44 +706,75 @@ mod edge_extension {
         ((h >> 33) % 20_001) as i64 - 10_000
     }
 
-    fn check_5_3<const L: usize>(n: usize, cas: usize) {
-        let mut lanes = vec![[0i32; L]; n];
-        for (i, s) in lanes.iter_mut().enumerate() {
-            for (k, v) in s.iter_mut().enumerate() {
-                *v = sample(i, k, n) as i32;
-            }
-        }
-        let mut want: Vec<Vec<i32>> = (0..L)
-            .map(|k| lanes.iter().map(|s| s[k]).collect())
+    /// Run `kernel` over `columns` of an `n`-row grid `width` wide filled
+    /// from [`sample`] through `make`, and check each column against
+    /// `reference` (inside `columns`) or untouched (outside), as bits.
+    fn check<T: Copy + PartialEq + std::fmt::Debug>(
+        n: usize,
+        cas: usize,
+        width: usize,
+        columns: Range<usize>,
+        make: fn(i64) -> T,
+        kernel: fn(&mut [T], usize, Range<usize>, usize),
+        reference: fn(&mut [T], usize),
+        bits: fn(T) -> u32,
+    ) {
+        let mut grid: Vec<T> = (0..n * width)
+            .map(|at| make(sample(at / width, at % width, n)))
             .collect();
-        for w in &mut want {
-            reference::inverse_5_3(w, cas);
-        }
-        inverse_5_3(&mut lanes, cas);
-        for (k, w) in want.iter().enumerate() {
-            let got: Vec<i32> = lanes.iter().map(|s| s[k]).collect();
-            assert_eq!(&got, w, "5/3 n {n} cas {cas} lanes {L} lane {k}");
+        let before = grid.clone();
+        kernel(&mut grid, width, columns.clone(), cas);
+        for k in 0..width {
+            let mut want: Vec<T> = before.iter().skip(k).step_by(width).copied().collect();
+            if columns.contains(&k) {
+                reference(&mut want, cas);
+            }
+            let got: Vec<u32> = grid
+                .iter()
+                .skip(k)
+                .step_by(width)
+                .map(|&v| bits(v))
+                .collect();
+            let want: Vec<u32> = want.into_iter().map(bits).collect();
+            assert_eq!(
+                got, want,
+                "n {n} cas {cas} width {width} columns {columns:?} column {k}"
+            );
         }
     }
 
-    fn check_9_7<const L: usize>(n: usize, cas: usize) {
-        let mut lanes = vec![[0f32; L]; n];
-        for (i, s) in lanes.iter_mut().enumerate() {
-            for (k, v) in s.iter_mut().enumerate() {
-                *v = sample(i, k, n) as f32 / 7.0;
-            }
-        }
-        let mut want: Vec<Vec<f32>> = (0..L)
-            .map(|k| lanes.iter().map(|s| s[k]).collect())
-            .collect();
-        for w in &mut want {
-            reference::inverse_9_7(w, cas);
-        }
-        inverse_9_7(&mut lanes, cas);
-        for (k, w) in want.iter().enumerate() {
-            let got: Vec<u32> = lanes.iter().map(|s| s[k].to_bits()).collect();
-            let w: Vec<u32> = w.iter().map(|v| v.to_bits()).collect();
-            assert_eq!(got, w, "9/7 n {n} cas {cas} lanes {L} lane {k}");
+    fn check_5_3(n: usize, cas: usize, width: usize, columns: Range<usize>) {
+        check(
+            n,
+            cas,
+            width,
+            columns,
+            |v| v as i32,
+            inverse_5_3_rows,
+            reference::inverse_5_3,
+            |v| v as u32,
+        );
+    }
+
+    fn check_9_7(n: usize, cas: usize, width: usize, columns: Range<usize>) {
+        check(
+            n,
+            cas,
+            width,
+            columns,
+            |v| v as f32 / 7.0,
+            inverse_9_7_rows,
+            reference::inverse_9_7,
+            f32::to_bits,
+        );
+    }
+
+    /// Both filters on one length and first parity: one column, nine
+    /// columns, and columns 2 to 7 of nine.
+    fn check_all(n: usize, cas: usize) {
+        for (width, columns) in [(1, 0..1), (9, 0..9), (9, 2..7)] {
+            check_5_3(n, cas, width, columns.clone());
+            check_9_7(n, cas, width, columns);
         }
     }
 
@@ -749,10 +785,7 @@ mod edge_extension {
     fn short_signals_match_reflect() {
         for n in 0..=3 {
             for cas in [0, 1] {
-                check_5_3::<1>(n, cas);
-                check_5_3::<LANES>(n, cas);
-                check_9_7::<1>(n, cas);
-                check_9_7::<LANES>(n, cas);
+                check_all(n, cas);
             }
         }
     }
@@ -761,10 +794,7 @@ mod edge_extension {
     fn every_length_to_40_matches_reflect() {
         for n in 4..=40 {
             for cas in [0, 1] {
-                check_5_3::<1>(n, cas);
-                check_5_3::<LANES>(n, cas);
-                check_9_7::<1>(n, cas);
-                check_9_7::<LANES>(n, cas);
+                check_all(n, cas);
             }
         }
     }
@@ -816,23 +846,24 @@ mod edge_extension {
     /// >> 1`.
     #[test]
     fn short_5_3_vectors() {
-        let mut a = [[10], [4]];
-        inverse_5_3(&mut a, 0);
+        let lane_5_3 = reference::lane_5_3;
+        let mut a = [10, 4];
+        lane_5_3(&mut a, 0);
         // s0 = 10 - (8 + 2) >> 2 = 8; d0 = 4 + 16 >> 1 = 12.
-        assert_eq!(a, [[8], [12]]);
-        let mut a = [[4], [10]];
-        inverse_5_3(&mut a, 1);
+        assert_eq!(a, [8, 12]);
+        let mut a = [4, 10];
+        lane_5_3(&mut a, 1);
         // Low-pass at index 1: s0 = 10 - (8 + 2) >> 2 = 8; d0 = 4 + 8 = 12.
-        assert_eq!(a, [[12], [8]]);
-        let mut a = [[3], [20], [-5]];
-        inverse_5_3(&mut a, 1);
+        assert_eq!(a, [12, 8]);
+        let mut a = [3, 20, -5];
+        lane_5_3(&mut a, 1);
         // s0 = 20 - (3 - 5 + 2) >> 2 = 20; d0 = 3 + 20 = 23; d1 = -5 + 20 = 15.
-        assert_eq!(a, [[23], [20], [15]]);
-        let mut a = [[20], [3], [12]];
-        inverse_5_3(&mut a, 0);
+        assert_eq!(a, [23, 20, 15]);
+        let mut a = [20, 3, 12];
+        lane_5_3(&mut a, 0);
         // s0 = 20 - (6 + 2) >> 2 = 18; s1 = 12 - (6 + 2) >> 2 = 10;
         // d0 = 3 + (18 + 10) >> 1 = 17.
-        assert_eq!(a, [[18], [17], [10]]);
+        assert_eq!(a, [18, 17, 10]);
     }
 }
 
@@ -900,9 +931,10 @@ mod tests {
         );
     }
 
-    /// Forward 5/3 lifting, the exact inverse of [`inverse_5_3`], transcribed
-    /// straight from the standard's predict-then-update order. Kept in the test
-    /// module so the round-trip checks `inverse_5_3` against an independent
+    /// Forward 5/3 lifting, the exact inverse of
+    /// [`inverse_5_3_rows`](super::inverse_5_3_rows), transcribed straight
+    /// from the standard's predict-then-update order. Kept in the test module
+    /// so the round-trip checks the inverse against an independent
     /// implementation of the forward transform rather than against itself.
     fn forward_5_3(signal: &mut [i32], cas: usize) {
         let n = signal.len();
@@ -924,7 +956,8 @@ mod tests {
         }
     }
 
-    /// Forward 9/7 lifting, the exact inverse of [`inverse_9_7`]: the lifting
+    /// Forward 9/7 lifting, the exact inverse of
+    /// [`inverse_9_7_rows`](super::inverse_9_7_rows): the lifting
     /// pairs in forward order then the reciprocal scaling.
     fn forward_9_7(signal: &mut [f32], cas: usize) {
         let n = signal.len();
@@ -957,30 +990,6 @@ mod tests {
         assert_eq!(GAMMA, 0.882_911_075_530_934_f64 as f32);
         assert_eq!(DELTA, 0.443_506_852_043_971_f64 as f32);
         assert_eq!(K, 1.230_174_104_914_001_f64 as f32);
-    }
-
-    /// The column pass batches only grids at least two batches wide, so the
-    /// batch buffer, `LANES * height` samples, is at most half the grid.
-    #[test]
-    fn column_batches_start_at_two_batches_wide() {
-        use super::{LANES, batched_columns};
-        for (width, batched) in [
-            (0, 0),
-            (1, 0),
-            (7, 0),
-            (8, 0),
-            (9, 0),
-            (15, 0),
-            (16, 16),
-            (17, 16),
-            (23, 16),
-            (24, 24),
-            (31, 24),
-            (1027, 1024),
-        ] {
-            assert_eq!(batched_columns(width), batched, "width {width}");
-            assert!(batched == 0 || width >= 2 * LANES);
-        }
     }
 
     /// Whole-sample symmetric extension reflects about the edges without
@@ -1651,10 +1660,8 @@ mod scatter_differential {
 
     /// Every resolution up to 18 x 18 samples, at every origin modulo 4 on
     /// both axes, at 0 to 7 levels. That covers one-sample and empty bands,
-    /// odd and even band sizes at both parities, and grids just below, at
-    /// and just above the width where the column pass starts batching
-    /// (`2 * LANES`), with tails of zero to two columns. Wider grids with
-    /// several batches and every tail length follow, on short heights.
+    /// odd and even band sizes at both parities. Wider grids, up to 65
+    /// samples, follow on short heights.
     #[test]
     fn every_small_grid_matches_the_interleaved_scatter() {
         let mut cases = 0;
