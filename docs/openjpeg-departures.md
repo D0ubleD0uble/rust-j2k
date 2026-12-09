@@ -2261,6 +2261,6 @@ reduction 2 gives `x0 = 11, y0 = 7` in OpenJPEG and `(3, 2)` here.
 
 With the origin on the same grid as the size, `x_offset..x_offset + width` is
 the image area, so a caller (the encoder included) can work out each
-component's size, `ceil(x1 / dx) - ceil(x0 / dx)`, and the wavelet's parity
-from the `Image` alone. With OpenJPEG's full-resolution origin, those formulas
-give the wrong sizes.
+component's size, `ceil((x_offset + width) / dx) - ceil(x_offset / dx)`, and
+the wavelet's parity from the `Image` alone. With OpenJPEG's full-resolution
+origin, those formulas give the wrong sizes.

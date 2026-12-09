@@ -22,9 +22,9 @@
 //! no sample of a component at the reduction, a component past the image's).
 //! Its size, and each of its components, must equal the whole decode's, cut
 //! to the area, and its origin (`Image::x_offset`, `y_offset`) must be that
-//! cut area's corner on the reduced grid. A window may start one point before the image area's origin
-//! (it is cut to the image area), so an offset image gets one that overlaps
-//! its edge.
+//! cut area's corner on the reduced grid. A window may start one point
+//! before the image area's origin (it is cut to the image area), so an offset
+//! image gets one that overlaps its edge.
 
 use libfuzzer_sys::fuzz_target;
 
