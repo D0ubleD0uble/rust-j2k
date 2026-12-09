@@ -726,14 +726,7 @@ impl IncrementalDecoder {
     ///
     /// Any error is the one `decode_with` gives on those bytes, and more
     /// bytes will not clear it: each later call returns it again, until a
-    /// change of options.
-    ///
-    /// [`Error::Canceled`] says nothing about the bytes: the options'
-    /// [`CancelToken`](crate::CancelToken) stopped the decode. A token stays
-    /// canceled, so from then on every `refine` and `finish` returns
-    /// `Canceled`, also after more bytes are fed. The decoder is spent; to
-    /// go on, feed [`into_bytes`](Self::into_bytes) to a new decoder with a
-    /// new token. A refusal by a bound only the refines have can
+    /// change of options. A refusal by a bound only the refines have can
     /// stand in for an error that block decoding, the wavelet or assembly
     /// would meet in a tile the refine did not decode: the refine waits
     /// where `decode_with` fails, and `finish` reports that error. Those
@@ -741,6 +734,14 @@ impl IncrementalDecoder {
     /// ([`BoundSpent`](Waiting::BoundSpent)) and the bound on the walks done
     /// again ([`RepeatLimit`](Waiting::RepeatLimit)). A
     /// [`WorkLimit`](Waiting::WorkLimit) never stands in for an error.
+    ///
+    /// [`Error::Canceled`] says nothing about the bytes: the options'
+    /// [`CancelToken`](crate::CancelToken) stopped the decode. A token stays
+    /// canceled, so once a refine has returned `Canceled`, every later
+    /// `refine` and `finish` returns it too, also after more bytes are fed.
+    /// The decoder is spent; to
+    /// go on, feed [`into_bytes`](Self::into_bytes) to a new decoder with a
+    /// new token.
     ///
     /// [measured]: https://github.com/D0ubleD0uble/rust-j2k/blob/main/docs/resource-bounds.md#measured-figures-of-the-incremental-decoder
     pub fn refine(&mut self) -> Result<Refined> {

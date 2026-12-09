@@ -235,8 +235,8 @@ service](docs/resource-bounds.md#figures-for-a-decode-service).
      `read_header_with`). Keep the limits on the decode.
 3. **Run each decode under a wall-clock timeout.** Give each decode its own
    `CancelToken` (`DecodeOptions::with_cancel`) and cancel it from a timer
-   when the time is up. The decode then returns `Error::Canceled`, usually
-   within a millisecond: it checks the token before each tile, packet and
+   when the time is up. The decode then returns `Error::Canceled`, within 4
+   ms on the files measured: it checks the token before each tile, packet and
    code-block and before the inverse wavelet of each tile-component, so the
    longest stretch between checks is one of those steps (see `CancelToken`).
    The library has no deadline of its own. For a hard stop that does not

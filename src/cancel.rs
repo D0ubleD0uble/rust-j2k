@@ -18,8 +18,9 @@ use crate::{Error, Result};
 /// component of one tile, or the steps that end a tile or the image (the
 /// color transform, placing the samples, and for a JP2 file the palette and
 /// color conversion). The wavelet and those steps take longer the larger the
-/// tile or the image. On a 2048 x 2048 file of 128 x 128 tiles, a decode
-/// stopped within a millisecond of the call.
+/// tile or the image. Measured in a release build, a decode of a 1440 x 721
+/// tile stopped within 0.4 ms of the call, and one of 2048 x 2048 in 128 x
+/// 128 tiles within 4 ms.
 ///
 /// The flag stays set: a decode started later under the same token is
 /// canceled before it reads the input. Make a new token for each decode you
