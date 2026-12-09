@@ -1798,8 +1798,15 @@ pub(crate) fn plan_srgb(
     cap: crate::samples::Cap,
     memo: &mut IccMemo,
 ) -> Result<SrgbPlan> {
+    // The `colr` box the color space came from: the first with `METH` 1 or 2.
+    let colr = metadata
+        .color_specifications
+        .iter()
+        .find(|colr| matches!(colr.method, 1 | 2))
+        .map(|colr| &colr.payload[..]);
     srgb::plan(
         &metadata.color,
+        colr,
         &metadata.channels,
         &plans.outputs(siz, reduction)?,
         siz,

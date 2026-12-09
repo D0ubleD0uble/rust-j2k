@@ -40,6 +40,21 @@ const SYCC_422_R1: &str = include_str!("../../tests/fixtures/jp2_sycc_422_odd.sr
 const SYCC_420_EVEN_R1: &str = include_str!("../../tests/fixtures/jp2_sycc_420_even.srgb_r1.json");
 const SYCC_422_EVEN_R1: &str = include_str!("../../tests/fixtures/jp2_sycc_422_even.srgb_r1.json");
 
+/// Four 8-bit CMYK channels, and four whose K is sub-sampled 2x2.
+const CMYK_8BIT: &[u8] = include_bytes!("../../tests/fixtures/jp2_cmyk_8bit.jp2");
+const CMYK_MIXED_SAMPLING: &[u8] =
+    include_bytes!("../../tests/fixtures/jp2_cmyk_mixed_sampling.jp2");
+
+/// A CIELab `colr` payload with all seven fields: `RL`, `OL`, `Ra`, `Oa`,
+/// `Rb`, `Ob` and `IL`.
+fn colr_lab(fields: [u32; 6], illuminant: u32) -> Vec<u8> {
+    let mut colr = colr_enum(14);
+    for field in fields.into_iter().chain([illuminant]) {
+        colr.extend_from_slice(&field.to_be_bytes());
+    }
+    colr
+}
+
 /// The first top-level box of `kind` in a JP2 file: its payload.
 fn top_box<'a>(file: &'a [u8], kind: &[u8; 4]) -> &'a [u8] {
     let mut at = SIGNATURE.len();
@@ -674,6 +689,7 @@ fn srgb_reject_matrix_maps_each_input_to_its_typed_error() {
     };
     let sycc_jp2c = top_box(SYCC_420, b"jp2c");
     let sycc_422_jp2c = top_box(SYCC_422, b"jp2c");
+    let cmyk_jp2c = top_box(CMYK_8BIT, b"jp2c");
     let mut lut_tags = wide_gamut_tags();
     lut_tags.push((b"A2B0", lut16(3, 3, 2, [2, 2])));
 
@@ -840,6 +856,88 @@ fn srgb_reject_matrix_maps_each_input_to_its_typed_error() {
             ),
             is_unsupported,
             "sYCC needs color channels 1, 2 and 3",
+        ),
+        (
+            // OpenJPEG has no YCCK conversion: `-force-rgb` fails.
+            "enumerated YCCK",
+            file(cmyk_jp2c, &colr_enum(13), &[]),
+            is_unsupported,
+            "enumerated color space 13",
+        ),
+        (
+            "CMYK on three channels",
+            file(THREE, &colr_enum(12), &[]),
+            is_unsupported,
+            "CMYK (enumerated color space 12) needs color channels 1 to 4; the file has 3",
+        ),
+        (
+            "CMYK of mixed sub-sampling",
+            CMYK_MIXED_SAMPLING.to_vec(),
+            is_unsupported,
+            "CMYK channels of different sub-sampling (1x1 and 2x2)",
+        ),
+        (
+            "signed CMYK",
+            file(
+                ONE,
+                &colr_enum(12),
+                &palette(&[0x87; 4], 4, |j, _| u32::from(j)),
+            ),
+            is_unsupported,
+            "signed CMYK",
+        ),
+        (
+            "31-bit CMYK",
+            file(
+                ONE,
+                &colr_enum(12),
+                &palette(&[7, 7, 7, 30], 4, |j, _| u32::from(j)),
+            ),
+            is_unsupported,
+            "31-bit CMYK",
+        ),
+        (
+            "CIELab on four channels",
+            file(cmyk_jp2c, &colr_enum(14), &[]),
+            is_unsupported,
+            "CIELab (enumerated color space 14) on 4 channels",
+        ),
+        (
+            "signed CIELab",
+            file(
+                ONE,
+                &colr_enum(14),
+                &palette(&[0x87; 3], 4, |j, _| u32::from(j)),
+            ),
+            is_unsupported,
+            "signed CIELab",
+        ),
+        (
+            // OpenJPEG ignores the illuminant and converts as if it were D50.
+            "CIELab under D65",
+            file(
+                THREE,
+                &colr_lab([100, 0, 170, 128, 200, 96], 0x0044_3635),
+                &[],
+            ),
+            is_unsupported,
+            "illuminant 0x00443635",
+        ),
+        (
+            "CIELab on 4:2:0",
+            file(sycc_jp2c, &colr_enum(14), &[]),
+            is_unsupported,
+            "4:2:0 or 4:2:2 file, which OpenJPEG converts as sYCC",
+        ),
+        (
+            "CIELab with two color channels",
+            file(
+                THREE,
+                &colr_enum(14),
+                &[cdef(&[(0, 0, 1), (1, 0, 2), (2, 1, 0)])],
+            ),
+            is_unsupported,
+            "CIELab needs color channels 1, 2 and 3",
         ),
     ];
     for (name, bytes, want, fragment) in rows {

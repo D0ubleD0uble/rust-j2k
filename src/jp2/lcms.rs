@@ -533,6 +533,9 @@ enum Stage {
         m: Vec<f64>,
         offset: Option<[f64; 3]>,
     },
+    /// `_cmsStageAllocLab2XYZ`: lcms's 0..1 Lab v4 encoding to its 0..1 XYZ
+    /// encoding, relative to D50.
+    Lab2Xyz,
 }
 
 impl Stage {
@@ -568,6 +571,24 @@ impl Stage {
                         tmp += off[i];
                     }
                     out[i] = tmp as f32;
+                }
+            }
+            Stage::Lab2Xyz => {
+                // `EvaluateLab2XYZ`: the v4 decoding in double, `cmsLab2XYZ`
+                // against D50, then the XYZ encoding.
+                let l = f64::from(input[0]) * 100.0;
+                let a = f64::from(input[1]) * 255.0 - 128.0;
+                let b = f64::from(input[2]) * 255.0 - 128.0;
+                let fy = (l + 16.0) / 116.0;
+                let fx = fy + 0.002 * a;
+                let fz = fy - 0.005 * b;
+                let xyz = [
+                    lab_f_inv(fx) * D50[0],
+                    lab_f_inv(fy) * D50[1],
+                    lab_f_inv(fz) * D50[2],
+                ];
+                for (o, v) in out.iter_mut().zip(xyz) {
+                    *o = (v / MAX_ENCODEABLE_XYZ) as f32;
                 }
             }
         }
@@ -1023,7 +1044,7 @@ fn input_channels(stages: &[Stage]) -> usize {
     match stages.first() {
         Some(Stage::Curves(c)) => c.len(),
         Some(Stage::Matrix { cols, .. }) => *cols,
-        None => 3,
+        Some(Stage::Lab2Xyz) | None => 3,
     }
 }
 
@@ -1279,14 +1300,7 @@ impl Transform {
                 }
             }
         }
-        // `BuildRGBOutputMatrixShaper` for the built-in sRGB profile.
-        let inverse = mat_inverse(&srgb_colorants()).expect("the sRGB colorants invert");
-        stages.push(Stage::matrix(
-            &inverse.map(|row| row.map(|v| v * OUTP_ADJ)),
-            None,
-        ));
-        let srgb = ToneCurve::parametric(4, srgb_params()).reverse(4096);
-        stages.push(Stage::Curves(vec![srgb; 3]));
+        stages.extend(srgb_output());
 
         let noopt = format == Format::Rgb16 && {
             let gamma = detect_gamma(profile);
@@ -1330,6 +1344,72 @@ impl Transform {
     pub(crate) fn gray8(&self, gray: u8) -> [u8; 3] {
         debug_assert_eq!(self.format, Format::Gray8);
         self.eval.eval16(&[from_8_to_16(gray); 3]).map(from_16_to_8)
+    }
+}
+
+/// `BuildRGBOutputMatrixShaper` for the built-in sRGB profile: the inverse
+/// sRGB matrix from encoded XYZ, then the inverse sRGB curves.
+fn srgb_output() -> [Stage; 2] {
+    let inverse = mat_inverse(&srgb_colorants()).expect("the sRGB colorants invert");
+    let srgb = ToneCurve::parametric(4, srgb_params()).reverse(4096);
+    [
+        Stage::matrix(&inverse.map(|row| row.map(|v| v * OUTP_ADJ)), None),
+        Stage::Curves(vec![srgb; 3]),
+    ]
+}
+
+/// The transform OpenJPEG's `color_cielab_to_rgb` builds:
+/// `cmsCreateTransform(cmsCreateLab4Profile(NULL), TYPE_Lab_DBL,
+/// cmsCreate_sRGBProfile(), TYPE_RGB_16, INTENT_PERCEPTUAL, 0)`.
+///
+/// The Lab profile is abstract, so lcms links it as a device link: its
+/// identity curves, then Lab to XYZ, then sRGB's matrix and curves. An
+/// abstract profile's black point is 0, as sRGB's is, so there is no black
+/// point compensation. The input format is floating point, which rules out
+/// every optimization (`cmsopt.c`), and the output is 16-bit, so lcms runs
+/// the 16-bit path: the input is encoded to 16-bit Lab v4
+/// (`cmsFloat2LabEncoded`) and the stages run in floating point
+/// (`_LUTeval16`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LabTransform {
+    eval: Eval,
+}
+
+impl LabTransform {
+    pub(crate) fn new() -> Self {
+        let mut stages = vec![Stage::Lab2Xyz];
+        stages.extend(srgb_output());
+        pre_optimize(&mut stages);
+        LabTransform {
+            eval: Eval::Float(stages),
+        }
+    }
+
+    /// One CIELab pixel (L*, a*, b*) to 16-bit sRGB.
+    pub(crate) fn lab16(&self, [l, a, b]: [f64; 3]) -> [u16; 3] {
+        // `cmsFloat2LabEncoded`: clamped to L* 0..100 and a*, b* -128..127.
+        let l = if l < 0.0 {
+            0.0
+        } else if l > 100.0 {
+            100.0
+        } else {
+            l
+        };
+        let ab = |v: f64| {
+            if v < -128.0 {
+                -128.0
+            } else if v > 127.0 {
+                127.0
+            } else {
+                v
+            }
+        };
+        let encoded = [
+            saturate_word(l * 655.35),
+            saturate_word((ab(a) + 128.0) * 257.0),
+            saturate_word((ab(b) + 128.0) * 257.0),
+        ];
+        self.eval.eval16(&encoded)
     }
 }
 

@@ -55,7 +55,7 @@
 
 use std::sync::Arc;
 
-use super::lcms::{Format, InputProfile, ToneCurve, Transform};
+use super::lcms::{Format, InputProfile, LabTransform, ToneCurve, Transform};
 use super::metadata::{
     Association, ChannelDefinition, ChannelType, ColorSpace, Jp2Metadata, Payload,
 };
@@ -95,7 +95,54 @@ pub(crate) enum SrgbPlan {
         table: Box<[[u8; 3]; 256]>,
         neutral: bool,
     },
+    /// CMYK to 8-bit RGB on the C, M, Y, K channels at these positions, as
+    /// OpenJPEG's `color_cmyk_to_rgb` computes it. R, G and B take the places
+    /// of C, M and Y, and the K channel is dropped.
+    Cmyk { channels: [usize; 4] },
+    /// CIELab to 16-bit sRGB on the L*, a*, b* channels at these positions,
+    /// each read with its range and offset, as OpenJPEG's
+    /// `color_cielab_to_rgb` computes it.
+    Lab {
+        channels: [usize; 3],
+        axes: [LabAxis; 3],
+    },
 }
+
+/// How one CIELab channel's samples map to L*, a* or b*: `min + v * span /
+/// denominator`, the order and rounding of `color_cielab_to_rgb`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LabAxis {
+    min: f64,
+    span: f64,
+    denominator: f64,
+}
+
+impl LabAxis {
+    /// The axis for a channel of `depth` bits with range `range` and offset
+    /// `offset`: `min = -(range * offset) / (2^depth - 1)` and `max = min +
+    /// range`, as OpenJPEG computes them.
+    fn new(range: f64, offset: f64, depth: u8) -> Self {
+        let denominator = 2.0_f64.powi(i32::from(depth)) - 1.0;
+        let min = -(range * offset) / denominator;
+        let max = min + range;
+        LabAxis {
+            min,
+            span: max - min,
+            denominator,
+        }
+    }
+
+    fn value(&self, sample: i32) -> f64 {
+        self.min + f64::from(sample) * self.span / self.denominator
+    }
+}
+
+/// `EnumCS` 12, CMYK (ISO/IEC 15444-2 Table M.25).
+const CMYK: u32 = 12;
+/// `EnumCS` 14, CIELab.
+const CIELAB: u32 = 14;
+/// The CIELab `IL` field for D50, the default illuminant.
+const D50_ILLUMINANT: u32 = 0x0044_3530;
 
 #[cfg(test)]
 thread_local! {
@@ -213,8 +260,13 @@ pub(crate) enum ChromaLayout {
 /// (`outputs`), what each one is (`channels`), and the color space the file
 /// declares. `siz` and `reduction` size the output, which is held to `cap`
 /// samples (see [`crate::samples`]).
+///
+/// `colr` is the payload of the `colr` box the color space came from (the
+/// bytes after `APPROX`), which holds CIELab's range and offset fields.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan(
     color: &ColorSpace,
+    colr: Option<&[u8]>,
     channels: &[ChannelDefinition],
     outputs: &[ComponentInfo],
     siz: &Siz,
@@ -252,9 +304,11 @@ pub(crate) fn plan(
         ColorSpace::Enumerated(_) | ColorSpace::Unknown if outputs.len() <= 2 => {
             Ok(SrgbPlan::PassThrough)
         }
+        ColorSpace::Enumerated(CMYK) => plan_cmyk(channels, outputs),
+        ColorSpace::Enumerated(CIELAB) => plan_lab(colr, channels, outputs),
         ColorSpace::Enumerated(value) => Err(Error::unsupported(format!(
             "sRGB output from the enumerated color space {value}; only sRGB, grayscale, \
-             sYCC and restricted ICC profiles are converted"
+             sYCC, CMYK, CIELab and restricted ICC profiles are converted"
         ))),
         ColorSpace::Unknown => Err(Error::unsupported(
             "sRGB output from a file with no color specification",
@@ -457,6 +511,134 @@ fn plan_sycc(
         odd_x: siz.x_offset & 1 == 1,
         odd_y: siz.y_offset & 1 == 1,
     })
+}
+
+/// CMYK (`EnumCS` 12): four color channels, labeled 1 to 4, of one
+/// sub-sampling. `color_cmyk_to_rgb` converts the first four components when
+/// they share a sub-sampling, each scaled by its own depth, and fails
+/// otherwise ("CAN NOT CONVERT"), so OpenJPEG writes no RGB image.
+fn plan_cmyk(channels: &[ChannelDefinition], outputs: &[ComponentInfo]) -> Result<SrgbPlan> {
+    let found = color_channels(channels, outputs, 4);
+    let colors = <[usize; 4]>::try_from(found.as_slice()).map_err(|_| {
+        Error::unsupported(format!(
+            "sRGB output from CMYK (enumerated color space 12) needs color channels 1 to 4; \
+             the file has {}",
+            found.len()
+        ))
+    })?;
+    check_conversion_inputs(&colors, outputs, "CMYK")?;
+    if let Some(deep) = colors
+        .iter()
+        .map(|&at| &outputs[at])
+        .find(|c| c.bit_depth > 30)
+    {
+        // OpenJPEG's scale, `1 << prec`, overflows an `int` at 31 bits.
+        return Err(Error::unsupported(format!(
+            "sRGB output from {}-bit CMYK samples; at most 30 bits are converted",
+            deep.bit_depth
+        )));
+    }
+    Ok(SrgbPlan::Cmyk { channels: colors })
+}
+
+/// CIELab (`EnumCS` 14): exactly three channels, labeled colors 1 to 3, of
+/// one sub-sampling. `color_cielab_to_rgb` converts only an image of three
+/// components that share a sub-sampling, and OpenJPEG converts a 4:2:0 or
+/// 4:2:2 one as sYCC first. The range and offset come from the `colr` box
+/// when it holds all seven fields (35 bytes), and are the defaults
+/// otherwise, as OpenJPEG reads them.
+fn plan_lab(
+    colr: Option<&[u8]>,
+    channels: &[ChannelDefinition],
+    outputs: &[ComponentInfo],
+) -> Result<SrgbPlan> {
+    if outputs.len() != 3 {
+        return Err(Error::unsupported(format!(
+            "sRGB output from CIELab (enumerated color space 14) on {} channels; only three \
+             are converted",
+            outputs.len()
+        )));
+    }
+    if converted_as_sycc(outputs) {
+        return Err(converted_as_sycc_error());
+    }
+    let colors = three_colors(channels, outputs, "CIELab")?;
+    check_conversion_inputs(&colors, outputs, "CIELab")?;
+    let depths = colors.map(|at| outputs[at].bit_depth);
+    let axes = match lab_fields(colr)? {
+        // `color_cielab_to_rgb`'s defaults: L* 0 to 100, a* over 170 and b*
+        // over 200, centered at 2^(depth-1) and 0.75 * 2^(depth-1).
+        None => {
+            let power = |d: u8, less: i32| 2.0_f64.powi(i32::from(d) - less);
+            [
+                LabAxis::new(100.0, 0.0, depths[0]),
+                LabAxis::new(170.0, power(depths[1], 1), depths[1]),
+                LabAxis::new(200.0, power(depths[2], 2) + power(depths[2], 3), depths[2]),
+            ]
+        }
+        Some([rl, ol, ra, oa, rb, ob]) => [
+            LabAxis::new(rl, ol, depths[0]),
+            LabAxis::new(ra, oa, depths[1]),
+            LabAxis::new(rb, ob, depths[2]),
+        ],
+    };
+    Ok(SrgbPlan::Lab {
+        channels: colors,
+        axes,
+    })
+}
+
+/// The color channels of a CMYK or CIELab conversion share one
+/// sub-sampling and are unsigned. Signed samples are refused: both
+/// conversions are defined on unsigned samples, and OpenJPEG reads signed
+/// ones as if they were unsigned.
+fn check_conversion_inputs(colors: &[usize], outputs: &[ComponentInfo], what: &str) -> Result<()> {
+    let first = &outputs[colors[0]];
+    for &at in colors {
+        let other = &outputs[at];
+        if (other.x_sampling, other.y_sampling) != (first.x_sampling, first.y_sampling) {
+            return Err(Error::unsupported(format!(
+                "sRGB output from {what} channels of different sub-sampling ({}x{} and {}x{})",
+                first.x_sampling, first.y_sampling, other.x_sampling, other.y_sampling
+            )));
+        }
+        if other.signed {
+            return Err(Error::unsupported(format!(
+                "sRGB output from signed {what} samples"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The CIELab range and offset fields `RL`, `OL`, `Ra`, `Oa`, `Rb`, `Ob`
+/// of a `colr` payload that holds all seven (with `IL`), as OpenJPEG reads
+/// them: each a 32-bit field taken as a C `int`. `None` for the defaults.
+/// An illuminant other than D50 is refused: OpenJPEG ignores it and converts
+/// as if it were D50.
+fn lab_fields(colr: Option<&[u8]>) -> Result<Option<[f64; 6]>> {
+    let Some(fields) = colr
+        .filter(|payload| payload.len() == 32)
+        .map(|payload| &payload[4..])
+    else {
+        return Ok(None);
+    };
+    let field = |i: usize| {
+        u32::from_be_bytes([
+            fields[4 * i],
+            fields[4 * i + 1],
+            fields[4 * i + 2],
+            fields[4 * i + 3],
+        ])
+    };
+    let illuminant = field(6);
+    if illuminant != D50_ILLUMINANT {
+        return Err(Error::unsupported(format!(
+            "sRGB output from CIELab under the illuminant {illuminant:#010x}; only D50 is \
+             converted"
+        )));
+    }
+    Ok(Some([0, 1, 2, 3, 4, 5].map(|i| f64::from(field(i) as i32))))
 }
 
 /// The output after chroma replication must stay under the sample limit: two
@@ -1070,12 +1252,29 @@ impl SrgbPlan {
     /// monochrome profile that keeps gray, with no ICC profile. A gray
     /// channel that becomes R, G, B gains two channel definitions, colors 2
     /// and 3, after it, and a non-color channel associated with the gray
-    /// one is now associated with the whole image. Nothing changes when the
+    /// one is now associated with the whole image. CMYK loses the K
+    /// channel's definition, and a non-color channel associated with K is
+    /// now associated with the whole image. Nothing changes when the
     /// samples pass through.
     pub(crate) fn describe(&self, metadata: &mut Jp2Metadata) {
         match self {
             SrgbPlan::PassThrough => {}
-            SrgbPlan::Sycc { .. } | SrgbPlan::IccRgb { .. } => metadata.color = ColorSpace::Srgb,
+            SrgbPlan::Sycc { .. } | SrgbPlan::IccRgb { .. } | SrgbPlan::Lab { .. } => {
+                metadata.color = ColorSpace::Srgb;
+            }
+            SrgbPlan::Cmyk { channels } => {
+                metadata.color = ColorSpace::Srgb;
+                for definition in &mut metadata.channels {
+                    if definition.kind != ChannelType::Color
+                        && definition.association == Association::Color(4)
+                    {
+                        definition.association = Association::WholeImage;
+                    }
+                }
+                if channels[3] < metadata.channels.len() {
+                    metadata.channels.remove(channels[3]);
+                }
+            }
             SrgbPlan::IccGray { neutral: true, .. } => metadata.color = ColorSpace::Grayscale,
             SrgbPlan::IccGray { channel, .. } => {
                 metadata.color = ColorSpace::Srgb;
@@ -1101,10 +1300,26 @@ impl SrgbPlan {
     }
 
     /// Describe the converted output channels' formats and sizes, from the
-    /// formats before the conversion: sYCC chroma grows to the luma grid, and
-    /// a monochrome profile whose output is not neutral gains two channels.
+    /// formats before the conversion: sYCC chroma grows to the luma grid, a
+    /// monochrome profile whose output is not neutral gains two channels,
+    /// CMYK becomes three 8-bit channels and CIELab three 16-bit ones.
     pub(crate) fn describe_outputs(&self, outputs: &mut Vec<ComponentInfo>) {
+        let unsigned = |info: &mut ComponentInfo, depth: u8| {
+            info.bit_depth = depth;
+            info.signed = false;
+        };
         match self {
+            SrgbPlan::Cmyk { channels } => {
+                for &at in &channels[..3] {
+                    unsigned(&mut outputs[at], 8);
+                }
+                outputs.remove(channels[3]);
+            }
+            SrgbPlan::Lab { channels, .. } => {
+                for &at in channels {
+                    unsigned(&mut outputs[at], 16);
+                }
+            }
             SrgbPlan::PassThrough | SrgbPlan::IccRgb { .. } => {}
             SrgbPlan::Sycc { channels, .. } => {
                 let luma = outputs[channels[0]].clone();
@@ -1175,9 +1390,66 @@ impl SrgbPlan {
                     components.insert(*channel + 1, g);
                 }
             }
+            SrgbPlan::Cmyk { channels } => {
+                let cmyk = channels.map(|at| &components[at]);
+                let rgb = cmyk_to_rgb(cmyk)?;
+                for (at, out) in channels.iter().zip(rgb) {
+                    components[*at] = out;
+                }
+                components.remove(channels[3]);
+            }
+            SrgbPlan::Lab { channels, axes } => {
+                let lab = channels.map(|at| &components[at]);
+                let rgb = lab_to_rgb(lab, axes)?;
+                for (at, out) in channels.iter().zip(rgb) {
+                    components[*at] = out;
+                }
+            }
         }
         Ok(components)
     }
+}
+
+/// `color_cmyk_to_rgb` on one image: each channel scaled to 0..1 by its
+/// own depth and inverted, then `R = (int)(255 C K)` and likewise for G and
+/// B, in `float` and truncated, as in OpenJPEG. A sample outside its depth
+/// (a palette entry can be) is clamped to 0..=255 after the conversion.
+fn cmyk_to_rgb(cmyk: [&Component; 4]) -> Result<[Component; 3]> {
+    same_grid(&cmyk)?;
+    // `1.0F / (float)((1 << prec) - 1)`; the plan holds the depth to 30 bits.
+    let scale = cmyk.map(|c| 1.0_f32 / ((1_i32 << c.bit_depth) - 1) as f32);
+    let mut rgb = [cmyk[0], cmyk[1], cmyk[2]].map(|c| Component {
+        bit_depth: 8,
+        signed: false,
+        ..c.clone()
+    });
+    for i in 0..cmyk[0].samples.len() {
+        let [c, m, y, k] = [0, 1, 2, 3].map(|j| 1.0_f32 - cmyk[j].samples[i] as f32 * scale[j]);
+        for (plane, ink) in rgb.iter_mut().zip([c, m, y]) {
+            plane.samples[i] = ((255.0_f32 * ink * k) as i32).clamp(0, 255);
+        }
+    }
+    Ok(rgb)
+}
+
+/// `color_cielab_to_rgb` on one image: each sample read as L*, a* or b*
+/// on its axis, then LittleCMS's Lab to sRGB transform, as 16-bit samples.
+fn lab_to_rgb(lab: [&Component; 3], axes: &[LabAxis; 3]) -> Result<[Component; 3]> {
+    static TRANSFORM: std::sync::OnceLock<LabTransform> = std::sync::OnceLock::new();
+    same_grid(&lab)?;
+    let transform = TRANSFORM.get_or_init(LabTransform::new);
+    let mut rgb = lab.map(|c| Component {
+        bit_depth: 16,
+        signed: false,
+        ..c.clone()
+    });
+    for i in 0..lab[0].samples.len() {
+        let value = [0, 1, 2].map(|k| axes[k].value(lab[k].samples[i]));
+        for (plane, out) in rgb.iter_mut().zip(transform.lab16(value)) {
+            plane.samples[i] = i32::from(out);
+        }
+    }
+    Ok(rgb)
 }
 
 /// `sample` as an index into a table of `max + 1` entries.
