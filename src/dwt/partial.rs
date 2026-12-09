@@ -33,7 +33,7 @@
 
 use std::ops::Range;
 
-use super::{Irreversible97, Reversible53, Synthesis, interleave};
+use super::{Irreversible97, Reversible53, Synthesis, WHOLE_ROWS, column_batches, interleave};
 use crate::codestream::markers::{Rect, Transform};
 use crate::pipeline::{Band, Bands, DetailBands, Samples, SubbandCoeffs};
 use crate::tier2::{BandKind, CodeBlock, ComponentCoded};
@@ -426,14 +426,20 @@ fn merge_window<S: Synthesis>(
         interleave(line, even, odd);
     }
 
-    // The columns needed, each lifted over the span's rows in place, a whole
-    // row at a time, then the rows needed of them copied out. The run starts
-    // at row `span_y.start`, so its parity is that row's.
+    // The columns needed, each lifted over the span's rows in place, then
+    // the rows needed of them copied out. As in `merge_level`, a span at
+    // least `WHOLE_ROWS` wide is lifted a whole row at a time, and a
+    // narrower one in batches of columns. The run starts at row
+    // `span_y.start`, so its parity is that row's.
     let run_y = (cas_y + span_y.start) & 1;
     let first = columns.start - span_x.start;
     let top = rows.start - span_y.start;
     let count = columns.len();
-    S::inverse_rows(&mut grid, width, first..first + count, run_y);
+    if width >= WHOLE_ROWS {
+        S::inverse_rows(&mut grid, width, first..first + count, run_y);
+    } else {
+        column_batches::<S>(&mut grid, width, first..first + count, run_y, |p| p);
+    }
     for (dst, src) in out
         .chunks_exact_mut(count)
         .zip(grid.chunks_exact(width).skip(top))
