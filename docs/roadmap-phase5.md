@@ -447,8 +447,8 @@ Settled on 2026-11-17, except where marked proposed.
    Adding the feature to `default` later would not break anyone, but taking
    it out would, so it starts off. docs.rs already builds with every feature
    (`all-features = true` in `Cargo.toml`), so the encode API is documented
-   there. The feature (`encode = []`) is declared before P5.0. Every encode test, bench and `src/fuzz.rs` entry
-   is gated on it; `Error::InvalidImage` is not, so the error enum is the same
+   there. The feature (`encode = []`) is declared before P5.0. Every encode
+   test, bench and `src/fuzz.rs` entry is gated on it; `Error::InvalidImage` is not, so the error enum is the same
    in both builds. CI builds and tests with and without the `encode` feature.
    Code only the encoder calls lives in `src/encode/` or behind the feature,
    so a decode-only build has no dead code. The `Cargo.toml` and CI edits are
